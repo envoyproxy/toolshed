@@ -67,6 +67,7 @@ class ADependatoolGomodCheck(object):
         parent directory is excluded."""
         return (
             bool(self.gomodfile_filename.match(os.path.basename(path)))
+            and os.stat(path).st_size > 1
             and not self.checker.ignored_dirs.match(
                 os.path.dirname(f"/{path}")))
 
