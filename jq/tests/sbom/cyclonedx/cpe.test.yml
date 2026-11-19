@@ -1,0 +1,27 @@
+name: sbom/cyclonedx::cpe makes a full CPE with the upstream version, of the first CPE given
+
+imports: [sbom/cyclonedx]
+
+input:
+- {cpe: "cpe:2.3:a:google:v8:*", version: "14.6.202.10.envoy"}
+- {cpe: "cpe:2.3:a:gnu:zlib:1.3.1:*:*:*:*:*:*:*", version: "1.3.1"}
+- {cpe: "cpe:2.3:a:example:thing:*", version: "1.0+build"}
+- {cpe: "cpe:2.3:a:example:widget:*:*:*:*:*:*:*:*", version: "1.2.3"}
+- {cpe: [null, "N/A", "cpe:2.3:a:c-ares_project:c-ares:*", "cpe:2.3:a:c-ares:c-ares:*"], version: "1.2.3"}
+- {cpe: "cpe:2.3:a:example:thing:*"}
+- {cpe: [null, "N/A"], version: "1.0"}
+- {cpe: "N/A", version: "1.0"}
+- {version: "1.0"}
+
+expression: 'map(cyclonedx::cpe)'
+
+expected:
+- "cpe:2.3:a:google:v8:14.6.202.10:*:*:*:*:*:*:*"
+- "cpe:2.3:a:gnu:zlib:1.3.1:*:*:*:*:*:*:*"
+- "cpe:2.3:a:example:thing:1.0\\+build:*:*:*:*:*:*:*"
+- "cpe:2.3:a:example:widget:1.2.3:*:*:*:*:*:*:*"
+- "cpe:2.3:a:c-ares_project:c-ares:1.2.3:*:*:*:*:*:*:*"
+- null
+- null
+- null
+- null
