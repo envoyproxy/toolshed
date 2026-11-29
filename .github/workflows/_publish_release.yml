@@ -10,7 +10,6 @@ on:
       app-key:
       dockerhub-username:
       dockerhub-password:
-      gcr-key:
       gpg-key:
       gpg-password:
 
@@ -261,7 +260,7 @@ jobs:
         packages-dir: artifacts/publish
         repository-url: ${{ inputs.pypi-repository-url }}
 
-  # Pushes multi-arch Docker manifests to docker.io/envoyproxy and gcr.io/envoy-ci.
+  # Pushes multi-arch Docker manifests to docker.io/envoyproxy.
   # Runs as a separate job so that docker registry credentials are scoped to this job only.
   docker_publish:
     permissions:
@@ -337,4 +336,3 @@ jobs:
         dry-run: ${{ inputs.dry-run }}
         dockerhub-username: ${{ ! fromJSON(inputs.dry-run) && secrets.dockerhub-username || '' }}
         dockerhub-password: ${{ ! fromJSON(inputs.dry-run) && secrets.dockerhub-password || '' }}
-        gcr-key: ${{ ! fromJSON(inputs.dry-run) && secrets.gcr-key || '' }}

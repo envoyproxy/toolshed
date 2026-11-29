@@ -82,7 +82,6 @@ jobs:
       gpg-password: ${{ secrets.ENVOY_GPG_MAINTAINER_KEY_PASSWORD }}
       dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
       dockerhub-password: ${{ secrets.DOCKERHUB_PASSWORD }}
-      gcr-key: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
     uses: ./.github/workflows/_publish.yml
     with:
       branch: ${{ github.event.workflow_run.head_branch }}

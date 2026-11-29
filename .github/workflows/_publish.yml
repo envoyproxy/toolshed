@@ -10,7 +10,6 @@ on:
       app-key:
       dockerhub-username:
       dockerhub-password:
-      gcr-key:
       gpg-key:
       gpg-password:
 
@@ -117,7 +116,6 @@ jobs:
       app-key: ${{ secrets.app-key }}
       dockerhub-username: ${{ secrets.dockerhub-username }}
       dockerhub-password: ${{ secrets.dockerhub-password }}
-      gcr-key: ${{ secrets.gcr-key }}
       gpg-key: ${{ secrets.gpg-key }}
       gpg-password: ${{ secrets.gpg-password }}
     if: >-
