@@ -7,14 +7,6 @@ manifests:
   - amd64
   - arm64
   artifact-pattern: oci-debian-{arch}/envoy-build-worker-v{version}-{arch}.tar
-# worker (gcr)
-- name: envoy-build
-  tag: worker-v{version}
-  registry: gcr.io/envoy-ci
-  architectures:
-  - amd64
-  - arm64
-  artifact-pattern: oci-debian-{arch}/envoy-build-worker-v{version}-{arch}.tar
 # ci
 - name: envoy-build
   tag: ci-v{version}
@@ -27,14 +19,6 @@ manifests:
 - name: envoy-build
   tag: gcc-v{version}
   registry: docker.io/envoyproxy
-  architectures:
-  - amd64
-  - arm64
-  artifact-pattern: oci-debian-{arch}/envoy-build-gcc-v{version}-{arch}.tar
-# gcc (gcr)
-- name: envoy-build
-  tag: gcc-v{version}
-  registry: gcr.io/envoy-ci
   architectures:
   - amd64
   - arm64
