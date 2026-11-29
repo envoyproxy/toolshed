@@ -1,12 +1,12 @@
 assets:
   toolshed-echo:
-    release-tag: bins-v0.2.25
+    release-tag: bins-v0.2.35
     version: 0.1.0
     # sha256 values are populated by the release prepare step.
     # Placeholder empty strings are replaced with bare hex digests on first docker release.
     sha256:
-      amd64: "73baef395d035b15a1db852a419e859dcfea1b427ba0c5737267afff32152783"
-      arm64: "a0494eeab5ff7ad68b71e8f09cc0d5de1807237bb87c76ab9959cc9578ae1c2a"
+      amd64: "8e01572a5debf2005e348199751086716a3e924b9c50e914bedb509ac51a38d3"
+      arm64: "3f3d92db4a7bd4cdeb201d63ccd8273c00e322c58e120cece3462b91e1ffc3e2"
   toolshed-healthcheck:
     release-tag: bins-v0.2.35
     version: 0.0.1
