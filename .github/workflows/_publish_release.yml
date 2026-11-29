@@ -292,6 +292,13 @@ jobs:
         ECHO_VER=$(yq '.assets["toolshed-echo"].version' docker-assets.yaml)
         echo "version=${ECHO_VER}" >> $GITHUB_OUTPUT
 
+    - name: Get healthcheck version
+      id: healthcheck-version
+      shell: bash
+      run: |
+        HEALTHCHECK_VER=$(yq '.assets["toolshed-healthcheck"].version' docker-assets.yaml)
+        echo "version=${HEALTHCHECK_VER}" >> $GITHUB_OUTPUT
+
     - name: Generate manifest configuration
       id: manifest-config
       uses: envoyproxy/toolshed/actions/jq@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
@@ -304,16 +311,19 @@ jobs:
               tag: (
                 .tag
                 | gsub("{version}"; "${{ steps.docker-version.outputs.version }}")
-                | gsub("{echo-version}"; "${{ steps.echo-version.outputs.version }}")),
+                | gsub("{echo-version}"; "${{ steps.echo-version.outputs.version }}")
+                | gsub("{healthcheck-version}"; "${{ steps.healthcheck-version.outputs.version }}")),
               "artifact-pattern": (
                 .["artifact-pattern"]
                 | gsub("{version}"; "${{ steps.docker-version.outputs.version }}")
-                | gsub("{echo-version}"; "${{ steps.echo-version.outputs.version }}")),
+                | gsub("{echo-version}"; "${{ steps.echo-version.outputs.version }}")
+                | gsub("{healthcheck-version}"; "${{ steps.healthcheck-version.outputs.version }}")),
               "additional-tags": (
                 if .["additional-tags"] then
                   .["additional-tags"]
                   | map(gsub("{version}"; "${{ steps.docker-version.outputs.version }}")
-                  | gsub("{echo-version}"; "${{ steps.echo-version.outputs.version }}"))
+                  | gsub("{echo-version}"; "${{ steps.echo-version.outputs.version }}")
+                  | gsub("{healthcheck-version}"; "${{ steps.healthcheck-version.outputs.version }}"))
                 else null end)
             })
           | {manifests: .}

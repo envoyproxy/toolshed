@@ -86,3 +86,14 @@ manifests:
   - amd64
   - arm64
   artifact-pattern: oci-debian-{arch}/toolshed-echo-v{echo-version}-{arch}.tar
+# healthcheck, in the repository of the tools, each of them under its own
+# tags there
+- name: toolshed
+  tag: healthcheck-v{healthcheck-version}
+  additional-tags:
+  - healthcheck
+  registry: docker.io/envoyproxy
+  architectures:
+  - amd64
+  - arm64
+  artifact-pattern: oci-healthcheck-{arch}/toolshed-healthcheck-v{healthcheck-version}-{arch}.tar
