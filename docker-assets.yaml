@@ -7,3 +7,14 @@ assets:
     sha256:
       amd64: "73baef395d035b15a1db852a419e859dcfea1b427ba0c5737267afff32152783"
       arm64: "a0494eeab5ff7ad68b71e8f09cc0d5de1807237bb87c76ab9959cc9578ae1c2a"
+  toolshed-healthcheck:
+    release-tag: bins-v0.2.35
+    version: 0.0.1
+    # Updated by the release prepare step, as above.
+    sha256:
+      healthcheck:
+        amd64: "fc3c659fe905417e4c4d428a0fc2a8969d313ed6b751daa5f1547ea43497e5e4"
+        arm64: "0441d1a128dd31a0f5c9d83d8d69d0978bbfdd94f9e02c25ee234f4b859db7ca"
+      healthcheck-tls:
+        amd64: "c6a26ca1de32e57a0f0bac535eadefce6541b0587cb620629bafc8e2ca0e7009"
+        arm64: "f41a2506d48451f97a49141b97865095010a471386155e6b3ae182e923fb34ad"

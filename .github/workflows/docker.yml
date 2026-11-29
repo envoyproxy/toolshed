@@ -29,6 +29,8 @@ jobs:
           paths:
           - 'docker/build/**'
           - 'docker/echo/**'
+          - 'docker/healthcheck/**'
+          - '.github/workflows/_docker.yml'
           - '.github/workflows/docker.yml'
           - '.github/docker-manifests.yml'
           - 'docker/build/VERSION.txt'
@@ -48,6 +50,7 @@ jobs:
         - arm64
         target:
         - echo
+        - healthcheck
         - build
     name: build ${{ matrix.target }} (${{ matrix.arch }})
     uses: ./.github/workflows/_docker.yml

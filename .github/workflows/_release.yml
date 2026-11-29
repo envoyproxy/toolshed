@@ -466,6 +466,15 @@ jobs:
       run: |
         VERSION=$(yq '.package.version' rust/echo/Cargo.toml)
         echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+    - name: Get healthcheck version from Cargo.toml (for docker)
+      id: docker-healthcheck-version
+      if: >-
+        inputs.type == 'docker'
+        && inputs.action != 'release-no-prepare'
+      shell: bash
+      run: |
+        VERSION=$(yq '.package.version' rust/healthcheck/Cargo.toml)
+        echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
     - name: Get current docker asset state (for docker)
       id: docker-current
       if: >-
@@ -476,7 +485,7 @@ jobs:
         input: docker-assets.yaml
         input-format: yaml-path
         filter: |
-          .assets["toolshed-echo"]
+          .assets
     - name: Update docker-assets.yaml (for docker)
       id: docker-updates
       if: >-
@@ -487,13 +496,16 @@ jobs:
         input: |
           bins_latest: ${{ steps.docker-bins-version.outputs.tag }}
           echo_version: ${{ steps.docker-echo-version.outputs.version }}
+          healthcheck_version: ${{ steps.docker-healthcheck-version.outputs.version }}
           current: ${{ steps.docker-current.outputs.output }}
           shas: ${{ steps.docker-bins-shas.outputs.shas }}
         input-format: yaml
         filter: |
           .bins_latest as $bins_latest
           | .echo_version as $echo_version
-          | .current as $current
+          | .healthcheck_version as $healthcheck_version
+          | .current["toolshed-echo"] as $current
+          | .current["toolshed-healthcheck"] as $healthcheck
           | .shas as $shas
           | (($shas["echo-\($echo_version)-amd64"]
              // error("No SHA found for echo-\($echo_version)-amd64 in \($bins_latest)"))
@@ -513,7 +525,22 @@ jobs:
           | (if $current.sha256.arm64 != $sha_arm64 then
                ["yq -i '.assets[\"toolshed-echo\"].sha256.arm64 = \"\($sha_arm64)\"' docker-assets.yaml"]
              else [] end) as $arm64_update
+          | (if $healthcheck["release-tag"] != $bins_latest then
+               ["yq -i '.assets[\"toolshed-healthcheck\"][\"release-tag\"] = \"\($bins_latest)\"' docker-assets.yaml"]
+             else [] end) as $healthcheck_tag_update
+          | (if $healthcheck.version != $healthcheck_version then
+               ["yq -i '.assets[\"toolshed-healthcheck\"].version = \"\($healthcheck_version)\"' docker-assets.yaml"]
+             else [] end) as $healthcheck_version_update
+          | ([("healthcheck", "healthcheck-tls") as $bin
+              | ("amd64", "arm64") as $arch
+              | (($shas["\($bin)-\($healthcheck_version)-\($arch)"]
+                  // error("No SHA found for \($bin)-\($healthcheck_version)-\($arch) in \($bins_latest)"))
+                 | split(":") | .[1]) as $sha
+              | if $healthcheck.sha256[$bin][$arch] != $sha then
+                  "yq -i '.assets[\"toolshed-healthcheck\"].sha256[\"\($bin)\"].\($arch) = \"\($sha)\"' docker-assets.yaml"
+                else empty end]) as $healthcheck_sha_updates
           | $tag_update + $version_update + $amd64_update + $arm64_update
+            + $healthcheck_tag_update + $healthcheck_version_update + $healthcheck_sha_updates
           | [.[] | select(. != "")]
           | join("\n")
 
