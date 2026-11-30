@@ -1,6 +1,6 @@
 SUPPORTED_ARCHES = ["aarch64", "x86_64"]
 
-BINS_RELEASE = "0.2.34"
+BINS_RELEASE = "0.2.35"
 
 LLVM_VERSION = "22.1.8"
 
@@ -108,14 +108,14 @@ VERSIONS = {
 
     # Glint binary hashes by architecture
     "glint_sha256": {
-        "amd64": "e30984f1a92a36ef6b8ed69a785d3d4eb2fd07cf7cf42c505eca8e089577d712",
-        "arm64": "d623ae06b29fb6c520c251d0c4ee4cacc2f10907eabb91ff9cb679bd93788dc4",
+        "amd64": "be81a13b771b286ff397ac6bae9a31eed93bc13e11376b554cfc2f0fabfe9b12",
+        "arm64": "5af23e4e242a0973e550c7d40dccf586cac79712d6a8b64e512443514185796e",
     },
 
     # lcov-merge (rust/lcov) binary hashes by architecture; filled in by the bins release.
     "lcov_merge_sha256": {
-        "amd64": "4c69851954e90d0ab44de5fc2b9047526d131906db132ca97e718f5eb00e55de",
-        "arm64": "3a806e6444aee97bf600bf972f89d1f26d196c65a8125fcca7213e16a5dbfc37",
+        "amd64": "d292bbda2a2c2757d4007e5fefb77e6f4b1946b6f88eaff013e527e37c318f3a",
+        "arm64": "58429673ed22bae262f8b8fde4b0186cc22943ec62cb8c30993127aa806bcd7d",
     },
 
     # Wee8 prebuilt hashes by architecture and stdlib ABI flavour.
@@ -139,22 +139,22 @@ VERSIONS = {
     "sysroot_hashes": {
         "2.31": {
             "base": {
-                "amd64": "51f77aecf20a634bf54f7eed11ca1dd8f7755e51a3454ce9e09102367f077cc2",
-                "arm64": "a3bd95ac86a1e34ff841a59025de3876702ada3dea9cc9136c5e005692c56e7e",
+                "amd64": "f0a31a5d88385420eb5fad2b41eef3052fe5fef847337988d7c1d62747738d53",
+                "arm64": "3af3dd58c469c8d2eb629bfb394e299a578bc492adcf42c9fe2f4125a334e8cc",
             },
             "13": {
-                "amd64": "6ef212981c66c47072710c5cf138a261e4c48e1b9aa231f0bd16fad1e70e7890",
-                "arm64": "81583c5b338a8b323fae8f986714ee3272aea20625d56a1ec92c8af1b41a8f6f",
+                "amd64": "ca09be5f9754ded1f9971fc1aeeb090d8bdfdb631ed77b89055a05fd4d2e4bf7",
+                "arm64": "9e5f07275bd16e176b63ea9107fd42dea10f65189620e21ab92c53ddbc25762f",
             },
         },
         "2.28": {
             "base": {
-                "amd64": "5728f6b77b5dfa51190976bea6d8bf23494d9032dacbc132a3c5e2b63eadb7f3",
-                "arm64": "9241d78ce4c0a44363051e14fbc2d27c7795543c637f20a08cda6dbf3a08e3fc",
+                "amd64": "aa6b9c3d35288cc31e0d8b79a064365b92281ae20fa74a2aac690074e7f06635",
+                "arm64": "ca1ca649567fa5fed8e24b0d8802310ad5729e152cc5e41c10c0ac50f5299552",
             },
             "13": {
-                "amd64": "9132c8fd645947784ab3306e12cdc4a697853f2d6223aa53e66222b6943a0f8c",
-                "arm64": "8e1af6cf31d7856344b1442b7fe3cdad720882d43b2e60b63ad8ae008860ee7e",
+                "amd64": "d82b3ebbd09cc635e4e61fd5aafaa31a6f74d15db546d0262150caf5a33c4ec6",
+                "arm64": "e8e39096815ba65fa7a74dd8b10bec15e86fffce935befc597d47571908e6e92",
             },
         },
     },
