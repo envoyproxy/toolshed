@@ -55,7 +55,7 @@ base_edit = rule(
             allow_files = True,
         ),
         "spec": attr.string(
-            doc = "The users and groups to add, as JSON (see `oci_base_edit`).",
+            doc = "The users and groups to add and remove, as JSON (see `oci_base_edit`).",
             mandatory = True,
         ),
         "_script": attr.label(
