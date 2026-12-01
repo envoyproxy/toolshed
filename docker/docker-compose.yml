@@ -6,13 +6,14 @@ x-bazel-environment: &bazel_environment
 - DOCKER_COMMAND
 - GITHUB_TOKEN
 # The published envoy-build entrypoint reads USER_UID and re-stamps the
-# baked-in `envoybuild` user to match, then drops privileges with gosu.
+# baked-in `envoybuild` user to match, then drops privileges (setpriv).
 # The user is always named `envoybuild` in the image -- only the uid is
 # reconciled -- so USER_NAME is not part of this contract.
 - USER_UID
-# gosu does not rewrite HOME, and the image's home is /home/envoybuild.
 # Point it at the bind-mounted runner home so bazel and the cache land in
 # the same place the host mounts.
+# NOTE: the entrypoint sets HOME to the home of `envoybuild`
+# (/home/envoybuild), as gosu did, so the command does not see this.
 - HOME=/home/runner
 
 x-bazel-command: &bazel_command

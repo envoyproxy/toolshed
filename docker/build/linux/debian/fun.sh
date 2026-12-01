@@ -62,7 +62,7 @@ COMMON_PACKAGES=(
     ca-certificates
     curl
     patch)
-CI_PACKAGES=(git gosu sudo)
+CI_PACKAGES=(git sudo)
 DEBIAN_PACKAGES=(
     aspell
     aspell-en
@@ -277,7 +277,7 @@ install_bazelisk () {
 
 install_qemu () {
     apt_install "${QEMU_PACKAGES[@]}"
-    # The entrypoint drops to $USER_NAME via gosu, but build_sysroot.sh shells
+    # The entrypoint drops to $USER_NAME (setpriv), but build_sysroot.sh shells
     # out to sudo for its privileged steps (debootstrap, chroot, rm -rf, tee,
     # install, mkdir). Without a sudoers rule those prompt for a password and
     # fail with "sudo: a terminal is required to read the password".
