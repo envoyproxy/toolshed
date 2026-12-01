@@ -67,6 +67,28 @@ jobs:
           exit 1
         fi
       shell: bash
+    - name: Test the entrypoint
+      # The test above does not use the entrypoint, which is what gives the build user the uid
+      # that it is asked for, and runs the command as that user.
+      run: |
+        IMAGE_TAG="envoyproxy/envoy-build:ci-v${{ steps.docker-version.outputs.version }}-${{ inputs.arch }}"
+        EXPECTED="user=envoybuild uid=1234 group=envoybuild home=/home/envoybuild pid1=bash"
+        STATUS=0
+        OUTPUT=$(
+            docker run --rm -e USER_UID=1234 -e HOME=/not-this "$IMAGE_TAG" bash -c '
+                echo "user=$(id -un) uid=$(id -u) group=$(id -gn) home=$HOME pid1=$(cat /proc/1/comm)"
+                exit 7') || STATUS=$?
+        echo "$OUTPUT"
+        if [[ "$OUTPUT" != "$EXPECTED" ]]; then
+            echo "✗ The command was not run as expected: ${EXPECTED}" >&2
+            exit 1
+        fi
+        if [[ "$STATUS" -ne 7 ]]; then
+            echo "✗ The exit code of the command was not that of the container: ${STATUS}" >&2
+            exit 1
+        fi
+        echo "✓ The entrypoint runs the command as the build user"
+      shell: bash
 
     - name: Upload OCI artifacts
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
