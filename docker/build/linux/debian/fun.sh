@@ -13,12 +13,27 @@ case $ARCH in
 esac
 
 
+# A download is tried again if the server is not there, or answers with an error
+# that can be expected to pass (`wget` does not retry those unless told to).
+# `wget` waits a second longer before each retry, up to `--waitretry`: 45s in
+# all for these.
+WGET_RETRY=(
+    --tries=10
+    --waitretry=10
+    --retry-connrefused
+    "--retry-on-http-error=408,429,500,502,503,504")
+CURL_RETRY=(
+    --fail
+    --retry 5
+    --retry-delay 10
+    --retry-all-errors)
+
 download_and_check () {
     local to=$1
     local url=$2
     local sha256=$3
     echo "Download: ${url} -> ${to}"
-    wget -q -O "${to}" "${url}"
+    wget -nv "${WGET_RETRY[@]}" -O "${to}" "${url}"
     echo "${sha256}  ${to}" | sha256sum --check
 }
 
@@ -141,7 +156,7 @@ add_apt_key() {
     local key_path="/usr/share/keyrings/${key_id}.gpg"
 
     echo "Add apt key(${key_id}): ${key_url}" >&2
-    wget -qO - "$key_url" | gpg --dearmor | sudo tee "$key_path" > /dev/null
+    wget -nv "${WGET_RETRY[@]}" -O - "$key_url" | gpg --dearmor | sudo tee "$key_path" > /dev/null
     echo -n "$key_path"
 }
 
@@ -185,7 +200,7 @@ install_base () {
     apt_install "${COMMON_PACKAGES[@]}"
 
     # Workaround https://github.com/llvm/llvm-project/issues/75490
-    curl -LO "http://deb.debian.org/debian/pool/main/n/ncurses/libtinfo5_6.4-4_${DEB_ARCH}.deb"
+    curl "${CURL_RETRY[@]}" -LO "http://deb.debian.org/debian/pool/main/n/ncurses/libtinfo5_6.4-4_${DEB_ARCH}.deb"
     dpkg -i "libtinfo5_6.4-4_${DEB_ARCH}.deb"
     rm "libtinfo5_6.4-4_${DEB_ARCH}.deb"
 
@@ -205,7 +220,7 @@ install_base () {
 mobile_install_android () {
     mkdir -p "$ANDROID_HOME"
     cd "$ANDROID_SDK_INSTALL_TARGET"
-    wget -q -O android-tools.zip "${ANDROID_CLI_TOOLS}"
+    wget -nv "${WGET_RETRY[@]}" -O android-tools.zip "${ANDROID_CLI_TOOLS}"
     unzip -q android-tools.zip
     rm android-tools.zip
     mkdir -p sdk/cmdline-tools/latest
@@ -220,7 +235,7 @@ mobile_install_android () {
 mobile_install_jdk () {
     # Download and install the package that adds
     # the Azul APT repository to the list of sources
-    wget -q -O zulu.deb "${ZULU_INSTALL_DEB}"
+    wget -nv "${WGET_RETRY[@]}" -O zulu.deb "${ZULU_INSTALL_DEB}"
     # Install the Java 11 JDK
     apt-get install -y ./zulu.deb
     apt-get update -y
