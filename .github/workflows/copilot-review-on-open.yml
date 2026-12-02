@@ -1,0 +1,27 @@
+name: Copilot review on open
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  request-review:
+    if: >
+      github.event.pull_request.user.type != 'Bot' &&
+      github.event.pull_request.draft == false &&
+      !contains(github.event.pull_request.labels.*.name, 'no-copilot-review')
+    runs-on: ubuntu-latest
+    steps:
+    - name: Request Copilot review as github-actions[bot] (org-billed)
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        PR_ID: ${{ github.event.pull_request.node_id }}
+      run: |
+        gh api graphql -f query='
+          mutation($pr:ID!,$bot:ID!){
+            requestReviews(input:{pullRequestId:$pr, botIds:[$bot], union:true}){
+              pullRequest{ id }
+            }
+          }' -F pr="$PR_ID" -F bot="BOT_kgDOCnlnWA"
