@@ -16,7 +16,7 @@ Broadly the repo is split into 2 types of packages:
   <dd>These are specific to Envoy or work to Envoy's specific requirements and have the <code>envoy.</code> namespace prefix.</dd>
 </dl>
 
-The packages are published to pypi, and used in Envoy by way of `rules_python`.
+The packages are published to PyPI, and used in Envoy by way of `rules_python`.
 
 Other than libraries there are broadly 2 types of runnable code:
 
