@@ -1,0 +1,33 @@
+name: Copilot review on demand
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  rereview:
+    if: >
+      github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '/review') &&
+      contains(fromJSON('["OWNER","MEMBER"]'), github.event.comment.author_association)
+    runs-on: ubuntu-latest
+    steps:
+    - name: Request Copilot review as github-actions[bot] (org-billed)
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        pr_id=$(gh api graphql -f query='
+          query($owner:String!,$repo:String!,$num:Int!){
+            repository(owner:$owner,name:$repo){ pullRequest(number:$num){ id } }
+          }' -F owner="${{ github.repository_owner }}" \
+             -F repo="${{ github.event.repository.name }}" \
+             -F num=${{ github.event.issue.number }} \
+             --jq '.data.repository.pullRequest.id')
+        gh api graphql -f query='
+          mutation($pr:ID!,$bot:ID!){
+            requestReviews(input:{pullRequestId:$pr, botIds:[$bot], union:true}){
+              pullRequest{ id }
+            }
+          }' -F pr="$pr_id" -F bot="BOT_kgDOCnlnWA"
