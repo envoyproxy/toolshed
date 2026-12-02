@@ -22,3 +22,5 @@ Multi-language tooling and libraries for Envoy proxy's CI and development workfl
 ### Development
 
 See [DEVELOPER.md](DEVELOPER.md) for information on building, testing, and contributing to the toolshed.
+
+<!-- appauth rereq test 2026-12-02T15:26:40Z -->
