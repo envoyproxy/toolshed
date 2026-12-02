@@ -3,7 +3,7 @@
 
 <img src="https://github.com/envoyproxy/toolshed/raw/2f3ada749e0d8052b3be2705ac808ed649fcf7e1/envoy-pytooling.png" width="100" align="left" />
 
-Multi-language tooling and libraries for Envoy proxy's CI and development workflows
+Multi-language tooling and libraries for Envoy proxy's CI and development workflows.
 
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/envoyproxy/toolshed/badge)](https://securityscorecards.dev/viewer/?uri=github.com/envoyproxy/toolshed)
 
