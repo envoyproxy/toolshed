@@ -68,7 +68,7 @@ $ pants test ::
 
 ```
 
-You can also test in an individual package, eg:
+You can also test in an individual package, e.g.:
 
 ```shell
 $ pants test envoy.dependency.check::
