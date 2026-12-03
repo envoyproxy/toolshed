@@ -76,7 +76,8 @@ Both entry points run the exact same `run-tests.sh` and `.test.yml` files.
 `ci/checks.jq` turns the checks on a branch's commits into pass rates per
 workflow, and renders them. Nothing in it talks to GitHub: what is wanted is
 asked for as requests, which something else makes, and what was returned is
-given back. `fetch` below is whatever makes them.
+given back. `actions/github/fetch` makes them, which `fetch` stands for below,
+and `actions/envoy/ci/report` is all of this as an action.
 
 ```sh
 import='import "ci/checks" as checks;'
