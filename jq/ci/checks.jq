@@ -1,11 +1,21 @@
 # Pass rates of CI from the checks on a branch's commits, and reports of them.
 #
-# The stages are separate so that the one which talks to GitHub can stay small:
+# Nothing here talks to GitHub. What is wanted from it is asked for as requests,
+# which something else makes, and what it returned is given back:
 #
-#   fetched commits and checks -> runs      which workflow runs to fetch the jobs of
+#   period, date and the time -> frame      the period to report on
+#   branch patterns -> ref_requests -> branches
+#   frame and branches -> commit_requests -> raw
+#   fetched commits and checks -> runs, job_requests -> fetched_jobs
 #   fetched commits, checks and jobs -> report
 #   reports of the months of a year -> year
 #   report -> summary (GFM), slack (a `chat.postMessage` payload)
+#
+# A request is `{id, path, params, paged}` for the REST API, `paged` being the
+# key of the list in a page, or `{id, query, variables, connection}` for
+# GraphQL, `connection` being the path to what the query's `$cursor` pages
+# through. What comes back is an object of what was returned for each, by `id`:
+# the response, the items of every page, or the nodes of the connection.
 #
 # The fetched data, a "raw" report, is the frame of the report and what GitHub
 # returned, unprocessed:
@@ -404,6 +414,253 @@ def months: days | grouped(month_label);
 # The days of the period so far as months, each as its weeks from Sunday. A
 # week which crosses into the next month is split between them.
 def months_of_weeks: months | map(.value |= (grouped(week_of) | map(.value)));
+
+
+# Frames
+
+def stamp: strftime("%Y-%m-%dT%H:%M:%SZ");
+
+def pad2: tostring | if length < 2 then "0" + . else . end;
+
+# A day (`2026-11-22`), which has to be one there is.
+def valid_day:
+  . as $day
+  | (try (day_time | to_day) catch null) as $parsed
+  | if $parsed == $day then . else error("Not a date (YYYY-MM-DD): \($day)") end;
+
+def month_of: .[:7] + "-01";
+
+def next_month:
+  (.[:4] | tonumber) as $year
+  | (.[5:7] | tonumber) as $month
+  | if $month == 12 then "\($year + 1)-01-01" else "\($year)-\($month + 1 | pad2)-01" end;
+
+def last_month:
+  (.[:4] | tonumber) as $year
+  | (.[5:7] | tonumber) as $month
+  | if $month == 1 then "\($year - 1)-12-01" else "\($year)-\($month - 1 | pad2)-01" end;
+
+# The period (`week`, `month` or `year`) which has the day `$date` in it, or
+# the last one to have ended when there is no `$date`. `$now` is the time, in
+# seconds.
+#
+# Weeks run from Sunday to Sunday and months from the 1st, at midnight UTC, so
+# that reports can be compiled. A period which has not ended is not `complete`,
+# and is reported to date.
+def frame($period; $date; $now):
+  ($now | to_day) as $today
+  | (if ($date // "") == "" then null else ($date | valid_day) end) as $day
+  | (if $period == "year" then
+       (($day // $today)[:4] | tonumber | if $day then . else . - 1 end) as $year
+       | {start: "\($year)-01-01", end: "\($year + 1)-01-01", frame: "\($year)"}
+     elif $period == "month" then
+       (if $day then $day | month_of else $today | month_of | last_month end) as $start
+       | {start: $start, end: ($start | next_month), frame: $start[:7]}
+     elif $period == "week" then
+       (($day // ($today | day_time - 7 * 86400 | to_day)) | week_of) as $start
+       | {start: $start, end: ($start | day_time + 7 * 86400 | to_day), frame: $start}
+     else
+       error("Not a period: \($period)")
+     end) as $found
+  | {period: $period,
+     frame: $found.frame,
+     complete: ($now >= ($found.end | day_time)),
+     generated: ($now | floor | stamp),
+     since: "\($found.start)T00:00:00Z",
+     until: "\($found.end)T00:00:00Z"};
+
+# `week-2026-11-22`, `month-2026-11`, `year-2026`
+def frame_name: "\(.period)-\(.frame)";
+
+
+# Fetching
+
+# The `ci-envoy` app, which posts the checks. Workflow tokens cannot look an
+# app up by its slug.
+def CI_APP_ID: 419860;
+
+# Commits with their checks, a page at a time: far fewer requests than a call
+# per commit, which matters as only the head commit of a push has any checks.
+def COMMITS_QUERY:
+  ["query($owner: String!, $name: String!, $ref: String!, $since: GitTimestamp!,",
+   "      $until: GitTimestamp!, $app: Int!, $cursor: String) {",
+   "  repository(owner: $owner, name: $name) {",
+   "    ref(qualifiedName: $ref) {",
+   "      target {",
+   "        ... on Commit {",
+   "          history(first: 50, since: $since, until: $until, after: $cursor) {",
+   "            pageInfo { hasNextPage endCursor }",
+   "            nodes {",
+   "              oid",
+   "              committedDate",
+   "              messageHeadline",
+   "              checkSuites(first: 20, filterBy: {appId: $app}) {",
+   "                pageInfo { hasNextPage }",
+   "                nodes {",
+   "                  checkRuns(first: 100, filterBy: {checkType: ALL}) {",
+   "                    pageInfo { hasNextPage }",
+   "                    nodes { name status conclusion externalId text }",
+   "                  }",
+   "                }",
+   "              }",
+   "            }",
+   "          }",
+   "        }",
+   "      }",
+   "    }",
+   "  }",
+   "}"]
+  | join("\n");
+
+# `main, release/v*` -> `["main", "release/v*"]`
+def patterns: [splits(",") | gsub("^\\s+|\\s+$"; "") | select(. != "")];
+
+def is_pattern: test("[*?\\[]");
+
+# A shell pattern as a regex, matching as Python's `fnmatchcase` does: `*`
+# matches `/` too, a class is negated with `!` and can start with a literal `]`,
+# and a `[` which is never closed is itself.
+#
+# A class is made as `fnmatch.translate` makes one, step for step, as what a
+# range is and what is left when one runs backwards are its own: the class is
+# cut at each `-` which can be a range, the ranges with nothing in them are
+# taken out, and only then is it seen whether what is left is negated.
+def glob_regex:
+  def class:
+    (.[1:-1] | explode) as $chars
+    | ($chars | length) as $length
+    | def escaped: implode | gsub("(?<char>[\\\\\\[\\]^&~|-])"; "\\\(.char)");
+      last(
+        {chunks: [], from: 0, at: (if $chars[0] == 33 then 2 else 1 end)}
+        | recurse(
+            . as $state
+            | (first(range($state.at; $length) | select($chars[.] == 45)) // null) as $hyphen
+            | if $hyphen == null then
+                empty
+              else
+                {chunks: ($state.chunks + [$chars[$state.from:$hyphen]]),
+                 from: ($hyphen + 1),
+                 at: ($hyphen + 3)}
+              end))
+    | (.chunks as $chunks
+       | $chars[.from:] as $rest
+       | if ($rest | length) > 0 then $chunks + [$rest]
+         elif ($chunks | length) > 0 then $chunks[:-1] + [$chunks[-1] + [45]]
+         else [[]] end) as $chunks
+    | reduce range(($chunks | length) - 1; 0; -1) as $at (
+        $chunks;
+        if .[$at - 1][-1] > .[$at][0] then
+          .[$at - 1] = .[$at - 1][:-1] + .[$at][1:] | del(.[$at])
+        else . end)
+    # A `!` is not escaped, so it is still the first of what is left if it was.
+    | map(escaped)
+    | join("-")
+    | if . == "" then "(?!)"
+      elif . == "!" then "."
+      elif startswith("!") then "[^" + .[1:] + "]"
+      else "[" + . + "]" end;
+  [match(
+      "\\*|\\?"
+      + "|\\[!(?:\\][^\\]]*|[^\\]]+)\\]"
+      + "|\\[(?!!)(?:\\][^\\]]*|[^\\]]+)\\]"
+      + "|.";
+      "g").string
+   | if . == "*" then ".*"
+     elif . == "?" then "."
+     elif length > 1 then class
+     elif test("[\\\\^$.|+(){}\\[\\]]") then "\\" + .
+     else . end]
+  | "^" + join("") + "$";
+
+# A path, or part of one, as it goes in a URL: `release/v%31` -> `release/v%2531`
+def uri_path: split("/") | map(@uri) | join("/");
+
+# The branches which could match each pattern: names are not looked up.
+def ref_requests($repo):
+  [patterns[]
+   | select(is_pattern)
+   | {id: .,
+      path: (
+        "/repos/\($repo | uri_path)/git/matching-refs/heads/"
+        + (sub("[*?\\[].*$"; "") | uri_path))}];
+
+# Branch names and patterns as branches, those of a pattern newest version
+# first. `$refs` is what was fetched for `ref_requests`.
+def branches($refs):
+  reduce (patterns[]
+          | . as $pattern
+          | if is_pattern then
+              glob_regex as $regex
+              | [($refs[$pattern] // [])[]
+                 | .ref
+                 | ltrimstr("refs/heads/")
+                 | select(test($regex))]
+              | sort_by(version_key)
+              | reverse[]
+            else . end) as $branch
+    ([]; if any(.[]; . == $branch) then . else . + [$branch] end);
+
+# The commits of each branch in the frame, which is the input, with their
+# checks.
+#
+# A commit is in the period of its committer date, not its author date. Merging
+# a pull request, squashed or rebased, sets that to when it was merged, so it is
+# when the commit reached the branch. Only commits which are pushed directly
+# keep an earlier date: they are tested when they are pushed but counted when
+# they were committed.
+def commit_requests($repo; $branches; $app):
+  . as $frame
+  | ($repo | split("/")) as [$owner, $name]
+  | [$branches[]
+     | {id: .,
+        query: COMMITS_QUERY,
+        variables: {
+          owner: $owner,
+          name: $name,
+          ref: "refs/heads/\(.)",
+          since: $frame.since,
+          # `until` is inclusive in the API, and the next period starts on it.
+          until: ($frame.until | fromdate - 1 | todate),
+          app: $app},
+        connection: ["repository", "ref", "target", "history"]}];
+
+def fetched_commit:
+  if (.checkSuites.pageInfo.hasNextPage
+      or any(.checkSuites.nodes[]; .checkRuns.pageInfo.hasNextPage)) then
+    # A request makes a check per workflow, so this is a commit which was
+    # requested many times over. Better to stop than to report on some of its
+    # checks.
+    error("Commit \(.oid) has more checks than are fetched")
+  else
+    {sha: .oid,
+     date: .committedDate,
+     title: .messageHeadline,
+     checks: [.checkSuites.nodes[].checkRuns.nodes[]
+              | {name, status, conclusion, run_id: .externalId, text}]}
+  end;
+
+# The frame, which is the input, and what was fetched for `commit_requests`,
+# as a raw report. Branches with no commits in the period are left out.
+def raw($repo; $branches; $commits):
+  {schema: SCHEMA, repo: $repo}
+  + .
+  + {branches: (
+      [$branches[]
+       | {key: ., value: [($commits[.] // [])[] | fetched_commit]}
+       | select(.value | length > 0)]
+      | from_entries)};
+
+# The jobs of the runs which are wanted, for a raw report.
+def job_requests:
+  .repo as $repo
+  | [runs[]
+     | {id: .,
+        path: "/repos/\($repo | uri_path)/actions/runs/\(.)/jobs",
+        params: {filter: "latest"},
+        paged: "jobs"}];
+
+# What was fetched for `job_requests` as the jobs of a raw report.
+def fetched_jobs: map_values(map({name, conclusion}));
 
 
 # Summary

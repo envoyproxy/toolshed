@@ -74,19 +74,46 @@ Both entry points run the exact same `run-tests.sh` and `.test.yml` files.
 ## CI reports
 
 `ci/checks.jq` turns the checks on a branch's commits into pass rates per
-workflow, and renders them. Only fetching touches GitHub, so that is all a
-caller has to provide: everything else is a filter here.
+workflow, and renders them. Nothing in it talks to GitHub: what is wanted is
+asked for as requests, which something else makes, and what was returned is
+given back. `fetch` below is whatever makes them.
 
 ```sh
-# 1. Fetch the commits of each branch in the period, with their check runs
-#    (raw.json), then ask which workflow runs to fetch the jobs of.
-jq -L jq -f jq/ci/runs.jq raw.json > runs.json
-# 2. Fetch those (jobs.json), and aggregate.
-jq -L jq --slurpfile jobs jobs.json -f jq/ci/report.jq raw.json > report.json
-# 3. Render.
+import='import "ci/checks" as checks;'
+# 1. The period to report on: a week, a month or a year, the one a date is in
+#    or the last to have ended.
+jq -n -L jq --arg date "$DATE" "$import checks::frame(\"week\"; \$date; now)" > frame.json
+# 2. The branches, which takes fetching those a pattern could match.
+jq -n -L jq "$import \"main,release/v*\" | checks::ref_requests(\"$REPO\")" > requests.json
+fetch requests.json refs.json
+jq -n -L jq --slurpfile refs refs.json \
+    "$import \"main,release/v*\" | checks::branches(\$refs[0])" > branches.json
+# 3. The commits of each branch in the period, with their check runs.
+jq -L jq --slurpfile branches branches.json \
+    "$import checks::commit_requests(\"$REPO\"; \$branches[0]; checks::CI_APP_ID)" \
+    frame.json > requests.json
+fetch requests.json commits.json
+jq -L jq --slurpfile branches branches.json --slurpfile commits commits.json \
+    "$import checks::raw(\"$REPO\"; \$branches[0]; \$commits[0])" frame.json > raw.json
+# 4. The jobs of the workflow runs which failed, and the report.
+jq -L jq "$import checks::job_requests" raw.json > requests.json
+fetch requests.json jobs.json
+jq -L jq --slurpfile jobs jobs.json \
+    "$import checks::report(\$jobs[0] | checks::fetched_jobs)" raw.json > report.json
+# 5. Render.
 jq -r -L jq -f jq/ci/summary.jq report.json >> "$GITHUB_STEP_SUMMARY"
 jq -L jq --arg channel '#ci' --arg url "$RUN_URL" -f jq/ci/slack.jq report.json > slack.json
 ```
+
+A request is `{id, path, params, paged}` for the REST API, `paged` being the
+key of the list in a page, or `{id, query, variables, connection}` for
+GraphQL, `connection` being the path to what the query's `$cursor` pages
+through. What comes back is an object of what was returned for each, by `id`.
+
+Weeks run from Sunday to Sunday and months from the 1st, at midnight UTC, so
+that reports can be compiled. A commit is in the period of its committer date,
+which merging a pull request sets, so that is when it reached the branch: only
+commits which are pushed directly keep an earlier one.
 
 `raw.json` is the frame of the report and what GitHub returned, unprocessed:
 

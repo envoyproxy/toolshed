@@ -1,0 +1,22 @@
+name: ci/checks raw stops at a commit with more checks than were fetched
+imports:
+- ci/checks
+input:
+- oid: aaa
+  checkSuites:
+    pageInfo: {hasNextPage: true}
+    nodes: []
+- oid: bbb
+  checkSuites:
+    pageInfo: {hasNextPage: false}
+    nodes:
+    - checkRuns:
+        pageInfo: {hasNextPage: false}
+        nodes: []
+    - checkRuns:
+        pageInfo: {hasNextPage: true}
+        nodes: []
+expression: '[.[] | [.] as $commits | try ({} | checks::raw("envoyproxy/envoy"; ["main"]; {main: $commits})) catch .]'
+expected:
+- Commit aaa has more checks than are fetched
+- Commit bbb has more checks than are fetched

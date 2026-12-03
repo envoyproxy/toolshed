@@ -1,0 +1,56 @@
+name: ci/checks glob_regex has the classes of a shell pattern
+imports:
+- ci/checks
+input:
+  names:
+  - release/v1
+  - release/v2
+  - release/v]
+  - release/v^
+  - release/v!
+  - release/v[
+  - release/v1.40
+  - release/v2.40
+  - release/v[!]
+  patterns:
+  # A `]` which comes first is one of the class
+  - 'release/v[]1]'
+  - 'release/v[!]1]'
+  # Only `!` negates
+  - 'release/v[^1].*'
+  - 'release/v[!1].*'
+  - 'release/v[1^]'
+  # Which is not a class unless there is something in it, and it is closed
+  - 'release/v[!]'
+  - 'release/v[]'
+  - 'release/v['
+  # What would mean something more to the regex
+  - 'release/v[[]'
+  - 'release/v[&!]'
+  # A range, and a `-` which is not one
+  - 'release/v[0-2]'
+  - 'release/v[1-]*'
+  # A range which runs backwards has nothing in it
+  - 'release/v[z-a]*'
+  - 'release/v[!z-a]'
+  - 'release/v[z-a1]'
+  # And what is left of the class can then be negated
+  - 'release/v[z-a!-2]'
+expression: '.names as $names | [.patterns[] | checks::glob_regex as $regex | [$names[] | select(test($regex))]]'
+expected:
+- ['release/v1', 'release/v]']
+- ['release/v2', 'release/v^', 'release/v!', 'release/v[']
+- ['release/v1.40']
+- ['release/v2.40']
+- ['release/v1', 'release/v^']
+- ['release/v[!]']
+- []
+- ['release/v[']
+- ['release/v[']
+- ['release/v!']
+- ['release/v1', 'release/v2']
+- ['release/v1', 'release/v1.40']
+- []
+- ['release/v1', 'release/v2', 'release/v]', 'release/v^', 'release/v!', 'release/v[']
+- ['release/v1']
+- ['release/v1', 'release/v]', 'release/v^', 'release/v!', 'release/v[']

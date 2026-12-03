@@ -1,0 +1,20 @@
+name: ci/checks frame refuses what is not a date or a period
+imports:
+- ci/checks
+input:
+- [week, '2026-02-30']
+- [month, '2027-02-29']
+- [week, '2026-13-01']
+- [month, '22/11/2026']
+- [year, '2026']
+- [day, '2026-11-22']
+- [fortnight, null]
+expression: '[.[] | . as [$period, $date] | try (checks::frame($period; $date; 0) | .frame) catch .]'
+expected:
+- 'Not a date (YYYY-MM-DD): 2026-02-30'
+- 'Not a date (YYYY-MM-DD): 2027-02-29'
+- 'Not a date (YYYY-MM-DD): 2026-13-01'
+- 'Not a date (YYYY-MM-DD): 22/11/2026'
+- 'Not a date (YYYY-MM-DD): 2026'
+- 'Not a period: day'
+- 'Not a period: fortnight'

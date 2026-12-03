@@ -1,0 +1,37 @@
+name: ci/checks commit_requests asks for the commits of each branch in the period
+imports:
+- ci/checks
+input:
+  period: week
+  frame: '2026-11-22'
+  complete: true
+  generated: '2026-12-02T17:37:25Z'
+  since: '2026-11-22T00:00:00Z'
+  until: '2026-11-29T00:00:00Z'
+expression: >-
+  checks::commit_requests("envoyproxy/envoy"; ["main", "release/v1.40"]; checks::CI_APP_ID)
+  | {pages: (map(.query)
+             | unique
+             | map(test("history\\(first: 50, since: \\$since, until: \\$until, after: \\$cursor\\)"))),
+     requests: map(del(.query))}
+expected:
+  pages: [true]
+  requests:
+  - id: main
+    variables:
+      owner: envoyproxy
+      name: envoy
+      ref: refs/heads/main
+      since: '2026-11-22T00:00:00Z'
+      until: '2026-11-28T23:59:59Z'
+      app: 419860
+    connection: [repository, ref, target, history]
+  - id: release/v1.40
+    variables:
+      owner: envoyproxy
+      name: envoy
+      ref: refs/heads/release/v1.40
+      since: '2026-11-22T00:00:00Z'
+      until: '2026-11-28T23:59:59Z'
+      app: 419860
+    connection: [repository, ref, target, history]

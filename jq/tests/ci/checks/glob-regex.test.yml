@@ -1,0 +1,29 @@
+name: ci/checks glob_regex matches as a shell pattern does
+imports:
+- ci/checks
+input:
+  names:
+  - main
+  - release/v1.9
+  - release/v1.40
+  - release/v1x40
+  - release/v1.40/backports
+  - xrelease/v1.40
+  - feature[1]
+  patterns:
+  - 'release/v*'
+  - 'release/v1.4?'
+  - 'release/v1.[39]*'
+  - 'release/v1.[!4]*'
+  - 'release/v1.40'
+  - 'feature[1]'
+  - '*'
+expression: '.names as $names | [.patterns[] | checks::glob_regex as $regex | [$names[] | select(test($regex))]]'
+expected:
+- ['release/v1.9', 'release/v1.40', 'release/v1x40', 'release/v1.40/backports']
+- ['release/v1.40']
+- ['release/v1.9']
+- ['release/v1.9']
+- ['release/v1.40']
+- []
+- ['main', 'release/v1.9', 'release/v1.40', 'release/v1x40', 'release/v1.40/backports', 'xrelease/v1.40', 'feature[1]']

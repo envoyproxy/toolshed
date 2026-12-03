@@ -1,0 +1,20 @@
+name: ci/checks frame without a date is the last month to have ended
+imports:
+- ci/checks
+input:
+# When the monthly report runs
+- '2026-12-01T03:01:00Z'
+# The last moment of a month, and the first of the next
+- '2026-03-31T23:59:59Z'
+- '2026-04-01T00:00:00Z'
+# New Year's Day
+- '2027-01-01T03:01:00Z'
+# After a leap February
+- '2028-03-01T03:01:00Z'
+expression: '[.[] | fromdate as $now | checks::frame("month"; null; $now) | [.frame, .since, .until, .complete]]'
+expected:
+- ['2026-11', '2026-11-01T00:00:00Z', '2026-12-01T00:00:00Z', true]
+- ['2026-02', '2026-02-01T00:00:00Z', '2026-03-01T00:00:00Z', true]
+- ['2026-03', '2026-03-01T00:00:00Z', '2026-04-01T00:00:00Z', true]
+- ['2026-12', '2026-12-01T00:00:00Z', '2027-01-01T00:00:00Z', true]
+- ['2028-02', '2028-02-01T00:00:00Z', '2028-03-01T00:00:00Z', true]
