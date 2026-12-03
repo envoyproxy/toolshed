@@ -1,0 +1,39 @@
+uses: ./actions/envoy/ci/report
+id: report
+with:
+  repo: envoyproxy/envoy
+  branches: main
+  output-path: /tmp/ci-report-test.json
+  summary: false
+
+after:
+- shell: bash
+  env:
+    FRAME: ${{ steps.report.outputs.frame }}
+  run: |
+    OUTPUT=/tmp/ci-report-test.json
+    check () {
+        if jq -e --arg frame "$FRAME" "$2" "$OUTPUT" > /dev/null; then
+            echo "success:$1" >> "$TEST_OUTPUT"
+        else
+            echo "fail:$1" >> "$TEST_OUTPUT"
+        fi
+    }
+    check "The last week is reported on" \
+        '.period == "week" and .complete and $frame == "week-\(.frame)"'
+    check "It is a week from Sunday" \
+        '(.since | fromdate | gmtime[6]) == 0 and ((.until | fromdate) - (.since | fromdate)) == 7 * 86400'
+    check "Only the branch asked for is in it" '(.branches | keys) == ["main"]'
+    check "Its commits have CI" '.branches.main.commits_with_ci > 0'
+    check "Every commit is in the week" \
+        '. as $report | all(.branches.main.history[]; .date >= $report.since and .date < $report.until)'
+    rm -f "$OUTPUT"
+- shell: bash
+  env:
+    SLACK: ${{ steps.report.outputs.slack }}
+  run: |
+    if [[ "$(jq -r .channel <<< "$SLACK")" == "#envoy-ci" ]]; then
+        echo "success:There is a Slack message" >> "$TEST_OUTPUT"
+    else
+        echo "fail:There is a Slack message" >> "$TEST_OUTPUT"
+    fi
