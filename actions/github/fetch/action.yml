@@ -1,0 +1,43 @@
+name: GitHub fetch
+description: >-
+  Fetch what is asked for from the GitHub API, REST or GraphQL, with paging, rate limits and
+  retries.
+author: phlax
+
+inputs:
+  requests:
+    type: string
+    required: true
+    description: >-
+      Path to a JSON list of requests: `{id, path, params, paged}` for REST, where `paged` is
+      the key of the list in a page or `true` where a page is the list, or
+      `{id, query, variables, connection}` for GraphQL, where `connection` is the path to what
+      the query's `$cursor` pages through.
+  output-path:
+    type: string
+    required: true
+    description: >-
+      Where to write a JSON object of what was returned for each request, by `id`: the
+      response, the items of every page, or the nodes of the connection.
+  token:
+    type: string
+    default: ${{ github.token }}
+    description: GitHub token
+
+outputs:
+  path:
+    value: ${{ inputs.output-path }}
+    description: Where what was fetched is
+
+
+runs:
+  using: composite
+  steps:
+  - shell: bash
+    run: |
+      python3 "${FETCH_ACTION_PATH}/fetch.py" --requests "$REQUESTS" --out "$OUTPUT_PATH"
+    env:
+      FETCH_ACTION_PATH: ${{ github.action_path }}
+      GITHUB_TOKEN: ${{ inputs.token }}
+      OUTPUT_PATH: ${{ inputs.output-path }}
+      REQUESTS: ${{ inputs.requests }}
