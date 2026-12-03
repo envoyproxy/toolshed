@@ -60,7 +60,7 @@ runs:
     shell: bash
     env:
       GH_TOKEN: "${{ inputs.GITHUB_TOKEN }}"
-  - uses: envoyproxy/toolshed/actions/jq@a8216ac61470af7180efc4639f7010902b64343c
+  - uses: envoyproxy/toolshed/actions/jq@d7c643b0d86709403e6eb50d63dffa7acc7a4e95
     id: issue-id
     with:
       input: ${{ steps.issue-query.outputs.result }}
