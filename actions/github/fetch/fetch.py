@@ -84,13 +84,15 @@ def _response(url, token, data=None):
         except urllib.error.HTTPError as e:
             wait = _limited(e, attempt)
             if wait is not None:
-                print(f"Rate limited: {url}", file=sys.stderr)
+                print(f"Rate limited ({e.code}): {url}", file=sys.stderr)
             elif e.code >= 500:
+                print(f"Failed ({e.code}): {url}", file=sys.stderr)
                 wait = 5 * (attempt + 1)
             else:
                 raise
-        except (OSError, http.client.HTTPException):
+        except (OSError, http.client.HTTPException) as e:
             # Timeouts and dropped connections
+            print(f"Failed ({type(e).__name__}: {e}): {url}", file=sys.stderr)
             wait = 5 * (attempt + 1)
         if attempt + 1 < ATTEMPTS:
             # There is nothing to wait for after the last one.
