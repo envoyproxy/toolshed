@@ -1,0 +1,61 @@
+uses: ./actions/github/fetch
+with:
+  requests: /tmp/fetch-test-requests.json
+  output-path: /tmp/fetch-test-output.json
+
+before:
+- shell: bash
+  run: |
+    python3 -m unittest -v actions/github/fetch/fetch_test.py
+- shell: bash
+  run: |
+    history () {
+        cat <<QUERY
+    query(\$cursor: String) {
+      repository(owner: "envoyproxy", name: "toolshed") {
+        ref(qualifiedName: "refs/heads/$1") {
+          target {
+            ... on Commit {
+              history(first: 2, since: "2023-12-01T00:00:00Z", until: "2023-12-08T00:00:00Z", after: \$cursor) {
+                pageInfo { hasNextPage endCursor }
+                nodes { oid }
+              }
+            }
+          }
+        }
+      }
+    }
+    QUERY
+    }
+    jq -n --arg history "$(history main)" --arg nowhere "$(history no-such-branch)" '
+      ["repository", "ref", "target", "history"] as $connection
+      | [{id: "repo", path: "/repos/envoyproxy/toolshed"},
+         {id: "refs", path: "/repos/envoyproxy/toolshed/git/matching-refs/heads/main"},
+         {id: "commits",
+          path: "/repos/envoyproxy/toolshed/commits",
+          params: {since: "2023-12-01T00:00:00Z", until: "2023-12-08T00:00:00Z"},
+          paged: true},
+         {id: "history", query: $history, connection: $connection},
+         {id: "nowhere", query: $nowhere, connection: $connection}]' \
+      > /tmp/fetch-test-requests.json
+
+after:
+- shell: bash
+  run: |
+    OUTPUT=/tmp/fetch-test-output.json
+    check () {
+        if jq -e "$2" "$OUTPUT" > /dev/null; then
+            echo "success:$1" >> "$TEST_OUTPUT"
+        else
+            echo "fail:$1" >> "$TEST_OUTPUT"
+        fi
+    }
+    check "Everything asked for is there, in order" \
+        'keys_unsorted == ["repo", "refs", "commits", "history", "nowhere"]'
+    check "A response is as returned" '.repo.full_name == "envoyproxy/toolshed"'
+    check "A list is as returned" 'any(.refs[]; .ref == "refs/heads/main")'
+    check "Pages are a list of their items" '(.commits | type) == "array" and (.commits | length) > 0'
+    check "A connection is its nodes" \
+        '(.history | length) > 2 and all(.history[]; .oid | test("^[0-9a-f]{40}$"))'
+    check "A connection which is not there has no nodes" '.nowhere == []'
+    rm -f /tmp/fetch-test-requests.json "$OUTPUT"
