@@ -1,0 +1,50 @@
+uses: ./actions/envoy/ci/collect
+id: collect
+with:
+  repo: envoyproxy/envoy
+  branches: main
+  # Enough to see that jobs are collected, without asking for those of every run
+  jobs: failed
+  # A space, as nothing here should mind one
+  output-path: /tmp/ci collect test
+
+after:
+- shell: bash
+  env:
+    FRAME: ${{ steps.collect.outputs.frame }}
+  run: |
+    OUTPUT="/tmp/ci collect test"
+    check () {
+        if jq -e --arg frame "$FRAME" "$2" "${OUTPUT}/$3" > /dev/null; then
+            echo "success:$1" >> "$TEST_OUTPUT"
+        else
+            echo "fail:$1" >> "$TEST_OUTPUT"
+        fi
+    }
+    check "The last day is collected" \
+        '.period == "day" and .complete and $frame == "day-\(.frame)"' frame.json
+    check "It is a day" '((.until | fromdate) - (.since | fromdate)) == 86400' frame.json
+    check "Only the branch asked for is in it" '. == ["main"]' branches.json
+    check "Commits are as GitHub returned them" \
+        'keys == ["main"] and all(.main[]; has("oid") and has("committedDate") and has("checkSuites"))' \
+        commits.json
+    check "Jobs are by run, as GitHub returned them" \
+        'type == "object" and all(.[][]; has("id") and has("started_at") and has("labels"))' jobs.json
+    # Which runs are wanted is for the `ci/checks` module and its tests: this is that the jobs
+    # of each of them were collected, so not that there is nothing where there were none.
+    WANTED="$(
+        jq -c -L "${GITHUB_WORKSPACE}/jq" \
+            --slurpfile branches "${OUTPUT}/branches.json" \
+            --slurpfile commits "${OUTPUT}/commits.json" \
+            'import "ci/checks" as checks;
+             checks::raw("envoyproxy/envoy"; $branches[0]; $commits[0])
+             | checks::runs | map(tostring) | sort' \
+            "${OUTPUT}/frame.json")"
+    echo "Runs which failed: ${WANTED}"
+    if jq -e --argjson wanted "$WANTED" \
+            '(keys | sort) == $wanted and all(.[]; length > 0)' "${OUTPUT}/jobs.json" > /dev/null; then
+        echo "success:The jobs of every run which failed are collected" >> "$TEST_OUTPUT"
+    else
+        echo "fail:The jobs of every run which failed are collected" >> "$TEST_OUTPUT"
+    fi
+    rm -rf "$OUTPUT"

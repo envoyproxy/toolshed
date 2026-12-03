@@ -1,0 +1,156 @@
+name: Envoy CI collect
+description: >-
+  Collect what GitHub has of postsubmit CI for a day, a week or a month: the commits of each
+  branch with their checks, and the jobs of their workflow runs, as it returned them.
+author: phlax
+
+inputs:
+  period:
+    type: string
+    default: day
+    description: Period to collect, `day`, `week` or `month`.
+  date:
+    type: string
+    description: Any date (YYYY-MM-DD) in the period. Defaults to the last complete one.
+  branches:
+    type: string
+    default: main,release/v*
+    description: Comma-separated branches or patterns to collect.
+  repo:
+    type: string
+    default: ${{ github.repository }}
+    description: Repository to collect from.
+  app-id:
+    type: string
+    description: Id of the app which posts the checks. Defaults to that of `ci-envoy`.
+  jobs:
+    type: string
+    default: all
+    description: >-
+      The runs to collect the jobs of: `all`, or `failed` for only those which failed or had a
+      job which was allowed to.
+  output-path:
+    type: string
+    default: ci-collected
+    description: >-
+      Directory to write to: `frame.json` (the period), `branches.json`, `commits.json` (the
+      commits of each branch, with their check runs) and `jobs.json` (the jobs of each run).
+  token:
+    type: string
+    default: ${{ github.token }}
+    description: GitHub token, which needs to read the checks and actions of `repo`.
+
+outputs:
+  frame:
+    value: ${{ steps.name.outputs.value }}
+    description: Name of what was collected, eg `day-2026-11-22`, `month-2026-11`.
+  path:
+    value: ${{ inputs.output-path }}
+    description: Where what was collected is
+
+
+runs:
+  using: composite
+  steps:
+  - shell: bash
+    run: |
+      if [[ "$PERIOD" == "year" ]]; then
+          echo "::error::GitHub does not keep a year of checks: collect its days or months"
+          exit 1
+      fi
+      if [[ "$JOBS" != "all" && "$JOBS" != "failed" ]]; then
+          echo "::error::Not something to collect the jobs of: ${JOBS}"
+          exit 1
+      fi
+      mkdir -p "$OUTPUT" "$WORK"
+    env:
+      JOBS: ${{ inputs.jobs }}
+      OUTPUT: ${{ inputs.output-path }}
+      PERIOD: ${{ inputs.period }}
+      WORK: ${{ runner.temp }}/ci-collect
+
+  # What to fetch is the `ci/checks` jq module's: these steps only pass what it asks for to
+  # the fetcher. Nothing which was fetched is changed.
+  - id: frame
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      output-path: ${{ inputs.output-path }}/frame.json
+      filter: |
+        import "ci/checks" as checks;
+        checks::frame(env.PERIOD; env.DATE; now)
+    env:
+      DATE: ${{ inputs.date }}
+      PERIOD: ${{ inputs.period }}
+  - id: name
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      input: ${{ steps.frame.outputs.value }}
+      options: -r
+      filter: |
+        import "ci/checks" as checks;
+        checks::frame_name
+  - uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      output-path: ${{ runner.temp }}/ci-collect/ref-requests.json
+      filter: |
+        import "ci/checks" as checks;
+        env.BRANCHES | checks::ref_requests(env.REPO)
+    env:
+      BRANCHES: ${{ inputs.branches }}
+      REPO: ${{ inputs.repo }}
+  - uses: envoyproxy/toolshed/actions/github/fetch@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      requests: ${{ runner.temp }}/ci-collect/ref-requests.json
+      output-path: ${{ runner.temp }}/ci-collect/refs.json
+      token: ${{ inputs.token }}
+  - uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      options: -c --slurpfile refs ${{ runner.temp }}/ci-collect/refs.json
+      output-path: ${{ inputs.output-path }}/branches.json
+      filter: |
+        import "ci/checks" as checks;
+        env.BRANCHES | checks::branches($refs[0])
+    env:
+      BRANCHES: ${{ inputs.branches }}
+  - uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      input: ${{ inputs.output-path }}/frame.json
+      input-format: json-path
+      options: -c --slurpfile branches "$COLLECTED/branches.json"
+      output-path: ${{ runner.temp }}/ci-collect/commit-requests.json
+      filter: |
+        import "ci/checks" as checks;
+        (env.APP_ID | if (. // "") == "" then checks::CI_APP_ID else tonumber end) as $app
+        | checks::commit_requests(env.REPO; $branches[0]; $app)
+    env:
+      APP_ID: ${{ inputs.app-id }}
+      COLLECTED: ${{ inputs.output-path }}
+      REPO: ${{ inputs.repo }}
+  - uses: envoyproxy/toolshed/actions/github/fetch@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      requests: ${{ runner.temp }}/ci-collect/commit-requests.json
+      output-path: ${{ inputs.output-path }}/commits.json
+      token: ${{ inputs.token }}
+  # What was fetched is a lot, so it is only ever read from where it was written.
+  - uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      input: ${{ inputs.output-path }}/frame.json
+      input-format: json-path
+      options: >-
+        -c
+        --slurpfile branches "$COLLECTED/branches.json"
+        --slurpfile commits "$COLLECTED/commits.json"
+      output-path: ${{ runner.temp }}/ci-collect/job-requests.json
+      filter: |
+        import "ci/checks" as checks;
+        checks::raw(env.REPO; $branches[0]; $commits[0])
+        | checks::job_requests(env.JOBS == "all")
+    env:
+      COLLECTED: ${{ inputs.output-path }}
+      JOBS: ${{ inputs.jobs }}
+      REPO: ${{ inputs.repo }}
+  - uses: envoyproxy/toolshed/actions/github/fetch@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      requests: ${{ runner.temp }}/ci-collect/job-requests.json
+      output-path: ${{ inputs.output-path }}/jobs.json
+      token: ${{ inputs.token }}
