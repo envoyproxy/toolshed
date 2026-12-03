@@ -130,7 +130,7 @@ commits which are pushed directly keep an earlier one.
  "jobs": {"123": [{"name": "...", "conclusion": "failure"}]}}
 ```
 
-`period` is `week`, `month` or `year`, and `complete` is false for a period
+`period` is `day`, `week`, `month` or `year`, and `complete` is false for a period
 which has not ended, which is then reported to date. A check's `status`,
 `conclusion` and `text` are as the GraphQL API gives them for a check run,
 and a job's `name` and `conclusion` as the REST API does. `jobs` can be in

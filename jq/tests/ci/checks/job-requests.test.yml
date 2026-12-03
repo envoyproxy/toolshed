@@ -28,7 +28,10 @@ input:
       conclusion: failure
       id: 2
       steps: []
-expression: '{requests: (.raw | checks::job_requests), jobs: (.fetched | checks::fetched_jobs)}'
+expression: >-
+  {requests: (.raw | checks::job_requests),
+   all: (.raw | checks::job_requests(true) | map(.id)),
+   jobs: (.fetched | checks::fetched_jobs)}
 expected:
   requests:
   - id: '123'
@@ -36,6 +39,7 @@ expected:
     params:
       filter: latest
     paged: jobs
+  all: ['123', '124']
   jobs:
     '123':
     - name: 'Check (postsubmit/main@aaa) / asan'

@@ -1,4 +1,4 @@
-name: ci/checks runs is the runs which failed or had an allowed failure
+name: ci/checks runs is the runs which failed or had an allowed failure, or every run
 imports:
 - ci/checks
 input:
@@ -154,7 +154,17 @@ input:
       conclusion: failure
     - name: request / complete
       conclusion: success
-expression: checks::runs
+expression: '{failed: checks::runs, all: checks::runs(true)}'
 expected:
-- '101'
-- '103'
+  failed:
+  - '101'
+  - '103'
+  # Only those which were for a branch as postsubmit
+  all:
+  - '100'
+  - '101'
+  - '102'
+  - '103'
+  - '104'
+  - '105'
+  - '200'

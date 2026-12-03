@@ -27,7 +27,7 @@
 #
 # `status` and `conclusion` are as the GraphQL API gives them for a check run
 # (`COMPLETED`, `SUCCESS`), and a job's `conclusion` as the REST API does
-# (`failure`). `period` is `week`, `month` or `year`, and the times are
+# (`failure`). `period` is `day`, `week`, `month` or `year`, and the times are
 # `%Y-%m-%dT%H:%M:%SZ`.
 
 def SCHEMA: 6;
@@ -121,18 +121,20 @@ def commit($branch):
 
 def commits($branch): [.[] | commit($branch)];
 
-# The runs whose jobs are wanted: those which failed, or had a job which was
-# allowed to.
-def runs:
+# The runs whose jobs are wanted: with `$all` every run for the branches, and
+# otherwise those which failed, or had a job which was allowed to.
+def runs($all):
   [.branches
    | to_entries[]
    | .key as $branch
    | .value
    | commits($branch)[]
    | .checks[]
-   | select((.outcome == "failure" or (.allowed | length) > 0) and (.run_id | is_digits))
+   | select(($all or .outcome == "failure" or (.allowed | length) > 0) and (.run_id | is_digits))
    | .run_id]
   | unique;
+
+def runs: runs(false);
 
 # `Check (postsubmit/main@1e013e6) / asan / ...` -> `Check / asan / ...`
 def job_name: gsub("\\s*\\((?:postsubmit|pr)/[^)]*\\)"; "");
@@ -440,12 +442,12 @@ def last_month:
   | (.[5:7] | tonumber) as $month
   | if $month == 1 then "\($year - 1)-12-01" else "\($year)-\($month - 1 | pad2)-01" end;
 
-# The period (`week`, `month` or `year`) which has the day `$date` in it, or
-# the last one to have ended when there is no `$date`. `$now` is the time, in
-# seconds.
+# The period (`day`, `week`, `month` or `year`) which has the day `$date` in
+# it, or the last one to have ended when there is no `$date`. `$now` is the
+# time, in seconds.
 #
-# Weeks run from Sunday to Sunday and months from the 1st, at midnight UTC, so
-# that reports can be compiled. A period which has not ended is not `complete`,
+# Days run from midnight UTC, weeks from Sunday to Sunday and months from the
+# 1st, so that reports can be compiled. A period which has not ended is not `complete`,
 # and is reported to date.
 def frame($period; $date; $now):
   ($now | to_day) as $today
@@ -459,6 +461,9 @@ def frame($period; $date; $now):
      elif $period == "week" then
        (($day // ($today | day_time - 7 * 86400 | to_day)) | week_of) as $start
        | {start: $start, end: ($start | day_time + 7 * 86400 | to_day), frame: $start}
+     elif $period == "day" then
+       ($day // ($today | day_time - 86400 | to_day)) as $start
+       | {start: $start, end: ($start | day_time + 86400 | to_day), frame: $start}
      else
        error("Not a period: \($period)")
      end) as $found
@@ -469,7 +474,7 @@ def frame($period; $date; $now):
      since: "\($found.start)T00:00:00Z",
      until: "\($found.end)T00:00:00Z"};
 
-# `week-2026-11-22`, `month-2026-11`, `year-2026`
+# `day-2026-11-22`, `week-2026-11-22`, `month-2026-11`, `year-2026`
 def frame_name: "\(.period)-\(.frame)";
 
 
@@ -651,13 +656,15 @@ def raw($repo; $branches; $commits):
       | from_entries)};
 
 # The jobs of the runs which are wanted, for a raw report.
-def job_requests:
+def job_requests($all):
   .repo as $repo
-  | [runs[]
+  | [runs($all)[]
      | {id: .,
         path: "/repos/\($repo | uri_path)/actions/runs/\(.)/jobs",
         params: {filter: "latest"},
         paged: "jobs"}];
+
+def job_requests: job_requests(false);
 
 # What was fetched for `job_requests` as the jobs of a raw report.
 def fetched_jobs: map_values(map({name, conclusion}));
@@ -865,7 +872,8 @@ def frame_text:
   (.since[:10] | day_time) as $since
   | ({year: ($since | strftime("%Y")),
       month: ($since | strftime("%B %Y")),
-      week: "week of \(.since[:10])"}[.period]) as $text
+      week: "week of \(.since[:10])",
+      day: .since[:10]}[.period]) as $text
   | if .complete then $text else "\($text) to date" end;
 
 def branch_summary($report; $branch):
