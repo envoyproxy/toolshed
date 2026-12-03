@@ -1,0 +1,31 @@
+name: ci/checks frame of a period which has not ended is not complete
+imports:
+- ci/checks
+input:
+- period: week
+  date: '2026-11-29'
+  now: '2026-12-02T17:37:25Z'
+- period: week
+  date: '2026-11-29'
+  now: '2026-12-05T23:59:59Z'
+- period: week
+  date: '2026-11-29'
+  now: '2026-12-06T00:00:00Z'
+- period: month
+  date: '2026-12-02'
+  now: '2026-12-02T17:37:25Z'
+expression: >-
+  [.[] | checks::frame(.period; .date; .now | fromdate)]
+  | {first: .[0], rest: (.[1:] | map([checks::frame_name, .complete, .generated]))}
+expected:
+  first:
+    period: week
+    frame: '2026-11-29'
+    complete: false
+    generated: '2026-12-02T17:37:25Z'
+    since: '2026-11-29T00:00:00Z'
+    until: '2026-12-06T00:00:00Z'
+  rest:
+  - ['week-2026-11-29', false, '2026-12-05T23:59:59Z']
+  - ['week-2026-11-29', true, '2026-12-06T00:00:00Z']
+  - ['month-2026-12', false, '2026-12-02T17:37:25Z']

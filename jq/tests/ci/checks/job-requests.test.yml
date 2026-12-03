@@ -1,0 +1,44 @@
+name: ci/checks job_requests asks for the jobs of the runs which failed
+imports:
+- ci/checks
+input:
+  raw:
+    repo: envoyproxy/envoy
+    branches:
+      main:
+      - sha: aaa
+        checks:
+        - name: Envoy/Checks
+          status: COMPLETED
+          conclusion: FAILURE
+          run_id: '123'
+          text: 'Envoy/Checks (postsubmit/main@aaa)'
+        - name: Envoy/Publish
+          status: COMPLETED
+          conclusion: SUCCESS
+          run_id: '124'
+          text: 'Envoy/Publish (postsubmit/main@aaa)'
+  fetched:
+    '123':
+    - name: 'Check (postsubmit/main@aaa) / asan'
+      conclusion: failure
+      id: 1
+      steps: []
+    - name: request / complete
+      conclusion: failure
+      id: 2
+      steps: []
+expression: '{requests: (.raw | checks::job_requests), jobs: (.fetched | checks::fetched_jobs)}'
+expected:
+  requests:
+  - id: '123'
+    path: /repos/envoyproxy/envoy/actions/runs/123/jobs
+    params:
+      filter: latest
+    paged: jobs
+  jobs:
+    '123':
+    - name: 'Check (postsubmit/main@aaa) / asan'
+      conclusion: failure
+    - name: request / complete
+      conclusion: failure

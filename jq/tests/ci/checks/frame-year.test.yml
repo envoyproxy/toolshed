@@ -1,0 +1,16 @@
+name: ci/checks frame is the year which a date is in, or the last to have ended
+imports:
+- ci/checks
+input:
+- now: '2027-01-01T05:01:00Z'
+- now: '2026-12-31T23:59:59Z'
+- now: '2026-12-02T17:37:25Z'
+  date: '2026-06-01'
+- now: '2026-12-02T17:37:25Z'
+  date: '2024-02-29'
+expression: '[.[] | checks::frame("year"; .date; .now | fromdate) | [.frame, .since, .until, .complete]]'
+expected:
+- ['2026', '2026-01-01T00:00:00Z', '2027-01-01T00:00:00Z', true]
+- ['2025', '2025-01-01T00:00:00Z', '2026-01-01T00:00:00Z', true]
+- ['2026', '2026-01-01T00:00:00Z', '2027-01-01T00:00:00Z', false]
+- ['2024', '2024-01-01T00:00:00Z', '2025-01-01T00:00:00Z', true]

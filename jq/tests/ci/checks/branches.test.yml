@@ -1,0 +1,25 @@
+name: ci/checks branches are those named and those matching, newest version first
+imports:
+- ci/checks
+input:
+  patterns: 'main,release/v*,release/v1.37,stable,nothing/*'
+  refs:
+    'release/v*':
+    - ref: refs/heads/release/v1.9
+    - ref: refs/heads/release/v1.37
+    - ref: refs/heads/release/v1.40
+    - ref: refs/heads/release/v1.10
+    - ref: refs/heads/release/v2.0
+    # The prefix is all that is asked for
+    - ref: refs/heads/release/version-docs
+    'nothing/*': []
+expression: '.refs as $refs | .patterns | checks::branches($refs)'
+expected:
+- main
+- release/v2.0
+- release/v1.40
+- release/v1.37
+- release/v1.10
+- release/v1.9
+- release/version-docs
+- stable

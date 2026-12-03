@@ -1,0 +1,23 @@
+name: ci/checks frame without a date is the last week to have ended
+imports:
+- ci/checks
+input:
+# When the weekly report runs, and the moments either side of a week ending
+- '2026-11-29T02:01:00Z'
+- '2026-12-05T23:59:59Z'
+- '2026-12-06T00:00:00Z'
+# The first Sunday of a year
+- '2027-01-03T02:01:00Z'
+# The Sunday after a leap day
+- '2028-03-05T02:01:00Z'
+expression: >-
+  [.[]
+   | fromdate as $now
+   | (checks::frame("week"; null; $now), checks::frame("week"; ""; $now))
+   | [.frame, .until, .complete]]
+  | unique
+expected:
+- ['2026-11-22', '2026-11-29T00:00:00Z', true]
+- ['2026-11-29', '2026-12-06T00:00:00Z', true]
+- ['2026-12-27', '2027-01-03T00:00:00Z', true]
+- ['2028-02-27', '2028-03-05T00:00:00Z', true]
