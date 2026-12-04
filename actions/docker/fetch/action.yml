@@ -13,7 +13,7 @@ inputs:
 runs:
   using: "composite"
   steps:
-  - uses: envoyproxy/toolshed/actions/fetch@447562f13f38a65f5841f8cd5071bf0963d98f81
+  - uses: envoyproxy/toolshed/actions/fetch@49bb39c1453fc30e70477d0796dfb74a79d44a0e
     id: fetch
     with:
       url: ${{ inputs.url }}
