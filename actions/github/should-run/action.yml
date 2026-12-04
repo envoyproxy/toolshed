@@ -41,7 +41,7 @@ runs:
     if: inputs.checkout-repo
     with:
       fetch-depth: 0
-  - uses: envoyproxy/toolshed/actions/bson@05f8859fb11e566464be859006d8bb6074980ed3
+  - uses: envoyproxy/toolshed/actions/bson@d36fb72d19377c51402fb2c8869e8399f205abf3
     id: changed
     with:
       input: |
@@ -59,20 +59,20 @@ runs:
       result-filter: |
         rtrimstr("\n")
         | split("\n")
-  - uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
+  - uses: envoyproxy/toolshed/actions/jq@d36fb72d19377c51402fb2c8869e8399f205abf3
     id: config
     with:
       input: ${{ inputs.config }}
       input-format: yaml
       filter: |
         {"check": .}
-  - uses: envoyproxy/toolshed/actions/torun@05f8859fb11e566464be859006d8bb6074980ed3
+  - uses: envoyproxy/toolshed/actions/torun@d36fb72d19377c51402fb2c8869e8399f205abf3
     id: torun
     with:
       event: ${{ inputs.event }}
       paths: ${{ steps.changed.outputs.output }}
       config: ${{ steps.config.outputs.value }}
-  - uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
+  - uses: envoyproxy/toolshed/actions/jq@d36fb72d19377c51402fb2c8869e8399f205abf3
     id: check
     with:
       input: ${{ steps.torun.outputs.runs }}
