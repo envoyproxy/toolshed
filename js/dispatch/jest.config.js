@@ -1,6 +1,3 @@
-const nock = require('nock')
-nock.disableNetConnect()
-
 const processStdoutWrite = process.stdout.write.bind(process.stdout)
 process.stdout.write = (str, encoding, cb) => {
   if (typeof str !== 'string' || !str.match(/^##/)) {
@@ -11,11 +8,12 @@ process.stdout.write = (str, encoding, cb) => {
 
 module.exports = {
   clearMocks: true,
-  moduleFileExtensions: ['js', 'ts'],
+  moduleFileExtensions: ['js', 'mjs', 'ts'],
+  setupFiles: ['<rootDir>/jest.setup.ts'],
   testEnvironment: 'node',
   testMatch: ['**/*.test.ts'],
   transform: {
-    '^.+\\.[tj]sx?$': ['ts-jest', {
+    '^.+\\.m?[tj]sx?$': ['<rootDir>/jest.transform.js', {
       tsconfig: 'tsconfig.test.json',
     }],
   },
