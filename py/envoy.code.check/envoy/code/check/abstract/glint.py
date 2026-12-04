@@ -42,9 +42,10 @@ class NewlineChecker(directory.ADirectoryContext):
                 if not self._has_newline(target))
 
     def _has_newline(self, target: str | pathlib.Path) -> bool:
+        # An empty file has no last line to end.
         return (
             utils.last_n_bytes_of(target)
-            == b'\n')
+            in (b'\n', b''))
 
 
 @abstracts.implementer(interface.IGlintCheck)
