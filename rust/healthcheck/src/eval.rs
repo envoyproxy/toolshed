@@ -227,6 +227,7 @@ fn assemble<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probe::MAX_BLOCKED;
     use std::fs;
     use std::net::TcpListener;
     use std::time::{Duration, Instant};
@@ -457,9 +458,11 @@ checks:
             peak
         });
         // The one that ran the check, and those it shared the probes with.
-        // Each probe may have one more out, looking up what is listening.
+        // Each probe has one more out while it looks up where to connect,
+        // which it leaves behind if that takes longer than the probe has,
+        // as it can here. Those have a limit of their own.
         assert!(
-            peak <= before + 2 * MAX_THREADS,
+            peak <= before + MAX_THREADS + MAX_BLOCKED,
             "{peak} threads, from {before}"
         );
         // And they are kept busy: one at a time this would take 20s.

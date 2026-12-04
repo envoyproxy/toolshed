@@ -48,9 +48,12 @@ struct Limit {
     most: usize,
 }
 
+/// How many blocking calls probes may have under way between them.
+pub(crate) const MAX_BLOCKED: usize = 64;
+
 static BLOCKED: Limit = Limit {
     out: AtomicUsize::new(0),
-    most: 64,
+    most: MAX_BLOCKED,
 };
 
 impl Limit {
