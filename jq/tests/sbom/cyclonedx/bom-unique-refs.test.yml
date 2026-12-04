@@ -1,0 +1,18 @@
+name: sbom/cyclonedx::bom gives dependencies of the same repository and version their own refs
+
+imports: [sbom/cyclonedx]
+
+input:
+  proto-a: {version: 1, urls: ["https://github.com/example/protos/releases/download/v1/a.tar.gz"]}
+  proto-b: {version: 1, urls: ["https://github.com/example/protos/releases/download/v1/b.tar.gz"]}
+
+expression: |
+  cyclonedx::bom({name: "app", version: "1"})
+  | {refs: (.components | map(.["bom-ref"])),
+     purls: (.components | map(.purl)),
+     dependsOn: .dependencies[0].dependsOn}
+
+expected:
+  refs: [proto-a, proto-b]
+  purls: [pkg:github/example/protos@v1, pkg:github/example/protos@v1]
+  dependsOn: [proto-a, proto-b]

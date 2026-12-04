@@ -1,0 +1,15 @@
+name: sbom/cyclonedx::purl encodes the tag of a GitHub download once, encoded in its URL or not
+
+imports: [sbom/cyclonedx]
+
+input:
+- {version: "1.0", urls: ["https://github.com/example/widget/archive/refs/tags/release%2F1.0.tar.gz"]}
+- {version: "1.0", urls: ["https://github.com/example/widget/archive/refs/tags/release/1.0.tar.gz"]}
+- {version: "1.0", urls: ["https://github.com/example/widget/releases/download/v1.0+build%231/widget.tar.gz"]}
+
+expression: 'map(cyclonedx::purl("widget"))'
+
+expected:
+- "pkg:github/example/widget@release%2F1.0"
+- "pkg:github/example/widget@release%2F1.0"
+- "pkg:github/example/widget@v1.0%2Bbuild%231"

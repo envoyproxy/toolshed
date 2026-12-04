@@ -1,0 +1,24 @@
+name: sbom/cyclonedx::reachable matches a dependency by a repository that it implies
+
+module: sbom/cyclonedx::reachable($reachability)
+
+before: |
+  .reachability as $reachability
+  | .dependencies
+
+input:
+  dependencies:
+    v8: {version: 1, implied_untracked_deps: [wee8_prebuilt_x86_64, wee8_prebuilt_aarch64]}
+    rules_go: {version: 2, implied_untracked_deps: [org_golang_x_tools]}
+    zlib: {version: 3}
+  reachability:
+    dependencies:
+      "toolshed++wee8+wee8_prebuilt_x86_64":
+        name: wee8_prebuilt_x86_64
+        production: true
+      "gazelle++go_deps+org_golang_x_tools":
+        name: org_golang_x_tools
+        production: false
+
+expected:
+  v8: {version: 1, implied_untracked_deps: [wee8_prebuilt_x86_64, wee8_prebuilt_aarch64]}
