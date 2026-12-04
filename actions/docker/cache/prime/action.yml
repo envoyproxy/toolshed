@@ -21,7 +21,7 @@ outputs:
 runs:
   using: "composite"
   steps:
-  - uses: envoyproxy/toolshed/actions/cache/prime@5eeead3b0e39eb99bf7df323793ac044fffa6c6a
+  - uses: envoyproxy/toolshed/actions/cache/prime@aa660eeb76e51c4cae436352c2f25f68ee44dade
     id: prime
     with:
       key: ${{ inputs.image-tag }}${{ inputs.key-suffix }}

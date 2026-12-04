@@ -14,24 +14,24 @@ outputs:
 runs:
   using: composite
   steps:
-  - uses: envoyproxy/toolshed/actions/jq@5eeead3b0e39eb99bf7df323793ac044fffa6c6a
+  - uses: envoyproxy/toolshed/actions/jq@aa660eeb76e51c4cae436352c2f25f68ee44dade
     id: yaml
     with:
       input: ${{ inputs.images }}
       input-format: yaml
-  - uses: envoyproxy/toolshed/actions/foreach@5eeead3b0e39eb99bf7df323793ac044fffa6c6a
+  - uses: envoyproxy/toolshed/actions/foreach@aa660eeb76e51c4cae436352c2f25f68ee44dade
     id: json_actions
     with:
       items: ${{ steps.yaml.outputs.value }}
       steps: |
-        - uses: envoyproxy/toolshed/actions/docker/sha@5eeead3b0e39eb99bf7df323793ac044fffa6c6a
+        - uses: envoyproxy/toolshed/actions/docker/sha@aa660eeb76e51c4cae436352c2f25f68ee44dade
           id: $KEY
           with:
             image: >-
               %{{ fromJSON(inputs.context).items['$KEY'] }}
             env_var: ${{ inputs.env_prefix }}_$KEY
 
-  - uses: envoyproxy/toolshed/actions/jq@5eeead3b0e39eb99bf7df323793ac044fffa6c6a
+  - uses: envoyproxy/toolshed/actions/jq@aa660eeb76e51c4cae436352c2f25f68ee44dade
     id: images
     with:
       input: ${{ steps.json_actions.outputs.out }}

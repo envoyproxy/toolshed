@@ -11,7 +11,7 @@ runs:
   steps:
   # .tmp.action/action.yml **must** be hardcoded
 
-  - uses: envoyproxy/toolshed/actions/jq@5eeead3b0e39eb99bf7df323793ac044fffa6c6a
+  - uses: envoyproxy/toolshed/actions/jq@aa660eeb76e51c4cae436352c2f25f68ee44dade
     id: yaml
     with:
       input: ${{ inputs.with }}
