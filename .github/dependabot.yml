@@ -140,6 +140,13 @@ updates:
     dependencies:
       patterns:
       - "*"
+  # TypeScript 7 is the compiler alone, without the library which what lints, tests and builds
+  # these packages (typescript-eslint, ts-jest, and ts-loader in ncc) is built on. Until they
+  # have a way to use it, it cannot be updated to.
+  ignore:
+  - dependency-name: typescript
+    update-types:
+    - version-update:semver-major
 
 - package-ecosystem: pip
   directories:
