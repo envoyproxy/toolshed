@@ -73,18 +73,33 @@ def uri_encode_once:
    | if test("^%[0-9A-Fa-f]{2}$") then . else @uri end]
   | join("");
 
-# A package URL: `pkg:github/<owner>/<repo>@<tag or commit>` for a GitHub download, else
-# `pkg:generic/<name>@<version>` with the download URL. For GitHub the version is the tag or
-# commit that is downloaded (eg `v1.2.3`), which is what the package URL type asks for, and
-# the upstream version only if that cannot be told from the URL.
+# The crate that a crates.io download URL is of (`{name, version}`), or null if it is not one:
+# `https://static.crates.io/crates/<name>/<version>/download`, the same of the API
+# (`https://crates.io/api/v1/crates/...`), or `.../crates/<name>/<name>-<version>.crate`, for
+# which the version is null.
+def crate:
+  (capture("^https://(static[.]crates[.]io|crates[.]io/api/v1)/crates/(?<name>[^/]+)/(?<version>[^/]+)/download$")?
+   // (capture("^https://(static[.]crates[.]io|crates[.]io/api/v1)/crates/(?<name>[^/]+)/[^/]+[.]crate$")?
+       | . + {version: null})
+   // null);
+
+# A package URL: `pkg:github/<owner>/<repo>@<tag or commit>` for a GitHub download,
+# `pkg:cargo/<name>@<version>` for a crates.io download, else `pkg:generic/<name>@<version>`
+# with the download URL. For GitHub the version is the tag or commit that is downloaded (eg
+# `v1.2.3`), which is what the package URL type asks for, and the upstream version only if that
+# cannot be told from the URL. A crate is named as crates.io names it, and not by `$name`.
 def purl($name):
   (.version | upstream_version | @uri) as $version
   | download_url as $url
   | (($url // "")
      | capture("^https://github[.]com/(?<owner>[^/]+)/(?<repo>[^/]+)/")? // null) as $github
+  | (($url // "") | crate) as $crate
   | if $github then
       (($url | github_ref | if . then uri_encode_once else null end) // $version) as $ref
       | "pkg:github/\($github.owner | ascii_downcase)/\($github.repo | ascii_downcase)@\($ref)"
+    elif $crate then
+      "pkg:cargo/\($crate.name | uri_encode_once)@"
+      + (($crate.version | if . then uri_encode_once else null end) // $version)
     else
       "pkg:generic/\($name | @uri)@\($version)"
       + if $url then "?download_url=\($url | @uri)" else "" end

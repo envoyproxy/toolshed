@@ -34,8 +34,8 @@ cyclonedx_sbom(
 Each dependency with a `version` becomes a component, with what its metadata gives:
 
 - a package URL: `pkg:github/<owner>/<repo>@<tag or commit>` for a GitHub download (the tag or
-  commit that is downloaded, eg `v1.2.3`), else `pkg:generic/<name>@<version>` with the download
-  URL;
+  commit that is downloaded, eg `v1.2.3`), `pkg:cargo/<name>@<version>` for a crates.io download,
+  else `pkg:generic/<name>@<version>` with the download URL;
 - the upstream version: a Bazel registry suffix (`.bcr.1`, `.envoy`) is dropped, and the module
   version kept as the `bazel:module_version` property;
 - `cpe` (the first, of a list), unless it is `N/A`: one that only names the product
