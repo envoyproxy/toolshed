@@ -941,9 +941,7 @@ def summary:
 
 # Slack
 
-def lpad($width): tostring | (" " * ([$width - length, 0] | max) // "") + .;
-
-def rpad($width): tostring | . + (" " * ([$width - length, 0] | max) // "");
+def plural($word): "\(.) \($word)" + (if . == 1 then "" else "s" end);
 
 # The most failed of `failed_jobs` or `allowed_failed_jobs`, by short name.
 def labelled:
@@ -953,48 +951,82 @@ def labelled:
   | map({job: .key, count: ([.value[].value] | add)})
   | sort_by(-.count)
   | .[:5]
-  | map("`\(.job)` \(.count)")
+  | map("`\(.job)` (\(.count))")
   | join(", ");
 
-def slack_branch($frame; $branch):
+# Whether there is nothing to say of a branch but that it passed.
+def all_passed:
+  .commits_not_green == 0
+  and (noisy | length) == 0
+  and .total.pending == 0
+  and .total.other == 0
+  and (.allowed_failed_jobs | length) == 0;
+
+# What there is to say of a branch, other than the rates of its workflows,
+# which are a table. Of one which all passed that is only that it did.
+def slack_branch($branch):
   noisy as $noisy
   | quiet as $quiet
-  | ([.workflows | to_entries[] | select(.key as $name | $noisy | index($name))]
-     + [.groups | to_entries[] | .key |= "\(.)/* (all)"]) as $rows
-  | ([$rows[].key | length] | max) as $width
-  | ["*Postsubmit CI on `\($branch)`, \($frame)*",
-     "CI ran on \(.commits_with_ci) commits: \(.commits_pass_rate | pct) fully "
-     + "passed, \(.commits_not_green) had a failed or cancelled workflow.",
-     "```\n"
-     + ([$rows[]
-         | "\(.key | rpad($width))  \(.value.pass_rate | pct | lpad(6))  "
-           + "\(.value.failure | lpad(3)) failed"
-           + (if .value.cancelled > 0 then ", \(.value.cancelled) cancelled" else "" end)]
-        | join("\n"))
-     + "\n```"]
-  + (if ($quiet | length) > 0 then
-       ["\($quiet | length) other workflows had no failures."]
-     else [] end)
-  + (if (.failed_jobs | length) > 0 then
-       ["Most failed jobs: \(.failed_jobs | labelled)"]
-     else [] end)
-  + (if (.allowed_failed_jobs | length) > 0 then
-       ["Allowed to fail, not counted: \(.allowed_failed_jobs | labelled)"]
-     else [] end)
-  | join("\n");
+  | ("\(.commits_pass_rate | rate_cell) *\($branch)*: CI ran on \(.commits_with_ci | plural("commit")), "
+     + "*\(.commits_pass_rate | if . == 100 then "100%" else pct end) fully passed*") as $passed
+  | if all_passed then
+      "\($passed)."
+    else
+      ["\($passed), \(.commits_not_green) had a failed or cancelled workflow."]
+      + (if ($noisy | length) > 0 and ($quiet | length) > 0 then
+           ["\($quiet | length | plural("other workflow")) had no failures."]
+         else [] end)
+      + (if (.failed_jobs | length) > 0 then
+           ["Most failed jobs: \(.failed_jobs | labelled)"]
+         else [] end)
+      + (if (.allowed_failed_jobs | length) > 0 then
+           ["Allowed to fail, not counted: \(.allowed_failed_jobs | labelled)"]
+         else [] end)
+      | join("\n")
+    end;
 
-# A report as the payload for Slack's `chat.postMessage`: the headline numbers
-# per branch and, with a `$url`, a link to the rest.
+# The workflows of a branch which were not all green, and the totals of each
+# group of its workflows, as the rows of a table.
+def slack_rows:
+  noisy as $noisy
+  | if ($noisy | length) == 0 then
+      []
+    else
+      ([.workflows | to_entries[] | select(.key as $name | $noisy | index($name))]
+       + [.groups | to_entries[] | .key |= "\(.)/* (all)"])
+      | map([.key, (.value.pass_rate | pct), .value.failure, .value.cancelled])
+    end;
+
+def slack_table:
+  def cell: {type: "raw_text", text: tostring};
+  def head:
+    {type: "rich_text",
+     elements: [{type: "rich_text_section",
+                 elements: [{type: "text", text: ., style: {bold: true}}]}]};
+  {type: "table",
+   column_settings: [{align: "left"}, {align: "right"}, {align: "right"}, {align: "right"}],
+   rows: ([["Workflow", "Pass rate", "Failed", "Cancelled"] | map(head)]
+          + map(map(cell)))};
+
+# A report as the payload for Slack's `chat.postMessage`: for each branch what
+# there is to say of it and a table of its workflows which failed, with a rule
+# between them and, with a `$url`, a link to the rest.
 def slack($channel; $url):
+  def section: {type: "section", text: {type: "mrkdwn", text: .}};
   frame_text as $frame
-  | ([.branches
-      | to_entries[]
-      | select(.value.commits_with_ci > 0)
-      | .key as $branch
-      | .value
-      | slack_branch($frame; $branch)]
-     | if length == 0 then ["*Postsubmit CI, \($frame)*\nNo commits with CI."] else . end
-     | if ($url // "") != "" then . + ["<\($url)|Full report>"] else . end) as $texts
+  | [.branches | to_entries[] | select(.value.commits_with_ci > 0)] as $branches
   | {channel: $channel,
      text: "Postsubmit CI report, \($frame)",
-     blocks: ($texts | map({type: "section", text: {type: "mrkdwn", text: .}}))};
+     blocks: (
+       ["*Postsubmit CI, \($frame)*"
+        + (if ($branches | length) == 0 then "\nNo commits with CI." else "" end)
+        | section]
+       + [$branches[]
+          | .key as $branch
+          | .value
+          | {type: "divider"},
+            (slack_branch($branch) | section),
+            (slack_rows | if length > 0 then slack_table else empty end)]
+       + (if ($url // "") != "" then
+            [{type: "divider"}, ("<\($url)|Full report>" | section)]
+          else [] end))};
