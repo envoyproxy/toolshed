@@ -1,0 +1,20 @@
+name: ci/checks frame is the day of a date, or the last to have ended
+imports:
+- ci/checks
+input:
+- [null, '2026-12-03T00:00:00Z']
+- ['', '2026-03-01T04:01:00Z']
+- ['2026-12-03', '2026-12-03T23:59:59Z']
+- ['2026-12-03', '2026-12-04T00:00:00Z']
+- ['2028-02-29', '2028-03-05T00:00:00Z']
+expression: >-
+  [.[]
+   | . as [$date, $now]
+   | checks::frame("day"; $date; $now | fromdate)
+   | [checks::frame_name, .since, .until, .complete]]
+expected:
+- [day-2026-12-02, '2026-12-02T00:00:00Z', '2026-12-03T00:00:00Z', true]
+- [day-2026-02-28, '2026-02-28T00:00:00Z', '2026-03-01T00:00:00Z', true]
+- [day-2026-12-03, '2026-12-03T00:00:00Z', '2026-12-04T00:00:00Z', false]
+- [day-2026-12-03, '2026-12-03T00:00:00Z', '2026-12-04T00:00:00Z', true]
+- [day-2028-02-29, '2028-02-29T00:00:00Z', '2028-03-01T00:00:00Z', true]

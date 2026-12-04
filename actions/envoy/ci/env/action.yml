@@ -52,7 +52,7 @@ runs:
   steps:
 
   # Check current/requested config (currently only build-images can be overridden)
-  - uses: envoyproxy/toolshed/actions/bson@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+  - uses: envoyproxy/toolshed/actions/bson@447562f13f38a65f5841f8cd5071bf0963d98f81
     id: config
     with:
       title: fetch ${{ inputs.branch-name }}:${{ inputs.config-file }}
@@ -70,7 +70,7 @@ runs:
       result-filter: .
 
   - id: build-images
-    uses: envoyproxy/toolshed/actions/jq@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
     with:
       input-format: yaml-path
       input: ${{ inputs.config-file }}
@@ -79,14 +79,18 @@ runs:
         .["build-image"].repo as $repo
         | (. ["build-image"].tag | validate::sha_or_semver(40)) as $tag
         | (. ["build-image"].sha | validate::sha(64)) as $sha
-        | (. ["build-image"]["mobile-sha"] | validate::sha(64)) as $mobileSha
-        | {"default": "\($repo):\($tag)@sha256:\($sha)",
-           "mobile": "\($repo):mobile-\($tag)@sha256:\($mobileSha)"}
+        # The mobile image is optional: validated if it is configured.
+        | (. ["build-image"]["mobile-sha"]
+           | if . == null then null else validate::sha(64) end) as $mobileSha
+        | ({"default": "\($repo):\($tag)@sha256:\($sha)"}
+           + if $mobileSha then
+               {"mobile": "\($repo):mobile-\($tag)@sha256:\($mobileSha)"}
+             else {} end)
         | . as $requested
         | {$requested}
 
   # Check request version
-  - uses: envoyproxy/toolshed/actions/jq@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+  - uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
     name: Validate given version string
     id: version
     with:
@@ -105,7 +109,7 @@ runs:
         | {requested: .}
 
   - id: request
-    uses: envoyproxy/toolshed/actions/jq@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
     with:
       input: |
         actor: ${{ toJSON(github.actor) }}
@@ -129,7 +133,7 @@ runs:
         | .sha = $sha
         | . * {"actor": {
                  name: $actor,
-                 icon: $event.sender.avatar_url | gsub("\\?.*$"; "") | gsub("^https://private-"; "https://")},
+                 icon: ($event.sender.avatar_url // "") | gsub("\\?.*$"; "") | gsub("^https://private-"; "https://")},
                "started": ${{ inputs.started }},
                "target-branch": "${{ inputs.branch-name }}",
                "trusted": ${{ inputs.trusted }},
@@ -138,7 +142,7 @@ runs:
                "build-image": $build_image,
                "build-image-current": $build_images.current}
 
-  - uses: envoyproxy/toolshed/actions/jq@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+  - uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
     name: Create data
     id: data
     with:

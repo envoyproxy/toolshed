@@ -271,13 +271,26 @@ def test_last_n_bytes_of(patches, n):
     assert (
         m_open.return_value.__enter__.return_value.seek.call_args_list
         == [[(0, m_os.SEEK_END), {}],
-            [(23 - (n or 1), ), {}]])
+            [(max(23 - (n or 1), 0), ), {}]])
     assert (
         m_open.return_value.__enter__.return_value.tell.call_args
         == [(), {}])
     assert (
         m_open.return_value.__enter__.return_value.read.call_args
         == [(n or 1, ), {}])
+
+
+@pytest.mark.parametrize(
+    "content,n,expected",
+    [(b"", 1, b""),
+     (b"", 3, b""),
+     (b"ab", 3, b"ab"),
+     (b"abc\n", 1, b"\n"),
+     (b"abc\n", 2, b"c\n")])
+def test_last_n_bytes_of_file(tmp_path, content, n, expected):
+    target = tmp_path / "file"
+    target.write_bytes(content)
+    assert utils.last_n_bytes_of(target, n) == expected
 
 
 def test_minor_version_for(patches):

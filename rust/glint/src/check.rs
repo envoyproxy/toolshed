@@ -7,7 +7,7 @@ pub fn final_newline(path: &Path) -> Result<bool> {
     let mut file = File::open(path).context("Failed to open file")?;
     let size = file.metadata()?.len();
     if size == 0 {
-        return Ok(true); // Empty files are considered OK
+        return Ok(false); // An empty file has no last line to end
     }
     file.seek(SeekFrom::End(-1))?;
     let mut last_byte = [0u8; 1];

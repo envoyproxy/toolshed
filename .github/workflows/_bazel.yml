@@ -93,6 +93,15 @@ on:
         type: boolean
         default: false
 
+env:
+  _TS_0: &ts-bind-mounts envoyproxy/toolshed/actions/bind-mounts@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_1: &ts-caches-restore envoyproxy/toolshed/actions/github/caches/restore@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_2: &ts-caches-save envoyproxy/toolshed/actions/github/caches/save@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_3: &ts-container-auth envoyproxy/toolshed/actions/github/container/auth@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_4: &ts-jq envoyproxy/toolshed/actions/jq@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_5: &ts-resolve envoyproxy/toolshed/actions/bazel/cache/resolve@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_6: &ts-source envoyproxy/toolshed/actions/source@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+
 
 jobs:
   bazel:
@@ -102,7 +111,7 @@ jobs:
       contents: read
       packages: read
     steps:
-    - uses: envoyproxy/toolshed/actions/bind-mounts@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+    - uses: *ts-bind-mounts
       if: runner.os == 'Linux'
       with:
         mounts: |
@@ -117,7 +126,7 @@ jobs:
 
     - name: Bazel caches
       id: repo-cache-resolve
-      uses: envoyproxy/toolshed/actions/bazel/cache/resolve@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-resolve
       if: ${{ inputs.cache-entries != 'NONE' }}
       with:
         lock-file: bazel/MODULE.bazel.lock
@@ -127,13 +136,13 @@ jobs:
     - name: Restore caches
       id: cache-restore
       if: ${{ inputs.cache-entries != 'NONE' }}
-      uses: envoyproxy/toolshed/actions/github/caches/restore@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-caches-restore
       with:
         caches: ${{ steps.repo-cache-resolve.outputs.caches }}
 
     - name: Setup Bazel
       if: runner.os != 'Linux'
-      uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86  # v0.19.0
+      uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab  # v0.19.2
     - name: Get runner UID/GID
       if: runner.os == 'Linux'
       id: runner-ids
@@ -166,7 +175,7 @@ jobs:
     - name: RBE auth check
       id: rbe
       if: inputs.rbe && github.event_name == 'pull_request'
-      uses: envoyproxy/toolshed/actions/github/container/auth@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-container-auth
       with:
         container: hello-world
     - name: Compute RBE/download flags
@@ -274,7 +283,7 @@ jobs:
         && inputs.bazel-path == 'bazel'
         && inputs.upload
         && inputs.create-source
-      uses: envoyproxy/toolshed/actions/source@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-source
       with:
         output-name: toolshed-bazel-v{version}.tar.gz
         source-path: bazel/
@@ -290,7 +299,7 @@ jobs:
         && inputs.bazel-path == 'bazel'
         && inputs.upload
         && inputs.create-source
-      uses: envoyproxy/toolshed/actions/source@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-source
       with:
         output-name: toolshed-jq-v{version}.tar.gz
         source-path: jq/
@@ -300,9 +309,35 @@ jobs:
           .git*
           jq/bazel-*
           jq/MODULE.bazel.lock
+    # `rules_jq` is versioned and released independently of toolshed, as
+    # `rules_jq-v<version>`, so its source goes in its own artifact.
+    - name: Create rules_jq source tarball
+      id: rules-jq-source-tarball
+      if: >-
+        inputs.action == 'build'
+        && inputs.bazel-path == 'bazel'
+        && inputs.upload
+        && inputs.create-source
+      uses: *ts-source
+      with:
+        output-name: rules_jq-v{version}.tar.gz
+        source-path: rules_jq/
+        transform: s,^rules_jq,rules_jq-v{version},
+        version-file: rules_jq/VERSION.txt
+        exclude-patterns: |
+          .git*
+          rules_jq/bazel-*
+          rules_jq/MODULE.bazel.lock
+    - name: rules_jq source
+      if: ${{ steps.rules-jq-source-tarball.outputs.tarball }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: rules_jq-source
+        path: ${{ steps.rules-jq-source-tarball.outputs.tarball }}
+        retention-days: 30
     - name: Bazel source
       if: ${{ steps.source-tarball.outputs.tarball || steps.jq-source-tarball.outputs.tarball }}
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: bazel-source
         path: |
@@ -315,7 +350,7 @@ jobs:
         inputs.action == 'build'
         && inputs.artifacts
         && inputs.upload
-      uses: envoyproxy/toolshed/actions/jq@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-jq
       with:
         input: ${{ inputs.artifacts }}
         input-format: text
@@ -343,7 +378,7 @@ jobs:
         ARTIFACT_PATH_LIST: ${{ steps.artifact-paths.outputs.value }}
     - name: Bazel artifacts
       if: ${{ inputs.upload && (steps.artifact-paths.outputs.value || steps.source-tarball.outputs.tarball) }}
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: ${{ inputs.artifact-name }}
         path: |
@@ -351,7 +386,7 @@ jobs:
         retention-days: 30
 
     - name: Save caches
-      uses: envoyproxy/toolshed/actions/github/caches/save@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-caches-save
       if: inputs.cache-create
       with:
         caches: ${{ steps.repo-cache-resolve.outputs.caches }}

@@ -16,13 +16,16 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  _TS_0: &ts-should-run envoyproxy/toolshed/actions/github/should-run@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+
 jobs:
   request:
     runs-on: ubuntu-24.04
     outputs:
       run: ${{ steps.filter.outputs.run }}
     steps:
-    - uses: envoyproxy/toolshed/actions/github/should-run@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+    - uses: *ts-should-run
       id: filter
       with:
         config: |
@@ -49,7 +52,7 @@ jobs:
     name: test (${{ matrix.toolchain }}, ${{ matrix.test-type }})
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-    - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f  # v2.0.0
+    - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30  # v2.0.1
       with:
         toolchain: ${{ matrix.toolchain }}
     - name: Install cargo-tarpaulin
@@ -64,6 +67,17 @@ jobs:
       if: matrix.test-type == 'integration'
       run: |
         cargo test --package glint --test integration_test --verbose
+      working-directory: rust
+    - name: Run lcov-merge tests
+      if: matrix.test-type == 'integration'
+      run: |
+        cargo test --package toolshed-lcov --verbose
+      working-directory: rust
+    - name: Run healthcheck tests
+      if: matrix.test-type == 'integration'
+      run: |
+        cargo test --package toolshed-healthcheck --verbose
+        cargo test --package toolshed-healthcheck --features tls --verbose
       working-directory: rust
 
   build:
@@ -85,7 +99,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
     - name: Install Rust toolchain
-      uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f  # v2.0.0
+      uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30  # v2.0.1
       with:
         toolchain: stable
 
@@ -108,7 +122,7 @@ jobs:
         cp rust/target/release/glint glint-${{ steps.version.outputs.version }}-${{ matrix.arch }}
 
     - name: Upload glint binary
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: rust-artifacts-glint-${{ steps.version.outputs.version }}-${{ matrix.arch }}
         path: glint-${{ steps.version.outputs.version }}-${{ matrix.arch }}
@@ -133,10 +147,229 @@ jobs:
         cp rust/target/release/toolshed-echo echo-${{ steps.echo-version.outputs.version }}-${{ matrix.arch }}
 
     - name: Upload echo binary
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: rust-artifacts-echo-${{ steps.echo-version.outputs.version }}-${{ matrix.arch }}
         path: echo-${{ steps.echo-version.outputs.version }}-${{ matrix.arch }}
+        retention-days: 30
+
+    - name: Build lcov-merge
+      run: cargo build --release -p toolshed-lcov
+      working-directory: rust
+
+    - name: Get lcov-merge version
+      id: lcov-merge-version
+      run: |
+        cd rust/lcov
+        VERSION=$(cargo metadata --no-deps --format-version=1 | jq -r '.packages[] | select(.name == "toolshed-lcov") | .version')
+        echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+    - name: Strip lcov-merge binary
+      run: strip rust/target/release/lcov-merge
+
+    - name: Rename lcov-merge binary with version and architecture
+      run: |
+        cp rust/target/release/lcov-merge lcov-merge-${{ steps.lcov-merge-version.outputs.version }}-${{ matrix.arch }}
+
+    - name: Upload lcov-merge binary
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: rust-artifacts-lcov-merge-${{ steps.lcov-merge-version.outputs.version }}-${{ matrix.arch }}
+        path: lcov-merge-${{ steps.lcov-merge-version.outputs.version }}-${{ matrix.arch }}
+        retention-days: 30
+
+    # The binary has to run in images with nothing but glibc, so libgcc is
+    # linked statically: `-lgcc_s` resolves to the static unwinder.
+    #
+    # It also has to be small, and most of it is the standard library. The
+    # prebuilt one is built for speed, so it is rebuilt here for size, which
+    # is not something stable Cargo offers: RUSTC_BOOTSTRAP lets the stable
+    # toolchain accept the unstable `-Z build-std` flags.
+    #
+    # TLS more than doubles it, so that is a separate binary.
+    - name: Build healthcheck
+      shell: bash
+      run: |
+        mkdir -p "${RUNNER_TEMP}/libgcc" "${RUNNER_TEMP}/bin"
+        ln -sf "$(gcc -print-file-name=libgcc_eh.a)" "${RUNNER_TEMP}/libgcc/libgcc_s.a"
+        export RUSTFLAGS="-L native=${RUNNER_TEMP}/libgcc"
+        rustup component add rust-src
+        build () {
+            local name="$1"
+            shift
+            cargo build --release -p toolshed-healthcheck --target "$RUST_TARGET" "$@" \
+                -Z build-std=std,panic_abort \
+                -Z build-std-features=optimize_for_size
+            cp "target/${RUST_TARGET}/release/healthcheck" "${RUNNER_TEMP}/bin/${name}"
+            # Nothing but glibc: libc itself and, on some architectures,
+            # its dynamic loader by name.
+            objdump -p "${RUNNER_TEMP}/bin/${name}" > "${RUNNER_TEMP}/${name}.objdump"
+            grep -q NEEDED "${RUNNER_TEMP}/${name}.objdump"
+            if grep NEEDED "${RUNNER_TEMP}/${name}.objdump" | grep -vE 'libc\.so|ld-linux'; then
+                echo "${name} must only need glibc" >&2
+                exit 1
+            fi
+        }
+        build healthcheck
+        build healthcheck-tls --features tls
+        ls -l "${RUNNER_TEMP}/bin"
+        # The newest glibc either needs is the oldest they will run on.
+        objdump -T "${RUNNER_TEMP}"/bin/* | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+      working-directory: rust
+      env:
+        CARGO_PROFILE_RELEASE_OPT_LEVEL: z
+        CARGO_PROFILE_RELEASE_LTO: fat
+        CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
+        CARGO_PROFILE_RELEASE_PANIC: abort
+        CARGO_PROFILE_RELEASE_STRIP: symbols
+        RUSTC_BOOTSTRAP: 1
+        RUST_TARGET: ${{ matrix.rust-target }}
+
+    # Run the binaries that will be published, as an unprivileged user,
+    # against configs only root can write.
+    - name: Smoke test healthcheck
+      shell: bash
+      run: |
+        WORK="${RUNNER_TEMP}/healthcheck"
+        BIN="${RUNNER_TEMP}/bin"
+        mkdir -p "$WORK"
+        touch "${WORK}/present"
+        expect () {
+            local expected="$1" status=0
+            shift
+            "$@" || status=$?
+            if [[ "$status" != "$expected" ]]; then
+                echo "expected exit ${expected}, got ${status}: $*" >&2
+                exit 1
+            fi
+        }
+
+        sudo tee /etc/healthcheck.yaml > /dev/null <<EOF
+        checks:
+          up:
+            all:
+            - file: {path: ${WORK}/present}
+            - process: {name: bash}
+            - not: {check: down}
+          down:
+            file: {path: ${WORK}/absent}
+        EOF
+        cp /etc/healthcheck.yaml "${WORK}/own.yaml"
+        for healthcheck in "${BIN}/healthcheck" "${BIN}/healthcheck-tls"; do
+            expect 0 "$healthcheck" --version
+            expect 0 "$healthcheck" list
+            if [[ -n "$("$healthcheck" -q list)" ]]; then
+                echo "quiet list was not quiet" >&2
+                exit 1
+            fi
+            expect 0 "$healthcheck" up
+            expect 1 "$healthcheck" down
+            expect 3 "$healthcheck" missing
+            expect 3 "$healthcheck" -c "${WORK}/own.yaml" up
+        done
+
+        # A config root owns, that an ACL does or does not let this user
+        # write.
+        if ! command -v setfacl > /dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq acl
+        fi
+        sudo install -m 0644 /etc/healthcheck.yaml /etc/healthcheck-acl.yaml
+        sudo setfacl -m "u:$(id -u):r" /etc/healthcheck-acl.yaml
+        expect 0 "${BIN}/healthcheck" -c /etc/healthcheck-acl.yaml up
+        sudo setfacl -m "u:$(id -u):rw" /etc/healthcheck-acl.yaml
+        expect 3 "${BIN}/healthcheck" -c /etc/healthcheck-acl.yaml up
+        # An entry for the user comes before any for a group they are in.
+        sudo setfacl -m "u:$(id -u):r,g:$(id -g):rw" /etc/healthcheck-acl.yaml
+        expect 0 "${BIN}/healthcheck" -c /etc/healthcheck-acl.yaml up
+        sudo setfacl -x "u:$(id -u)" /etc/healthcheck-acl.yaml
+        expect 3 "${BIN}/healthcheck" -c /etc/healthcheck-acl.yaml up
+        # Its group may only read it, though the mask would allow more.
+        sudo setfacl -b /etc/healthcheck-acl.yaml
+        sudo chgrp "$(id -g)" /etc/healthcheck-acl.yaml
+        sudo setfacl -m "u:nobody:rw,g::r,m::rw" /etc/healthcheck-acl.yaml
+        expect 0 "${BIN}/healthcheck" -c /etc/healthcheck-acl.yaml up
+
+        # Anyone may write it: refused, though an entry of its own keeps
+        # this user from doing so.
+        sudo setfacl -b /etc/healthcheck-acl.yaml
+        sudo chown root:root /etc/healthcheck-acl.yaml
+        sudo setfacl -m "u:$(id -u):r,o::rw" /etc/healthcheck-acl.yaml
+        expect 3 "${BIN}/healthcheck" -c /etc/healthcheck-acl.yaml up
+
+        openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+            -subj /CN=localhost -addext subjectAltName=IP:127.0.0.1 \
+            -addext basicConstraints=critical,CA:FALSE \
+            -keyout "${WORK}/key.pem" -out "${WORK}/cert.pem"
+        # Nothing has the port yet, or it is not this server that answers.
+        sudo tee /etc/healthcheck-port.yaml > /dev/null <<EOF
+        checks:
+          bound:
+            listening: {tcp: 18443}
+        EOF
+        expect 1 "${BIN}/healthcheck" -c /etc/healthcheck-port.yaml bound
+        openssl s_server -accept 127.0.0.1:18443 -www -quiet \
+            -key "${WORK}/key.pem" -cert "${WORK}/cert.pem" &
+        server=$!
+        trap 'kill "$server" 2> /dev/null || true' EXIT
+        sudo tee /etc/healthcheck-tls.yaml > /dev/null <<EOF
+        checks:
+          bound:
+            listening: {tcp: 18443, address: 127.0.0.1}
+          handshake:
+            tls: {port: 18443, ca: ${WORK}/cert.pem}
+          https:
+            http: {port: 18443, tls: {ca: ${WORK}/cert.pem}}
+          unverified:
+            http: {port: 18443, tls: {allow_untrusted: true}}
+          untrusted:
+            tls: {port: 18443}
+          plaintext:
+            http: {port: 18443}
+        EOF
+        tls=("${BIN}/healthcheck-tls" -c /etc/healthcheck-tls.yaml)
+        for _ in $(seq 50); do
+            if "${tls[@]}" -q bound; then
+                break
+            fi
+            sleep 0.1
+        done
+        expect 0 "${tls[@]}" bound
+        expect 0 "${tls[@]}" handshake
+        expect 0 "${tls[@]}" https
+        expect 0 "${tls[@]}" unverified
+        expect 1 "${tls[@]}" untrusted
+        expect 1 "${tls[@]}" plaintext
+        # The build without TLS says so, rather than failing the check.
+        expect 3 "${BIN}/healthcheck" -c /etc/healthcheck-tls.yaml handshake
+
+    - name: Get healthcheck version
+      id: healthcheck-version
+      run: |
+        cd rust/healthcheck
+        VERSION=$(cargo metadata --no-deps --format-version=1 | jq -r '.packages[] | select(.name == "toolshed-healthcheck") | .version')
+        echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+    - name: Rename healthcheck binaries with version and architecture
+      run: |
+        cp "${RUNNER_TEMP}/bin/healthcheck" "healthcheck-${VERSION}-${ARCH}"
+        cp "${RUNNER_TEMP}/bin/healthcheck-tls" "healthcheck-tls-${VERSION}-${ARCH}"
+      env:
+        ARCH: ${{ matrix.arch }}
+        VERSION: ${{ steps.healthcheck-version.outputs.version }}
+
+    - name: Upload healthcheck binary
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: rust-artifacts-healthcheck-${{ steps.healthcheck-version.outputs.version }}-${{ matrix.arch }}
+        path: healthcheck-${{ steps.healthcheck-version.outputs.version }}-${{ matrix.arch }}
+        retention-days: 30
+
+    - name: Upload healthcheck-tls binary
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: rust-artifacts-healthcheck-tls-${{ steps.healthcheck-version.outputs.version }}-${{ matrix.arch }}
+        path: healthcheck-tls-${{ steps.healthcheck-version.outputs.version }}-${{ matrix.arch }}
         retention-days: 30
 
   status:

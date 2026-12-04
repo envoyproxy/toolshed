@@ -10,6 +10,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
 
+env:
+  _TS_0: &ts-should-run envoyproxy/toolshed/actions/github/should-run@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+
 
 jobs:
   request:
@@ -19,7 +22,7 @@ jobs:
       run: ${{ steps.filter.outputs.run }}
       sha: ${{ steps.commit.outputs.sha }}
     steps:
-    - uses: envoyproxy/toolshed/actions/github/should-run@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+    - uses: *ts-should-run
       id: filter
       with:
         config: |
@@ -34,6 +37,7 @@ jobs:
           - actions/VERSION.txt
           - python/VERSION.txt
           - docker/build/VERSION.txt
+          - rules_jq/VERSION.txt
           - docker-assets.yaml
     - name: Get latest commit from main
       id: commit
@@ -89,6 +93,7 @@ jobs:
         - docker
         - python
         - python-args
+        - rules_jq
         action:
         - prepare
         - release

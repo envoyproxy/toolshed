@@ -1,0 +1,23 @@
+name: ci/checks ref_requests asks for the branches a pattern could match
+imports:
+- ci/checks
+input: ' main , release/v*,, feature/?-ci,stable,release/v%31*,fix#1/a b[12]'
+expression: '{patterns: checks::patterns, requests: checks::ref_requests("envoyproxy/envoy")}'
+expected:
+  patterns:
+  - main
+  - 'release/v*'
+  - 'feature/?-ci'
+  - stable
+  - 'release/v%31*'
+  - 'fix#1/a b[12]'
+  requests:
+  - id: 'release/v*'
+    path: /repos/envoyproxy/envoy/git/matching-refs/heads/release/v
+  - id: 'feature/?-ci'
+    path: /repos/envoyproxy/envoy/git/matching-refs/heads/feature/
+  # What is not a pattern is part of a URL, whatever is in it
+  - id: 'release/v%31*'
+    path: /repos/envoyproxy/envoy/git/matching-refs/heads/release/v%2531
+  - id: 'fix#1/a b[12]'
+    path: /repos/envoyproxy/envoy/git/matching-refs/heads/fix%231/a%20b

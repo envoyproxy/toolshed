@@ -14,6 +14,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
 
+env:
+  _TS_0: &ts-should-run envoyproxy/toolshed/actions/github/should-run@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+
 
 jobs:
   request:
@@ -21,7 +24,7 @@ jobs:
     outputs:
       run: ${{ steps.filter.outputs.run }}
     steps:
-    - uses: envoyproxy/toolshed/actions/github/should-run@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+    - uses: *ts-should-run
       id: filter
       with:
         config: |
@@ -31,6 +34,7 @@ jobs:
           - bazel/**
           - docker/bazel/**
           - jq/**
+          - rules_jq/**
           - .github/scripts/bazel-run.sh
           - .github/workflows/bazel.yml
           - .github/workflows/_bazel.yml
@@ -77,9 +81,12 @@ jobs:
             compile/libcxx-llvm22.1.8-x86_64.tar.xz
             compile/llvm-minimal-*.tar.zst
             git/git-*.tar.zst
+            hunspell/source/hunspell-*.tar.zst
             pgp/sq-*.tar.zst
+            pigz/source/pigz-*.tar.zst
             compile/msan-llvm22.1.8-x86_64.tar.xz
             compile/tsan-llvm22.1.8-x86_64.tar.xz
+            compile/unwind-llvm22.1.8-x86_64.tar.xz
             sysroot/sysroot-*.tar.xz
             v8/package/v8-wee8-*.tar.xz
           bazel_args: >-
@@ -100,10 +107,13 @@ jobs:
           targets: >-
             //...
             @envoy_toolshed_jq//...
+            @rules_jq//...
             //:macos_packages
             //compile:llvm_minimal_packages
             //git:git_packages
+            //hunspell/source:hunspell_packages
             //pgp:sq_packages
+            //pigz/source:pigz_packages
             //sysroot:sysroots
             //v8:wee8_packages
           upload: true
@@ -124,6 +134,7 @@ jobs:
           targets: >-
             //...
             @envoy_toolshed_jq//...
+            @rules_jq//...
           upload: false
         - name: macos
           action: build
@@ -138,17 +149,18 @@ jobs:
           rbe: true
           rbe_bes: false
           rbe_config: rbe-cache-only
-          runner: macos-14
+          runner: macos-15
           targets: >-
             //...
             @envoy_toolshed_jq//...
+            @rules_jq//...
           upload: false
 
   verify-artifacts:
     # Asserts that uploaded artifacts actually contain what their filenames
     # claim. The build succeeding is not evidence of this: toolchain
-    # resolution can silently fall back to LLVM, and a gcc "cross" toolchain
-    # with no cross-compiler emits host-arch objects under a target-arch name.
+    # resolution can silently fall back to LLVM, and a misconfigured cross
+    # toolchain can emit host-arch objects under a target-arch name.
     # Both produce a green build and a plausible-looking tarball.
     #
     # Wee8, darwin libcxx, and macOS sysroot are verified below.
@@ -163,7 +175,7 @@ jobs:
     - name: Checkout Repository
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
     - name: Download artifacts
-      uses: actions/download-artifact@484a0b528fb4d7bd804637ccb632e47a0e638317  # v5.0.0
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
       with:
         name: bazel-artifacts
         path: artifacts
@@ -188,6 +200,7 @@ jobs:
       action: ${{ matrix.action }}
       bazel-args: ${{ matrix.bazel_args }}
       bazel-path: bazel
+      cache-entries: ${{ matrix.cache-entries }}
       name: ${{ matrix.name }}
       privileged: ${{ matrix.privileged }}
       rbe: ${{ matrix.rbe }}
@@ -206,7 +219,32 @@ jobs:
           targets: >-
             //...
             @envoy_toolshed_jq//...
+            @rules_jq//...
             //sysroot:sysroots
+            //compile/test:libunwind_shared_test
+        - name: gcc
+          action: test
+          bazel_args: >-
+            --config=ci
+            --config=gcc
+            --skip_incompatible_explicit_targets
+          cache-entries: NONE
+          privileged: false
+          rbe: true
+          runner: ubuntu-24.04
+          targets: >-
+            //compile/test:check_glibc_test
+            //compile/test:stdlib_libstdcxx_test
+            //compile/test:gcc_runtime_test
+            //compile/test:wee8_prebuilt_link_test
+            //toolchains/gcc:linux_x64_paths_test
+            //toolchains/gcc:linux_arm64_paths_test
+            //toolchains/gcc:linux_x86_64_runtime_test
+            //toolchains/gcc:linux_aarch64_runtime_test
+            //toolchains/gcc:linux_x86_64_runtime_abi_test
+            //toolchains/gcc:linux_aarch64_runtime_abi_test
+            //toolchains/gcc:linux_x86_64_lld_test
+            //toolchains/gcc:linux_aarch64_lld_test
         - name: x86-to-arm
           action: test
           bazel_args: >-
@@ -251,6 +289,32 @@ jobs:
           rbe: false
           runner: ubuntu-24.04-arm
           targets: //compile/test:cross_compile_x86_64_no_unwind_test
+        # The hunspell source fallback toolchain, resolved and run on macOS (no prebuilt there).
+        - name: macos-hunspell
+          action: test
+          bazel_args: >-
+            --config=ci
+            --config=macos
+          cache-entries: NONE
+          privileged: false
+          rbe: false
+          runner: macos-15
+          targets: >-
+            //hunspell/test:hunspell_toolchain_test
+            //hunspell/test:hunspell_source_test
+        # The pigz source fallback toolchain, resolved and run on macOS (no prebuilt there).
+        - name: macos-pigz
+          action: test
+          bazel_args: >-
+            --config=ci
+            --config=macos
+          cache-entries: NONE
+          privileged: false
+          rbe: false
+          runner: macos-15
+          targets: >-
+            //pigz/test:pigz_toolchain_test
+            //pigz/test:pigz_source_test
         # Live counterpart of //pgp/test:audit_test - re-runs the audit
         # against a real `bazel aquery` of //pgp/test's example targets
         # rather than captured JSON (see bazel/pgp/README.md#auditing).

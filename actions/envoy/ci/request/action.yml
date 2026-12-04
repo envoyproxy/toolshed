@@ -95,7 +95,7 @@ runs:
           exit 1
       fi
   - id: trusted
-    uses: envoyproxy/toolshed/actions/jq@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
     env:
       TRUSTED_BOTS: ${{ inputs.trusted_bots || inputs.trusted-bots }}
     with:
@@ -116,7 +116,7 @@ runs:
         | (. and ($input.event_name | startswith("pull_request") | not))
 
   # Check requested changes
-  - uses: envoyproxy/toolshed/actions/bson@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+  - uses: envoyproxy/toolshed/actions/bson@447562f13f38a65f5841f8cd5071bf0963d98f81
     id: changed
     with:
       title: git diff changes from ${{ inputs.merge-commit || 'HEAD^1' }}
@@ -137,7 +137,7 @@ runs:
         | split("\n")
 
   # Check current/requested config (currently only build-images can be overridden)
-  - uses: envoyproxy/toolshed/actions/bson@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+  - uses: envoyproxy/toolshed/actions/bson@447562f13f38a65f5841f8cd5071bf0963d98f81
     id: config
     with:
       title: fetch ${{ inputs.branch-name }}:${{ inputs.config-file }}
@@ -164,7 +164,7 @@ runs:
   # branch, never the PR head, but it is still passed as data rather than
   # interpolated into the filter.
   - id: build-images
-    uses: envoyproxy/toolshed/actions/jq@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
     env:
       BUILD_IMAGE_REPOS: ${{ inputs.build-image-repos }}
       CURRENT_CONFIG: ${{ steps.config.outputs.output }}
@@ -177,22 +177,28 @@ runs:
         | .["build-image"].repo as $repo
         | (. ["build-image"].tag | validate::sha_or_semver(40)) as $tag
         | (.["build-image"].sha | validate::sha(64)) as $sha
-        | (.["build-image"]["mobile-sha"] | validate::sha(64)) as $mobileSha
-        | {"default": "\($repo):\($tag)@sha256:\($sha)",
-           "mobile": "\($repo):mobile-\($tag)@sha256:\($mobileSha)"}
+        # The mobile image is optional: validated if it is configured.
+        | (.["build-image"]["mobile-sha"]
+           | if . == null then null else validate::sha(64) end) as $mobileSha
+        | ({"default": "\($repo):\($tag)@sha256:\($sha)"}
+           + if $mobileSha then
+               {"mobile": "\($repo):mobile-\($tag)@sha256:\($mobileSha)"}
+             else {} end)
         | . as $requested
         | (env.CURRENT_CONFIG | fromjson)
         | .["build-image"].repo as $repo
         | .["build-image"].tag as $tag
         | .["build-image"].sha as $sha
         | .["build-image"]["mobile-sha"] as $mobileSha
-        | {default: "\($repo):\($tag)@sha256:\($sha)",
-           mobile: "\($repo):mobile-\($tag)@sha256:\($mobileSha)"}
+        | ({default: "\($repo):\($tag)@sha256:\($sha)"}
+           + if $mobileSha then
+               {mobile: "\($repo):mobile-\($tag)@sha256:\($mobileSha)"}
+             else {} end)
         | {$requested, current: .}
         | map_values(map_values(validate::image_prefix($repos)))
 
   # Check current/request versions
-  - uses: envoyproxy/toolshed/actions/jq@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+  - uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
     name: Validate given version string
     id: version-string
     with:
@@ -201,7 +207,7 @@ runs:
       input: ${{ inputs.working-directory }}/VERSION.txt
       filter: |
         validate::version
-  - uses: envoyproxy/toolshed/actions/bson@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+  - uses: envoyproxy/toolshed/actions/bson@447562f13f38a65f5841f8cd5071bf0963d98f81
     id: version
     env:
       CHANGED_FILES: ${{ steps.changed.outputs.output || '[]' }}
@@ -238,7 +244,7 @@ runs:
   # WARNING: `message` (PR title/body) and `actor` are user data - they are
   # passed to jq as data, never interpolated into the filter.
   - id: request
-    uses: envoyproxy/toolshed/actions/jq@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
     env:
       BUILD_IMAGES: ${{ steps.build-images.outputs.value }}
       MERGE_COMMIT: ${{ inputs.merge-commit }}
@@ -304,11 +310,11 @@ runs:
 
   - name: Run config
     id: run-config
-    uses: envoyproxy/toolshed/actions/jq@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
     with:
       input-format: yaml
       input: ${{ toJSON(fromJSON(steps.config.outputs.output).run) }}
-  - uses: envoyproxy/toolshed/actions/torun@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+  - uses: envoyproxy/toolshed/actions/torun@447562f13f38a65f5841f8cd5071bf0963d98f81
     id: torun
     with:
       event: ${{ github.event_name }}
@@ -318,7 +324,7 @@ runs:
   # NB: `config`/`changed` are read from the target branch, never the PR head,
   # but they are passed to jq as data (`env`) rather than interpolated into the
   # filter, so this does not depend on that invariant.
-  - uses: envoyproxy/toolshed/actions/jq@d2cf80f1a4b8d5132eb9970fc806c2e941408474
+  - uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
     name: Create data
     id: data
     env:

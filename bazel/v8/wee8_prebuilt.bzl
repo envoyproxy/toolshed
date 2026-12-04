@@ -34,65 +34,102 @@ _WEE8_COMMON_DEFINES = [
     "V8_TYPED_ARRAY_MAX_SIZE_IN_HEAP=64",
 ]
 
+# The bundle as downloaded, and the directories its headers are extracted to.
+_WEE8_ARCHIVE = "wee8.tar.xz"
+_WEE8_HEADERS_DIR = "v8"
+_WEE8_WASM_C_API_DIR = "wasm_c_api"
+
+# Canonical label, as it is loaded from the BUILD file of the generated repos.
+_WEE8_EXTRACT_BZL = str(Label("//v8:wee8_extract.bzl"))
+
 _WEE8_ARCH_DEFINE = {
     "x86_64": "V8_TARGET_ARCH_X64",
     "aarch64": "V8_TARGET_ARCH_ARM64",
 }
 
+# The bundle is not extracted when it is fetched. `:extracted` does that in an
+# action, so its inputs are the bundle alone, and when its outputs are cached
+# nothing is extracted at all. The headers are directories (tree artifacts).
 _WEE8_BUILD = """\
 load("@rules_cc//cc:defs.bzl", "cc_library")
+load("{extract_bzl}", "wee8_extract")
 
 package(default_visibility = ["//visibility:public"])
 
+exports_files(["{archive}"])
+
+wee8_extract(
+    name = "extracted",
+    headers_dir = "{headers_dir}",
+    tarball = "{archive}",
+    wasm_c_api_dir = "{wasm_c_api_dir}",
+)
+
 filegroup(
     name = "headers",
-    srcs = glob(
-        [
-            "include/**",
-            "third_party/**/*.h",
-            "third_party/**/*.hh",
-            "src/**/*.h",
-        ],
-    ),
+    srcs = [":extracted"],
+    output_group = "headers",
 )
 
 filegroup(
     name = "libs",
-    srcs = ["lib/libwee8.a"],
+    srcs = [":extracted"],
+    output_group = "lib",
+)
+
+# Not `{wasm_c_api_dir}`: that is the directory itself, an output of `:extracted`.
+filegroup(
+    name = "wasm_c_api_files",
+    srcs = [":extracted"],
+    output_group = "wasm_c_api",
 )
 
 # The wasm C-API public headers are #included as "wasm-api/wasm.hh", mirroring
-# the source @v8//:wee8 target's strip_include_prefix = "third_party" (scoped so
-# it does not put the rest of third_party/ on the include path).
+# the source @v8//:wee8 target's strip_include_prefix = "third_party". They are
+# extracted to their own directory so that this does not put the rest of
+# third_party/ on the include path.
 cc_library(
     name = "wasm_c_api_headers",
-    hdrs = glob(
-        [
-            "third_party/wasm-api/*.h",
-            "third_party/wasm-api/*.hh",
-        ],
-    ),
-    strip_include_prefix = "third_party",
+    hdrs = [":wasm_c_api_files"],
+    includes = ["{wasm_c_api_dir}"],
 )
 
 cc_library(
     name = "wee8",
-    srcs = ["lib/libwee8.a"],
+    srcs = [":libs"],
     hdrs = [":headers"],
     includes = [
-        ".",
-        "include",
+        "{headers_dir}",
+        "{headers_dir}/include",
     ],
     defines = [
 {defines}
     ],
+    # System libraries v8_libbase links against (its own `linkopts`). The LLVM
+    # toolchain adds these by default so they were never missed under libc++;
+    # hermetic gcc on the base glibc 2.31 sysroot links only what is asked for
+    # (platform-posix.cc needs dlsym from libdl there).
+    linkopts = [
+        "-ldl",
+        "-lpthread",
+        "-lrt",
+    ],
     linkstatic = True,
     # abseil/icu are deliberately excluded from libwee8.a (consumers provide
-    # their own). Re-expose abseil's compile context (v8.cc #includes absl
-    # headers directly) and the wasm C-API headers so the prebuilt is a drop-in
-    # for the source @v8//:wee8.
+    # their own), so the prebuilt must carry the same abseil LINK deps as the
+    # source @v8//:wee8 target or libwee8.a's objects (cpp-heap, turboshaft
+    # reducers, ...) are left with undefined absl::container_internal::* refs.
+    # Keep in sync with the `deps` of `:noicu/v8` in V8's BUILD.bazel (as
+    # patched in envoyproxy/bazel-registry). str_format is additionally needed
+    # as a compile dep because proxy-wasm's v8.cc #includes it directly. Also
+    # re-expose the wasm C-API headers so the prebuilt is a drop-in.
     deps = [
         ":wasm_c_api_headers",
+        "@abseil-cpp//absl/container:btree",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/hash",
+        "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
     ],
 )
@@ -182,14 +219,19 @@ def _missing_wee8_message(version, arch, stdlib):
     )
 
 def _wee8_prebuilt_impl(ctx):
-    """Implementation for wee8 prebuilt repository rule."""
+    """Implementation for wee8 prebuilt repository rule.
+
+    The bundle is downloaded as an opaque blob, and is extracted by an action
+    (see `wee8_extract`).
+    """
     sha256 = ctx.attr.sha256
     if sha256:
-        ctx.download_and_extract(
+        ctx.download(
             url = "https://github.com/envoyproxy/toolshed/releases/download/bins-v{version}/{archive}".format(
                 version = ctx.attr.version,
                 archive = wee8_archive_filename(V8_VERSION, ctx.attr.arch, ctx.attr.stdlib),
             ),
+            output = _WEE8_ARCHIVE,
             sha256 = sha256,
         )
     else:
@@ -210,7 +252,14 @@ def _wee8_prebuilt_impl(ctx):
     if arch_define:
         defines.append(arch_define)
     defines_block = "\n".join(['        "%s",' % define for define in defines])
-    ctx.file("BUILD.bazel", _WEE8_BUILD.format(defines = defines_block))
+    ctx.file("BUILD.bazel", _WEE8_BUILD.format(
+        archive = _WEE8_ARCHIVE,
+        defines = defines_block,
+        extract_bzl = _WEE8_EXTRACT_BZL,
+        headers_dir = _WEE8_HEADERS_DIR,
+        wasm_c_api_dir = _WEE8_WASM_C_API_DIR,
+    ))
+    return ctx.repo_metadata(reproducible = True)
 
 _ARCHES = ["x86_64", "aarch64"]
 
@@ -236,7 +285,7 @@ wee8_prebuilt = repository_rule(
             doc = "C++ standard library ABI variant to target",
         ),
     },
-    doc = "Downloads prebuilt wee8 bundles for cross-compilation",
+    doc = "Downloads prebuilt wee8 bundles for cross-compilation, to be extracted in an action",
 )
 
 def _wee8_source_repo_impl(ctx):
@@ -262,18 +311,25 @@ def setup_wee8_prebuilt(
         x86_64_libstdcxx_version = None,
         x86_64_libstdcxx_sha256 = None,
         aarch64_version = None,
-        aarch64_sha256 = None):
-    """Setup function shared by module extensions and direct callers."""
+        aarch64_sha256 = None,
+        aarch64_libstdcxx_version = None,
+        aarch64_libstdcxx_sha256 = None):
+    """Setup function shared by module extensions and direct callers.
+
+    Variants with no published archive (an empty sha256 in //:versions.bzl and
+    no override) are exposed as an incompatible stub rather than fetched.
+    """
     variants = [
-        ("x86_64", WEE8_DEFAULT_STDLIB, x86_64_version, x86_64_sha256),
-        ("x86_64", "libstdcxx", x86_64_libstdcxx_version or x86_64_version, x86_64_libstdcxx_sha256),
-        ("aarch64", WEE8_DEFAULT_STDLIB, aarch64_version, aarch64_sha256),
+        ("x86_64", WEE8_DEFAULT_STDLIB, x86_64_version, x86_64_sha256, True),
+        ("x86_64", "libstdcxx", x86_64_libstdcxx_version or x86_64_version, x86_64_libstdcxx_sha256, True),
+        ("aarch64", WEE8_DEFAULT_STDLIB, aarch64_version, aarch64_sha256, True),
+        ("aarch64", "libstdcxx", aarch64_libstdcxx_version or aarch64_version, aarch64_libstdcxx_sha256, False),
     ]
-    for arch, stdlib, version, sha256 in variants:
+    for arch, stdlib, version, sha256, required in variants:
         wee8_prebuilt(
             name = wee8_prebuilt_repo_name(arch, stdlib),
             version = version or VERSIONS["bins_release"],
-            sha256 = _resolve_wee8_sha256(arch, stdlib, sha256),
+            sha256 = _resolve_wee8_sha256(arch, stdlib, sha256) if required else (sha256 or wee8_sha256(VERSIONS, arch, stdlib)),
             arch = arch,
             stdlib = stdlib,
         )

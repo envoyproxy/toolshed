@@ -3,6 +3,8 @@ members = [
   "core",
   "echo",
   "glint",
+  "healthcheck",
+  "lcov",
   "runner",
   "test",
 ]

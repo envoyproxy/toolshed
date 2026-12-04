@@ -13,6 +13,9 @@ on:
         type: string
         required: true
 
+env:
+  _TS_0: &ts-jq envoyproxy/toolshed/actions/jq@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+
 
 jobs:
   build-image:
@@ -67,9 +70,31 @@ jobs:
           exit 1
         fi
       shell: bash
+    - name: Test the entrypoint
+      # The test above does not use the entrypoint, which is what gives the build user the uid
+      # that it is asked for, and runs the command as that user.
+      run: |
+        IMAGE_TAG="envoyproxy/envoy-build:ci-v${{ steps.docker-version.outputs.version }}-${{ inputs.arch }}"
+        EXPECTED="user=envoybuild uid=1234 group=envoybuild home=/home/envoybuild pid1=bash"
+        STATUS=0
+        OUTPUT=$(
+            docker run --rm -e USER_UID=1234 -e HOME=/not-this "$IMAGE_TAG" bash -c '
+                echo "user=$(id -un) uid=$(id -u) group=$(id -gn) home=$HOME pid1=$(cat /proc/1/comm)"
+                exit 7') || STATUS=$?
+        echo "$OUTPUT"
+        if [[ "$OUTPUT" != "$EXPECTED" ]]; then
+            echo "✗ The command was not run as expected: ${EXPECTED}" >&2
+            exit 1
+        fi
+        if [[ "$STATUS" -ne 7 ]]; then
+            echo "✗ The exit code of the command was not that of the container: ${STATUS}" >&2
+            exit 1
+        fi
+        echo "✓ The entrypoint runs the command as the build user"
+      shell: bash
 
     - name: Upload OCI artifacts
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: oci-debian-${{ inputs.arch }}
         path: docker/build/oci-output/*.tar
@@ -85,7 +110,7 @@ jobs:
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
     - name: Get echo version
       id: echo-version
-      uses: envoyproxy/toolshed/actions/jq@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-jq
       with:
         input: docker-assets.yaml
         input-format: yaml-path
@@ -180,9 +205,108 @@ jobs:
         docker rm -f toolshed-echo-tls-test
 
     - name: Upload OCI artifacts
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
         name: oci-echo-${{ inputs.arch }}
+        path: docker/build/oci-output/*.tar
+        retention-days: 1
+        if-no-files-found: error
+
+  # The `healthcheck` binaries of a bins release, in an image of nothing
+  # else, for other images to copy them from.
+  healthcheck:
+    runs-on: ${{ inputs.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    if: ${{ inputs.target == 'healthcheck' }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+    - name: Get versions
+      shell: bash
+      run: |
+        asset () {
+            yq -r ".assets[\"toolshed-healthcheck\"]$1" docker-assets.yaml
+        }
+        VERSION="$(asset .version)"
+        {
+          echo "ARCH=${ARCH}"
+          echo "VERSION=${VERSION}"
+          echo "RELEASE_TAG=$(asset '["release-tag"]')"
+          echo "SHA256=$(asset ".sha256.healthcheck.${ARCH}")"
+          echo "SHA256_TLS=$(asset ".sha256[\"healthcheck-tls\"].${ARCH}")"
+          echo "OCI_TAR=docker/build/oci-output/toolshed-healthcheck-v${VERSION}-${ARCH}.tar"
+          echo "IMAGE_TAG=envoyproxy/toolshed:healthcheck-v${VERSION}-${ARCH}"
+        } >> "$GITHUB_ENV"
+      env:
+        ARCH: ${{ inputs.arch }}
+
+    - name: Build healthcheck Docker image (${{ inputs.arch }})
+      shell: bash
+      run: |
+        build () {
+            docker buildx build docker/healthcheck \
+                --platform "linux/${ARCH}" \
+                --build-arg "RELEASE_TAG=${RELEASE_TAG}" \
+                --build-arg "VERSION=${VERSION}" \
+                --build-arg "SHA256=${SHA256}" \
+                --build-arg "SHA256_TLS=${SHA256_TLS}" \
+                "$@"
+        }
+        # Save OCI tarball for publishing
+        mkdir -p "$(dirname "${OCI_TAR}")"
+        build --output "type=oci,dest=${OCI_TAR}"
+        # Load into daemon for testing
+        build --tag "${IMAGE_TAG}" --load
+
+    # Used as it is meant to be: the binaries copied out, and run in an
+    # image with the oldest glibc they support.
+    - name: Test healthcheck Docker image
+      shell: bash
+      run: |
+        WORK="${RUNNER_TEMP}/healthcheck-image"
+        mkdir -p "${WORK}"
+        container="$(docker create "${IMAGE_TAG}" /healthcheck)"
+        docker cp "${container}:/healthcheck" "${WORK}/healthcheck"
+        docker cp "${container}:/healthcheck-tls" "${WORK}/healthcheck-tls"
+        docker rm "${container}" > /dev/null
+        echo "${SHA256}  ${WORK}/healthcheck" | sha256sum -c -
+        echo "${SHA256_TLS}  ${WORK}/healthcheck-tls" | sha256sum -c -
+        cat > "${WORK}/healthcheck.yaml" <<EOF
+        checks:
+          up:
+            file: {path: /etc/healthcheck.yaml}
+          down:
+            file: {path: /nonexistent}
+        EOF
+        run () {
+            docker run --rm \
+                -v "${WORK}:/opt/healthcheck:ro" \
+                -v "${WORK}/healthcheck.yaml:/etc/healthcheck.yaml:ro" \
+                "${GLIBC_IMAGE}" "$@"
+        }
+        for name in healthcheck healthcheck-tls; do
+            expected="healthcheck ${VERSION}"
+            if [[ "${name}" == healthcheck-tls ]]; then
+                expected+=" +tls"
+            fi
+            if [[ "$(run "/opt/healthcheck/${name}" --version)" != "${expected}" ]]; then
+                echo "${name} is not version ${VERSION}" >&2
+                exit 1
+            fi
+            run "/opt/healthcheck/${name}" up
+            if run "/opt/healthcheck/${name}" down; then
+                echo "${name} passed a check that should fail" >&2
+                exit 1
+            fi
+        done
+      env:
+        # ubuntu:22.04 (glibc 2.35)
+        GLIBC_IMAGE: ubuntu@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+
+    - name: Upload OCI artifacts
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: oci-healthcheck-${{ inputs.arch }}
         path: docker/build/oci-output/*.tar
         retention-days: 1
         if-no-files-found: error

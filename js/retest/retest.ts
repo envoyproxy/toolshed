@@ -51,6 +51,8 @@ type OctokitType = InstanceType<typeof GitHub>
 
 type Env = {
   args: string[]
+  exclude: string[]
+  retested: number
   octokit: OctokitType
   token: string
   comment: number
@@ -166,6 +168,9 @@ class GithubRetestCommand extends RetestCommand {
       if (check.conclusion !== 'failure' && check.conclusion !== 'cancelled') {
         return
       }
+      if (isExcluded(check.name || '', this.env.exclude)) {
+        return
+      }
       if (this.env.debug) {
         console.log(
           `Check ${check.conclusion}: ${check.name}\n\n  ${check.html_url}\n\n`
@@ -235,6 +240,9 @@ class AZPRetestCommand extends RetestCommand {
         continue
       }
       const subcheck = subchecks[0].name.split(' ')[0]
+      if (isExcluded(subcheck, this.env.exclude)) {
+        continue
+      }
       const link = this.getAZPLink(checkId)
       const name = `[${subcheck}](${link})`
       const config = {
@@ -285,6 +293,19 @@ class AZPRetestCommand extends RetestCommand {
 // create, so they are validated against a strict allow-list before use.
 const ARG_EXPRESSION = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
 
+export function isExcluded(name: string, exclude: string[]): boolean {
+  return exclude.some((prefix) => name === prefix || name.startsWith(prefix))
+}
+
+export function reactions(result: RetestResult): GithubReactionType[] {
+  const list: GithubReactionType[] = []
+  if (result.errors !== 0) {
+    list.push('-1')
+  }
+  list.push(result.retested === 0 ? 'confused' : 'rocket')
+  return list
+}
+
 export function parseArgs(args: string): string[] {
   const parsed = args.split(/\s+/).filter((arg) => arg !== '')
   const invalid = parsed.filter((arg) => !ARG_EXPRESSION.test(arg))
@@ -304,6 +325,8 @@ class RetestCommands {
     const pr = core.getInput('pr-url')
     const comment = parseInt(core.getInput('comment-id'))
     const args = parseArgs(core.getInput('args'))
+    const exclude = parseArgs(core.getInput('exclude'))
+    const retested = parseInt(core.getInput('retested')) || 0
     const octokit = github.getOctokit(token)
     // Create the octokit client
     const nwo = process.env['GITHUB_REPOSITORY'] || '/'
@@ -319,6 +342,8 @@ class RetestCommands {
     const debug = Boolean(process.env.CI_DEBUG && process.env.CI_DEBUG != 'false')
     return {
       args,
+      exclude,
+      retested,
       debug,
       token,
       octokit,
@@ -402,19 +427,17 @@ class RetestCommands {
   }
 
   retest = async (): Promise<void> => {
-    const result: RetestResult = {errors: 0, retested: 0}
+    // Seed with any retests the caller already performed itself (eg a wrapping
+    // action that re-ran a build), so the reaction reflects that work rather
+    // than reporting `confused` when every remaining check was excluded.
+    const result: RetestResult = {errors: 0, retested: this.env.retested}
     for (const retester of await this.retesters()) {
       const retested = await retester.retest()
       result.errors += retested.errors
       result.retested += retested.retested
     }
-    if (result.errors !== 0) {
-      await this.addReaction('-1')
-    }
-    if (result.retested === 0) {
-      await this.addReaction('confused')
-    } else {
-      await this.addReaction()
+    for (const reaction of reactions(result)) {
+      await this.addReaction(reaction)
     }
   }
 }

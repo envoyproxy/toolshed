@@ -1,0 +1,25 @@
+name: ci/checks frame is the week from Sunday which a date is in
+imports:
+- ci/checks
+input:
+  now: '2026-12-02T17:37:25Z'
+  dates:
+  # A Sunday starts its week, and the Saturday ends it
+  - '2026-11-22'
+  - '2026-11-28'
+  - '2026-11-29'
+  # Across a month and a year
+  - '2027-01-01'
+  # Across the end of a leap February
+  - '2028-02-29'
+  - '2028-03-04'
+  - '2028-03-05'
+expression: '(.now | fromdate) as $now | [.dates[] | checks::frame("week"; .; $now) | [.frame, .since, .until]]'
+expected:
+- ['2026-11-22', '2026-11-22T00:00:00Z', '2026-11-29T00:00:00Z']
+- ['2026-11-22', '2026-11-22T00:00:00Z', '2026-11-29T00:00:00Z']
+- ['2026-11-29', '2026-11-29T00:00:00Z', '2026-12-06T00:00:00Z']
+- ['2026-12-27', '2026-12-27T00:00:00Z', '2027-01-03T00:00:00Z']
+- ['2028-02-27', '2028-02-27T00:00:00Z', '2028-03-05T00:00:00Z']
+- ['2028-02-27', '2028-02-27T00:00:00Z', '2028-03-05T00:00:00Z']
+- ['2028-03-05', '2028-03-05T00:00:00Z', '2028-03-12T00:00:00Z']

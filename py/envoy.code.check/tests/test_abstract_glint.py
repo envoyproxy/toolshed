@@ -316,7 +316,8 @@ def test_glint_newline_checker_constructor():
 
 
 @pytest.mark.parametrize("n", range(1, 5))
-def test_glint_newline_checker_no_newlines(patches, n):
+@pytest.mark.parametrize("ending", [b"\n", b""])
+def test_glint_newline_checker_no_newlines(patches, n, ending):
     nl_checker = check.abstract.glint.NewlineChecker("PATH")
     patched = patches(
         "set",
@@ -332,8 +333,8 @@ def test_glint_newline_checker_no_newlines(patches, n):
         def last_n_bytes_of(self, target):
             self.counter += 1
             if self.counter % n:
-                return b"\n"
-            return "OTHER"
+                return ending
+            return b"OTHER"
 
     byter = Byter()
 

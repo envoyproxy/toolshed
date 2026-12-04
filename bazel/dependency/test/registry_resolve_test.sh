@@ -20,7 +20,6 @@ fi
 
 : "${GIT_BIN:?GIT_BIN must be set}"
 : "${JQ_BIN:?JQ_BIN must be set}"
-: "${TOOLSHED_JQ_ROOT:?TOOLSHED_JQ_ROOT must be set}"
 
 tmpdir="$(mktemp -d)"
 trap 'rm -rf "${tmpdir}"' EXIT
@@ -33,6 +32,22 @@ case "${GIT_BIN}" in
     /*) GIT_BIN_ABS="${GIT_BIN}" ;;
     *) GIT_BIN_ABS="${PWD}/${GIT_BIN}" ;;
 esac
+
+(
+    unset RUNFILES_DIR TEST_SRCDIR RUNFILES_MANIFEST_FILE JAVA_RUNFILES
+    "${GIT_BIN_ABS}" --version
+) | grep -F 'git version ' >/dev/null
+(
+    unset TEST_SRCDIR RUNFILES_MANIFEST_FILE JAVA_RUNFILES
+    export RUNFILES_DIR
+    "${GIT_BIN_ABS}" --version
+) | grep -F 'git version ' >/dev/null
+(
+    cd "$(dirname "${GIT_BIN_ABS}")"
+    unset RUNFILES_DIR TEST_SRCDIR RUNFILES_MANIFEST_FILE JAVA_RUNFILES
+    "./$(basename "${GIT_BIN_ABS}")" --version
+) | grep -F 'git version ' >/dev/null
+
 SHIM_DIR="${tmpdir}/shims"
 mkdir -p "${SHIM_DIR}"
 for cmd in upload-pack receive-pack; do
@@ -88,7 +103,6 @@ run_resolve() {
         --branch=main \
         --git-bin="${GIT_BIN}" \
         --jq-bin="${JQ_BIN}" \
-        --jq-root="${TOOLSHED_JQ_ROOT}" \
         "$@" >"${stdout}" 2>"${stderr}"
 }
 
@@ -104,7 +118,6 @@ run_check() {
         --bazelrc="${bazelrc}" \
         --git-bin="${GIT_BIN}" \
         --jq-bin="${JQ_BIN}" \
-        --jq-root="${TOOLSHED_JQ_ROOT}" \
         "$@" >"${stdout}" 2>"${stderr}"
 }
 

@@ -83,6 +83,16 @@ on:
         type: string
         required: true
 
+env:
+  _TS_0: &ts-appauth envoyproxy/toolshed/actions/appauth@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_1: &ts-artifacts envoyproxy/toolshed/actions/github/release/artifacts@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_2: &ts-checkout envoyproxy/toolshed/actions/github/checkout@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_3: &ts-gpg envoyproxy/toolshed/actions/gpg@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_4: &ts-jq envoyproxy/toolshed/actions/jq@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_5: &ts-oci-collector envoyproxy/toolshed/actions/oci/collector@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_6: &ts-publish envoyproxy/toolshed/actions/python/release/publish@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_7: &ts-release envoyproxy/toolshed/actions/github/release@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+
 
 jobs:
   release:
@@ -97,7 +107,7 @@ jobs:
       run-ids: ${{ steps.status.outputs.run-ids }}
       version: ${{ steps.status.outputs.version }}
     steps:
-    - uses: envoyproxy/toolshed/actions/appauth@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+    - uses: *ts-appauth
       id: appauth
       name: Appauth
       if: >-
@@ -108,7 +118,7 @@ jobs:
         key: ${{ secrets.app-key }}
     - id: checkout
       name: Checkout the repository
-      uses: envoyproxy/toolshed/actions/github/checkout@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-checkout
       with:
         branch: ${{ inputs.branch }}
         committer-name: ${{ inputs.committer-name }}
@@ -126,18 +136,27 @@ jobs:
       run: |
         cp -a temprepo/.github/workflows/prepare_bazel_dev.sh .github/workflows
         cp -a temprepo/.github/workflows/prepare_python_dev.sh .github/workflows
+        cp -a temprepo/.github/workflows/prepare_rules_jq_dev.sh .github/workflows
+        # Release types newer than the checked-out SHA need their version
+        # file too, staged so the publisher can commit it after reopening the
+        # branch (a staged addition survives its checkout; an untracked file
+        # is not a pathspec `git commit` accepts).
+        if [[ ! -e rules_jq/VERSION.txt ]]; then
+            cp -a temprepo/rules_jq/VERSION.txt rules_jq/
+            git add rules_jq/VERSION.txt
+        fi
         rm -rf temprepo
     - name: Initialize GPG
       id: gpg
       if: >-
         inputs.artifacts
-      uses: envoyproxy/toolshed/actions/gpg@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-gpg
       with:
         gpg-key: ${{ ! inputs.dry-run && secrets.gpg-key || '' }}
         gpg-password: ${{ ! inputs.dry-run && secrets.gpg-password || '' }}
     - name: Release title (eg commit message)
       id: title
-      uses: envoyproxy/toolshed/actions/jq@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-jq
       with:
         options: -sRr
         input: |
@@ -146,7 +165,7 @@ jobs:
           split("\n") | first
 
     - name: Publish the release
-      uses: envoyproxy/toolshed/actions/github/release@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-release
       id: status
       with:
         artifact-workflows: ${{ inputs.artifact-workflows }}
@@ -169,6 +188,48 @@ jobs:
         version: ${{ inputs.version }}
         version-file: ${{ inputs.version-file }}
         workflows: ${{ inputs.workflows }}
+
+  # Asks envoyproxy/bazel-registry to register this release's Bazel modules.
+  # It registers each module root in `.envoy-registry/` whose version at the
+  # tag is new (so a `bazel` release adds `envoy_toolshed` and
+  # `envoy_toolshed_jq`, and a `rules_jq` release `rules_jq`), and opens a PR.
+  # Only for main in this repo: other branches (eg `workspace`) have no
+  # `.envoy-registry/`, and forks cannot be registered.
+  register:
+    needs: release
+    name: Registry dispatch (${{ inputs.name }})
+    if: >-
+      contains(fromJSON('["bazel", "rules_jq"]'), inputs.name)
+      && inputs.repository == 'envoyproxy/toolshed'
+      && inputs.branch == 'main'
+      && inputs.event == 'push'
+      && ! inputs.dry-run
+      && needs.release.outputs.version != ''
+      && ! fromJSON(needs.release.outputs.version).is_dev
+      && fromJSON(needs.release.outputs.continue)
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: *ts-appauth
+      id: appauth
+      name: Appauth
+      with:
+        app_id: ${{ secrets.app-id }}
+        key: ${{ secrets.app-key }}
+    # The publish app needs write access to envoyproxy/bazel-registry contents
+    # to send this.
+    - name: Dispatch registration
+      env:
+        GH_TOKEN: ${{ steps.appauth.outputs.token }}
+        REF: ${{ inputs.name }}-v${{ fromJSON(needs.release.outputs.version).version }}
+        REPOSITORY: ${{ inputs.repository }}
+        SHA: ${{ inputs.sha }}
+      run: |
+        gh api repos/envoyproxy/bazel-registry/dispatches \
+            -f event_type=register-module \
+            -f "client_payload[repository]=${REPOSITORY}" \
+            -f "client_payload[ref]=${REF}" \
+            -f "client_payload[sha]=${SHA}"
+        echo "Requested registration of ${REPOSITORY}@${REF} (${SHA})"
 
   # Publishes Python wheels to PyPI using OIDC Trusted Publishing.
   # Runs as a separate job so that:
@@ -195,7 +256,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
     - name: Download Python artifacts
-      uses: envoyproxy/toolshed/actions/github/release/artifacts@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-artifacts
       with:
         dry-run: ${{ fromJSON(inputs.dry-run) || fromJSON(inputs.pypi-dry-run) }}
         filter-artifacts: ${{ inputs.filter-artifacts }}
@@ -204,7 +265,7 @@ jobs:
         template-artifacts: ${{ inputs.template-artifacts }}
         workflows: ${{ inputs.artifact-workflows }}
     - name: Publish python wheels to PyPI
-      uses: envoyproxy/toolshed/actions/python/release/publish@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-publish
       with:
         dry-run: ${{ fromJSON(inputs.dry-run) || fromJSON(inputs.pypi-dry-run) }}
         packages-dir: artifacts/publish
@@ -241,9 +302,16 @@ jobs:
         ECHO_VER=$(yq '.assets["toolshed-echo"].version' docker-assets.yaml)
         echo "version=${ECHO_VER}" >> $GITHUB_OUTPUT
 
+    - name: Get healthcheck version
+      id: healthcheck-version
+      shell: bash
+      run: |
+        HEALTHCHECK_VER=$(yq '.assets["toolshed-healthcheck"].version' docker-assets.yaml)
+        echo "version=${HEALTHCHECK_VER}" >> $GITHUB_OUTPUT
+
     - name: Generate manifest configuration
       id: manifest-config
-      uses: envoyproxy/toolshed/actions/jq@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-jq
       with:
         input: .github/docker-manifests.yml
         input-format: yaml-path
@@ -253,22 +321,25 @@ jobs:
               tag: (
                 .tag
                 | gsub("{version}"; "${{ steps.docker-version.outputs.version }}")
-                | gsub("{echo-version}"; "${{ steps.echo-version.outputs.version }}")),
+                | gsub("{echo-version}"; "${{ steps.echo-version.outputs.version }}")
+                | gsub("{healthcheck-version}"; "${{ steps.healthcheck-version.outputs.version }}")),
               "artifact-pattern": (
                 .["artifact-pattern"]
                 | gsub("{version}"; "${{ steps.docker-version.outputs.version }}")
-                | gsub("{echo-version}"; "${{ steps.echo-version.outputs.version }}")),
+                | gsub("{echo-version}"; "${{ steps.echo-version.outputs.version }}")
+                | gsub("{healthcheck-version}"; "${{ steps.healthcheck-version.outputs.version }}")),
               "additional-tags": (
                 if .["additional-tags"] then
                   .["additional-tags"]
                   | map(gsub("{version}"; "${{ steps.docker-version.outputs.version }}")
-                  | gsub("{echo-version}"; "${{ steps.echo-version.outputs.version }}"))
+                  | gsub("{echo-version}"; "${{ steps.echo-version.outputs.version }}")
+                  | gsub("{healthcheck-version}"; "${{ steps.healthcheck-version.outputs.version }}"))
                 else null end)
             })
           | {manifests: .}
 
     - name: Collect and push OCI artifacts
-      uses: envoyproxy/toolshed/actions/oci/collector@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-oci-collector
       with:
         manifest-config: ${{ steps.manifest-config.outputs.value }}
         run-id: ${{ fromJSON(needs.release.outputs.run-ids)['Docker CI'] }}

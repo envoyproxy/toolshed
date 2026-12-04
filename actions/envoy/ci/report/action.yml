@@ -1,0 +1,229 @@
+name: Envoy CI report
+description: >-
+  Report the pass rates of postsubmit CI for a week, a month or a year, from the checks on the
+  commits of a branch.
+author: phlax
+
+inputs:
+  period:
+    type: string
+    default: week
+    description: Period to report on, `week`, `month` or `year`.
+  date:
+    type: string
+    description: Any date (YYYY-MM-DD) in the period. Defaults to the last complete one.
+  branches:
+    type: string
+    default: main,release/v*
+    description: >-
+      Comma-separated branches or patterns to report on. Those with no commits are left out. A
+      year has the branches its months do.
+  repo:
+    type: string
+    default: ${{ github.repository }}
+    description: Repository to report on.
+  app-id:
+    type: string
+    description: Id of the app which posts the checks. Defaults to that of `ci-envoy`.
+  months:
+    type: string
+    default: months
+    description: >-
+      Directory of the monthly reports which a year is compiled from, as GitHub does not keep a
+      year of checks.
+  output-path:
+    type: string
+    default: ci-report.json
+    description: Where to write the report (JSON).
+  summary:
+    type: boolean
+    default: true
+    description: Add the report to the step summary.
+  slack-channel:
+    type: string
+    default: '#envoy-ci'
+    description: Slack channel which the `slack` output is a message for.
+  run-url:
+    type: string
+    default: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    description: Where the Slack message links to for the report.
+  token:
+    type: string
+    default: ${{ github.token }}
+    description: GitHub token, which needs to read the checks and actions of `repo`.
+
+outputs:
+  frame:
+    value: ${{ steps.name.outputs.value }}
+    description: Name of what was reported on, eg `week-2026-11-22`, `month-2026-11`, `year-2026`.
+  path:
+    value: ${{ inputs.output-path }}
+    description: Where the report is
+  slack:
+    value: ${{ steps.slack.outputs.value }}
+    description: The headline numbers as a Slack `chat.postMessage` payload
+
+
+runs:
+  using: composite
+  steps:
+  - shell: bash
+    run: mkdir -p "$WORK"
+    env:
+      WORK: ${{ runner.temp }}/ci-report
+
+  # What to fetch, and what to make of it, is the `ci/checks` jq module's: these steps only
+  # pass what it asks for to the fetcher, and what that returns back.
+  - id: frame
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      output-path: ${{ runner.temp }}/ci-report/frame.json
+      filter: |
+        import "ci/checks" as checks;
+        checks::frame(env.PERIOD; env.DATE; now)
+    env:
+      DATE: ${{ inputs.date }}
+      PERIOD: ${{ inputs.period }}
+  - id: name
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      input: ${{ steps.frame.outputs.value }}
+      options: -r
+      filter: |
+        import "ci/checks" as checks;
+        checks::frame_name
+
+  # A week or a month is fetched from GitHub.
+  - if: inputs.period != 'year'
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      output-path: ${{ runner.temp }}/ci-report/ref-requests.json
+      filter: |
+        import "ci/checks" as checks;
+        env.BRANCHES | checks::ref_requests(env.REPO)
+    env:
+      BRANCHES: ${{ inputs.branches }}
+      REPO: ${{ inputs.repo }}
+  - if: inputs.period != 'year'
+    uses: envoyproxy/toolshed/actions/github/fetch@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      requests: ${{ runner.temp }}/ci-report/ref-requests.json
+      output-path: ${{ runner.temp }}/ci-report/refs.json
+      token: ${{ inputs.token }}
+  - if: inputs.period != 'year'
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      options: -c --slurpfile refs ${{ runner.temp }}/ci-report/refs.json
+      output-path: ${{ runner.temp }}/ci-report/branches.json
+      filter: |
+        import "ci/checks" as checks;
+        env.BRANCHES | checks::branches($refs[0])
+    env:
+      BRANCHES: ${{ inputs.branches }}
+  - if: inputs.period != 'year'
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      input: ${{ runner.temp }}/ci-report/frame.json
+      input-format: json-path
+      options: -c --slurpfile branches ${{ runner.temp }}/ci-report/branches.json
+      output-path: ${{ runner.temp }}/ci-report/commit-requests.json
+      filter: |
+        import "ci/checks" as checks;
+        (env.APP_ID | if (. // "") == "" then checks::CI_APP_ID else tonumber end) as $app
+        | checks::commit_requests(env.REPO; $branches[0]; $app)
+    env:
+      APP_ID: ${{ inputs.app-id }}
+      REPO: ${{ inputs.repo }}
+  - if: inputs.period != 'year'
+    uses: envoyproxy/toolshed/actions/github/fetch@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      requests: ${{ runner.temp }}/ci-report/commit-requests.json
+      output-path: ${{ runner.temp }}/ci-report/commits.json
+      token: ${{ inputs.token }}
+  # What was fetched is a lot, so it is only ever read from where it was written.
+  - if: inputs.period != 'year'
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      input: ${{ runner.temp }}/ci-report/frame.json
+      input-format: json-path
+      options: >-
+        -c
+        --slurpfile branches ${{ runner.temp }}/ci-report/branches.json
+        --slurpfile commits ${{ runner.temp }}/ci-report/commits.json
+      output-path: ${{ runner.temp }}/ci-report/job-requests.json
+      filter: |
+        import "ci/checks" as checks;
+        checks::raw(env.REPO; $branches[0]; $commits[0])
+        | checks::job_requests
+    env:
+      REPO: ${{ inputs.repo }}
+  - if: inputs.period != 'year'
+    uses: envoyproxy/toolshed/actions/github/fetch@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      requests: ${{ runner.temp }}/ci-report/job-requests.json
+      output-path: ${{ runner.temp }}/ci-report/jobs.json
+      token: ${{ inputs.token }}
+  - if: inputs.period != 'year'
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      input: ${{ runner.temp }}/ci-report/frame.json
+      input-format: json-path
+      options: >-
+        --indent 2
+        --slurpfile branches ${{ runner.temp }}/ci-report/branches.json
+        --slurpfile commits ${{ runner.temp }}/ci-report/commits.json
+        --slurpfile jobs ${{ runner.temp }}/ci-report/jobs.json
+      output-path: ${{ inputs.output-path }}
+      filter: |
+        import "ci/checks" as checks;
+        checks::raw(env.REPO; $branches[0]; $commits[0])
+        | checks::report($jobs[0] | checks::fetched_jobs)
+    env:
+      REPO: ${{ inputs.repo }}
+
+  # A year is compiled from the reports of its months.
+  - if: inputs.period == 'year'
+    shell: bash
+    run: |
+      if ! compgen -G "${MONTHS}/*.json" > /dev/null; then
+          echo "::error::No monthly reports in ${MONTHS}"
+          exit 1
+      fi
+      cat "$MONTHS"/*.json > "${WORK}/months.json"
+    env:
+      MONTHS: ${{ inputs.months }}
+      WORK: ${{ runner.temp }}/ci-report
+  - if: inputs.period == 'year'
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      input: ${{ runner.temp }}/ci-report/months.json
+      input-format: json-path
+      options: -s --indent 2 --slurpfile frame ${{ runner.temp }}/ci-report/frame.json
+      output-path: ${{ inputs.output-path }}
+      filter: |
+        import "ci/checks" as checks;
+        checks::year({repo: env.REPO, frame: $frame[0].frame, generated: $frame[0].generated})
+    env:
+      REPO: ${{ inputs.repo }}
+
+  - if: fromJSON(inputs.summary)
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      input: ${{ inputs.output-path }}
+      input-format: json-path
+      options: -r
+      output-path: GITHUB_STEP_SUMMARY
+      filter: |
+        import "ci/checks" as checks;
+        checks::summary
+  - id: slack
+    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    with:
+      input: ${{ inputs.output-path }}
+      input-format: json-path
+      filter: |
+        import "ci/checks" as checks;
+        checks::slack(env.SLACK_CHANNEL; env.RUN_URL)
+    env:
+      RUN_URL: ${{ inputs.run-url }}
+      SLACK_CHANNEL: ${{ inputs.slack-channel }}

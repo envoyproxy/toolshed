@@ -1,10 +1,17 @@
 # Dependency updaters
 
-This package contains three update tools:
+This package contains four update tools:
 
 - `updater` for legacy `WORKSPACE` / `versions.bzl` flows
 - `registry_updater` for pinned `--registry=` entries in `.bazelrc`
 - `module_updater` for `bazel_dep(...)` versions in `MODULE.bazel`
+- `release_date_updater` for `release_date` entries in YAML dependency metadata
+
+## CVE scanning
+
+[`cve_scan`](cve/README.md) scans dependency metadata against NVD CVE data,
+provides a report/test target, and updates cached monthly data. See its
+documentation for the dependency JSON contract and YAML configuration.
 
 ## Registry updater
 
@@ -123,6 +130,70 @@ if [[ -z "${tags}" && "${VERSION}" != *-dev ]]; then
 fi
 ```
 
+## Release date updater
+
+`release_date_updater` sets the `release_date` of dependencies in YAML metadata
+files (eg Envoy's `bazel/deps.yaml`), which nothing else updates when a
+`bazel_dep` version is bumped:
+
+```starlark
+load("@envoy_toolshed//dependency:macros.bzl", "release_date_updater")
+
+release_date_updater(
+    name = "release_dates",
+    check = ":check",
+    dependencies = ":dependencies",
+    metadata = [
+        "//bazel:deps.yaml",
+        "@envoy_api//bazel:deps.yaml",
+    ],
+)
+```
+
+It does not work out the dates itself: they are looked up by `check`
+(`envoy.dependency.check`), which makes requests to GitHub for each dependency
+that it checks. Name the dependencies to fix, and it is run on only those of
+the `dependencies` JSON:
+
+```console
+$ bazel run //tools/dependency:release_dates -- fmt rules_cc
+Checking the release dates of: fmt rules_cc
+bazel/deps.yaml: fmt 2026-06-16 -> 2026-11-07
+rules_cc: no release date to fix
+Release dates: 1 updated, 0 already set
+```
+
+With no arguments every dependency is checked, which is slow, and can fail on a
+rate limit or on any one request:
+
+```console
+$ bazel run //tools/dependency:release_dates
+```
+
+The dates can be given instead, in which case nothing is looked up, and `check`
+and `dependencies` are not needed:
+
+```console
+$ bazel run //tools/dependency:release_dates -- fmt=2026-11-07 rules_cc=2026-11-05
+```
+
+A dependency is named by its key in the dependency JSON (which is its key in the
+metadata files), or by the `module_name` that the JSON has for it, as the two
+can differ. One that is in neither is an error, unless `--skip-unknown` is
+given: a module that was updated need not have metadata.
+
+```console
+$ bazel run //tools/dependency:release_dates -- --skip-unknown google_benchmark rules_swift
+Not in the dependencies, skipped: rules_swift
+Checking the release dates of: benchmark
+```
+
+Only the `release_date` line of each dependency is changed, so comments,
+quoting and ordering are left as they are. A dependency is updated in every
+file that has it, and one that is in none of them is an error. If the check
+fails without reporting a mismatch (eg it could not reach GitHub), that is an
+error too, and nothing is changed.
+
 ## Module updater
 
 `module_updater` reports and updates `bazel_dep` versions for a single
@@ -220,6 +291,24 @@ or pin an explicit version:
 bazel run //dependency:update_module -- protobuf=35.2.bcr.envoy
 ```
 
+Several dependencies can be given at once. They are resolved from a single
+registry scan and nothing is edited unless every one of them resolves, so a bad
+spec leaves `MODULE.bazel` untouched. If an edit then fails, `MODULE.bazel` is
+restored:
+
+```bash
+bazel run //dependency:update_module -- bazel_skylib protobuf=35.2.bcr.envoy
+```
+
+`--outdated` updates every dependency with a newer version on its current
+registry, as `update_available` in the report. `--outdated=<match>` limits that
+to dependencies whose current registry URL contains `<match>`, eg
+`--outdated=envoyproxy/bazel-registry` to pick up everything a registry bump
+made available while leaving BCR dependencies alone. Dependencies in the
+dependency data that the `MODULE.bazel` does not declare are skipped with a
+warning. `--outdated` cannot be combined with dependency arguments or
+`--report`.
+
 By default, updates stay on the dependency's current registry. If another
 registry has a newer version, that still appears in the report, but the updater
 does not silently jump registries. Use `--registry=<url>` to select another
@@ -228,7 +317,8 @@ registry explicitly.
 Edits go through hermetic `buildozer` from `buildifier_prebuilt`, so the touched
 call is rewritten with buildifier's normal formatting. Matching
 `single_version_override(...)` blocks are updated alongside the `bazel_dep(...)`
-when they exist.
+when their `module_name` attribute exactly equals the dependency name. Comments
+and overrides for other modules are ignored.
 
 Yanked versions are rejected unless `--allow-yanked` is passed.
 

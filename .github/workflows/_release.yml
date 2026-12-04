@@ -40,6 +40,9 @@ on:
         # TODO: think of a better solution for this
         type: string
         default: 0.1.0
+      lcov-merge-version:
+        type: string
+        default: 0.1.0
       prepare-args:
         type: string
         default:
@@ -64,6 +67,7 @@ on:
           done
           OUTPUT=$(printf '%s\n' "${_OUTPUT[@]}")
       stdcc-versions:
+        description: Sysroot hash variants
         type: string
         default: |
           ["base", "13"]
@@ -80,13 +84,23 @@ on:
         default: false
         type: boolean
 
+env:
+  _TS_0: &ts-appauth envoyproxy/toolshed/actions/appauth@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_1: &ts-bson envoyproxy/toolshed/actions/bson@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_2: &ts-checkout envoyproxy/toolshed/actions/github/checkout@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_3: &ts-jq envoyproxy/toolshed/actions/jq@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_4: &ts-pr envoyproxy/toolshed/actions/github/pr@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_5: &ts-release-latest envoyproxy/toolshed/actions/github/release/latest@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_6: &ts-release-shas envoyproxy/toolshed/actions/github/release/shas@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+  _TS_7: &ts-version envoyproxy/toolshed/actions/version@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+
 
 jobs:
   release:
     name: ${{ inputs.action }}
     runs-on: ubuntu-24.04
     steps:
-    - uses: envoyproxy/toolshed/actions/appauth@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+    - uses: *ts-appauth
       id: appauth
       name: Appauth
       if: >-
@@ -96,7 +110,7 @@ jobs:
         key: ${{ secrets.app-key }}
     - id: checkout
       name: Checkout the repository
-      uses: envoyproxy/toolshed/actions/github/checkout@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-checkout
       with:
         branch: ${{ inputs.branch }}
         committer-name: ${{ inputs.committer-name }}
@@ -105,7 +119,7 @@ jobs:
         token: ${{ steps.appauth.outputs.token }}
     - name: Get version file
       id: version-file
-      uses: envoyproxy/toolshed/actions/jq@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-jq
       with:
         input: |
           actions: actions/VERSION.txt
@@ -113,16 +127,17 @@ jobs:
           bazel: bazel/VERSION.txt
           docker: docker/build/VERSION.txt
           python: py/VERSION.txt
+          rules_jq: rules_jq/VERSION.txt
         input-format: yaml
         options: -r
         filter: .["${{ inputs.type }}"]
     - name: Get version info
       id: version
-      uses: envoyproxy/toolshed/actions/version@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-version
       with:
         version-file: ${{ steps.version-file.outputs.value }}
     - name: Update version file
-      uses: envoyproxy/toolshed/actions/bson@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-bson
       if: >-
         inputs.action != 'prepare'
       with:
@@ -155,7 +170,7 @@ jobs:
 
     # BAZEL ONLY
     - name: Get latest bins release (for bazel)
-      uses: envoyproxy/toolshed/actions/github/release/latest@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-release-latest
       id: bins-version
       if: >-
         inputs.type == 'bazel'
@@ -163,7 +178,7 @@ jobs:
       with:
         pattern: ^bins-
     - name: Get SHAs for latest bins release (for bazel)
-      uses: envoyproxy/toolshed/actions/github/release/shas@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-release-shas
       id: bins-shas
       if: >-
         inputs.type == 'bazel'
@@ -171,7 +186,7 @@ jobs:
       with:
         tag: ${{ steps.bins-version.outputs.tag }}
     - name: Get current SHAs and version (for bazel)
-      uses: envoyproxy/toolshed/actions/bson@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-bson
       id: bins-deps
       if: >-
         inputs.type == 'bazel'
@@ -186,7 +201,7 @@ jobs:
           bash::output
         options: -sRr
     - name: Update bins shas (for bazel)
-      uses: envoyproxy/toolshed/actions/bson@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-bson
       id: bins-updates
       if: >-
         inputs.type == 'bazel'
@@ -200,20 +215,23 @@ jobs:
           stdcc_versions: ${{ inputs.stdcc-versions }}
           arches: ${{ inputs.arches }}
           glint_version: ${{ inputs.glint-version }}
+          lcov_merge_version: ${{ inputs.lcov-merge-version }}
           versions_file: ${{ inputs.bazel-versions-file }}
           san:
           - msan
           - tsan
+          - unwind
         input-format: yaml
         filter: |
           .
           | .shas as $shas
           | .current as $current
           | .glibc_versions as $glibc_versions
-          | .arches as $arches
           | .stdcc_versions as $stdccs
+          | .arches as $arches
           | .san as $san
           | .glint_version as $glint_version
+          | .lcov_merge_version as $lcov_merge_version
           | .versions_file as $versions_file
           | (.bins_latest | split("-v") | .[1]) as $bins_latest
           | (if $current.bins_release != $bins_latest then
@@ -222,9 +240,13 @@ jobs:
           | [$san[]
              | . as $san_type
              | $current["\($san_type)_libs_sha256"] as $current_sha
-             | ($shas["\($san_type)-llvm\($current.llvm)-x86_64.tar.xz"] | split(":") | .[1]) as $new_sha
-             | if $current_sha != $new_sha then
-                 "sed -i s/\($current_sha)/\($new_sha)/g \($versions_file)"
+             | ($shas["\($san_type)-llvm\($current.llvm)-x86_64.tar.xz"] // null) as $sha_entry
+             | if $sha_entry then
+                 ($sha_entry | split(":") | .[1]) as $new_sha
+                 | if $current_sha != $new_sha then
+                      ("\"\($san_type)_libs_sha256\": \"" ) as $key
+                      | "sed -i 's/\($key)\($current_sha)\"/\($key)\($new_sha)\"/' \($versions_file)"
+                   else "" end
                else "" end] as $san_updates
           | [["aarch64", "x86_64"][]
              | . as $arch
@@ -247,16 +269,15 @@ jobs:
                 | . as $glibc
                 | $stdccs[]
                 | . as $stdcc
-                | (if $stdcc == "base" then ""
-                   else "-libstdc++\($stdcc)"
-                   end) as $stdcc_extra
+                | (if $stdcc == "base" then "" else "-libstdc++\($stdcc)" end) as $stdcc_extra
                 | "sysroot-glibc\($glibc)\($stdcc_extra)-\($arch).tar.xz" as $sysroot
-                | ($shas[$sysroot]
-                   | split(":")
-                   | .[1]) as $new_sha
-                | $current.sysroot_hashes[$glibc][$stdcc][$arch] as $current_sha
-                | if $current_sha != $new_sha then
-                    "sed -i s/\($current_sha)/\($new_sha)/g \($versions_file)"
+                | ($shas[$sysroot] // null) as $sha_entry
+                | if $sha_entry then
+                    ($sha_entry | split(":") | .[1]) as $new_sha
+                    | $current.sysroot_hashes[$glibc][$stdcc][$arch] as $current_sha
+                    | if $current_sha != $new_sha then
+                        "sed -i s/\($current_sha)/\($new_sha)/g \($versions_file)"
+                      else "" end
                   else "" end] as $sysroot_updates
               | $glint_updates + $sysroot_updates] as $arch_updates
           | [
@@ -324,6 +345,34 @@ jobs:
                     "sed -i '0,/\"\($platform)\": \"\"/s//\"\($platform)\": \"\($new_sha)\"/' \($versions_file)"
                   end
               else "" end] as $git_updates
+          | [["linux-x86_64", "linux-aarch64"][]
+             | . as $platform
+             | ($shas["hunspell-\($current.hunspell.version)-\($platform).tar.zst"] // null) as $sha_entry
+             | if $sha_entry then
+                ($sha_entry | split(":") | .[1]) as $new_sha
+                | $current.hunspell_sha256[$platform] as $cur
+                | if $cur == $new_sha then ""
+                  elif ($cur | length) > 0 then
+                    "sed -i s/\($cur)/\($new_sha)/g \($versions_file)"
+                  else
+                    ("sed -i '/\"hunspell_sha256\"/,/^    },/"
+                     + "{s/\"\($platform)\": \"\"/\"\($platform)\": \"\($new_sha)\"/}' \($versions_file)")
+                  end
+              else "" end] as $hunspell_updates
+          | [["linux-x86_64", "linux-aarch64"][]
+             | . as $platform
+             | ($shas["pigz-\($current.pigz)-\($platform).tar.zst"] // null) as $sha_entry
+             | if $sha_entry then
+                ($sha_entry | split(":") | .[1]) as $new_sha
+                | $current.pigz_sha256[$platform] as $cur
+                | if $cur == $new_sha then ""
+                  elif ($cur | length) > 0 then
+                    "sed -i s/\($cur)/\($new_sha)/g \($versions_file)"
+                  else
+                    ("sed -i '/\"pigz_sha256\"/,/^    },/"
+                     + "{s/\"\($platform)\": \"\"/\"\($platform)\": \"\($new_sha)\"/}' \($versions_file)")
+                  end
+              else "" end] as $pigz_updates
           | [[["x86_64", "libcxx"], ["x86_64", "libstdcxx"], ["aarch64", "libcxx"], ["aarch64", "libstdcxx"]][]
              | .[0] as $arch
              | .[1] as $stdlib
@@ -342,8 +391,23 @@ jobs:
                   else "sed -i '/\"wee8_sha256\"/,/^    },/{\($range){\($sub)}}' \($versions_file)"
                   end
               else "" end] as $wee8_updates
+          | [$arches[]
+             | . as $arch
+             | ($shas["lcov-merge-\($lcov_merge_version)-\($arch)"] // null) as $sha_entry
+             | if $sha_entry then
+                ($sha_entry | split(":") | .[1]) as $new_sha
+                | $current.lcov_merge_sha256[$arch] as $cur
+                | if $cur == $new_sha then ""
+                  elif ($cur | length) > 0 then
+                    "sed -i s/\($cur)/\($new_sha)/g \($versions_file)"
+                  else
+                    ("sed -i '/\"lcov_merge_sha256\"/,/^    },/"
+                     + "{s/\"\($arch)\": \"\"/\"\($arch)\": \"\($new_sha)\"/}' \($versions_file)")
+                  end
+              else "" end] as $lcov_merge_updates
           | $bins_update + $san_updates + $libcxx_updates + $arch_updates
-            + $macos_updates + $llvm_minimal_updates + $sq_updates + $git_updates + $wee8_updates
+            + $macos_updates + $llvm_minimal_updates + $sq_updates + $git_updates + $hunspell_updates
+            + $pigz_updates + $wee8_updates + $lcov_merge_updates
           | [flatten[]
              | select(. != "")]
           | join("\n")
@@ -368,9 +432,27 @@ jobs:
         git add jq/MODULE.bazel bazel/MODULE.bazel
         git diff --cached jq/MODULE.bazel bazel/MODULE.bazel
 
+    # RULES_JQ ONLY
+    - name: Update MODULE.bazel version (for rules_jq)
+      # As with the version file, only move a dev version, so a rerun cannot
+      # take MODULE.bazel past VERSION.txt.
+      if: >-
+        inputs.type == 'rules_jq'
+        && inputs.action != 'prepare'
+        && fromJSON(steps.version.outputs.version).is_dev
+      env:
+        RELEASE_VERSION: ${{ inputs.release-version || fromJSON(steps.version.outputs.version).next }}
+      run: |
+        # `rules_jq` is versioned independently of toolshed: only its own
+        # `module()` version follows rules_jq/VERSION.txt.
+        sed -i '/^module(/,/^)/s/version = "[^"]*"/version = "'"${RELEASE_VERSION}"'"/' rules_jq/MODULE.bazel
+        echo "Updated rules_jq/MODULE.bazel to version ${RELEASE_VERSION}"
+        git add rules_jq/MODULE.bazel
+        git diff --cached rules_jq/MODULE.bazel
+
     # DOCKER ONLY
     - name: Get latest bins release (for docker)
-      uses: envoyproxy/toolshed/actions/github/release/latest@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-release-latest
       id: docker-bins-version
       if: >-
         inputs.type == 'docker'
@@ -378,7 +460,7 @@ jobs:
       with:
         pattern: ^bins-
     - name: Get SHAs for latest bins release (for docker)
-      uses: envoyproxy/toolshed/actions/github/release/shas@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-release-shas
       id: docker-bins-shas
       if: >-
         inputs.type == 'docker'
@@ -394,34 +476,46 @@ jobs:
       run: |
         VERSION=$(yq '.package.version' rust/echo/Cargo.toml)
         echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+    - name: Get healthcheck version from Cargo.toml (for docker)
+      id: docker-healthcheck-version
+      if: >-
+        inputs.type == 'docker'
+        && inputs.action != 'release-no-prepare'
+      shell: bash
+      run: |
+        VERSION=$(yq '.package.version' rust/healthcheck/Cargo.toml)
+        echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
     - name: Get current docker asset state (for docker)
       id: docker-current
       if: >-
         inputs.type == 'docker'
         && inputs.action != 'release-no-prepare'
-      uses: envoyproxy/toolshed/actions/jq@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-jq
       with:
         input: docker-assets.yaml
         input-format: yaml-path
         filter: |
-          .assets["toolshed-echo"]
+          .assets
     - name: Update docker-assets.yaml (for docker)
       id: docker-updates
       if: >-
         inputs.type == 'docker'
         && inputs.action != 'release-no-prepare'
-      uses: envoyproxy/toolshed/actions/bson@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-bson
       with:
         input: |
           bins_latest: ${{ steps.docker-bins-version.outputs.tag }}
           echo_version: ${{ steps.docker-echo-version.outputs.version }}
+          healthcheck_version: ${{ steps.docker-healthcheck-version.outputs.version }}
           current: ${{ steps.docker-current.outputs.output }}
           shas: ${{ steps.docker-bins-shas.outputs.shas }}
         input-format: yaml
         filter: |
           .bins_latest as $bins_latest
           | .echo_version as $echo_version
-          | .current as $current
+          | .healthcheck_version as $healthcheck_version
+          | .current["toolshed-echo"] as $current
+          | .current["toolshed-healthcheck"] as $healthcheck
           | .shas as $shas
           | (($shas["echo-\($echo_version)-amd64"]
              // error("No SHA found for echo-\($echo_version)-amd64 in \($bins_latest)"))
@@ -441,7 +535,22 @@ jobs:
           | (if $current.sha256.arm64 != $sha_arm64 then
                ["yq -i '.assets[\"toolshed-echo\"].sha256.arm64 = \"\($sha_arm64)\"' docker-assets.yaml"]
              else [] end) as $arm64_update
+          | (if $healthcheck["release-tag"] != $bins_latest then
+               ["yq -i '.assets[\"toolshed-healthcheck\"][\"release-tag\"] = \"\($bins_latest)\"' docker-assets.yaml"]
+             else [] end) as $healthcheck_tag_update
+          | (if $healthcheck.version != $healthcheck_version then
+               ["yq -i '.assets[\"toolshed-healthcheck\"].version = \"\($healthcheck_version)\"' docker-assets.yaml"]
+             else [] end) as $healthcheck_version_update
+          | ([("healthcheck", "healthcheck-tls") as $bin
+              | ("amd64", "arm64") as $arch
+              | (($shas["\($bin)-\($healthcheck_version)-\($arch)"]
+                  // error("No SHA found for \($bin)-\($healthcheck_version)-\($arch) in \($bins_latest)"))
+                 | split(":") | .[1]) as $sha
+              | if $healthcheck.sha256[$bin][$arch] != $sha then
+                  "yq -i '.assets[\"toolshed-healthcheck\"].sha256[\"\($bin)\"].\($arch) = \"\($sha)\"' docker-assets.yaml"
+                else empty end]) as $healthcheck_sha_updates
           | $tag_update + $version_update + $amd64_update + $arm64_update
+            + $healthcheck_tag_update + $healthcheck_version_update + $healthcheck_sha_updates
           | [.[] | select(. != "")]
           | join("\n")
 
@@ -451,7 +560,7 @@ jobs:
       if: >-
         inputs.type == 'python'
         && inputs.action != 'release-no-prepare'
-      uses: envoyproxy/toolshed/actions/bson@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-bson
       with:
         input: |
           ${{ inputs.python-find-versions }}
@@ -468,7 +577,7 @@ jobs:
         inputs.type == 'python'
         && inputs.action != 'release-no-prepare'
       name: Update python release packages
-      uses: envoyproxy/toolshed/actions/bson@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-bson
       with:
         input: |
           args: ${{ inputs.prepare-args }}
@@ -489,7 +598,7 @@ jobs:
       if: >-
         inputs.type == 'python'
         && inputs.action != 'release-no-prepare'
-      uses: envoyproxy/toolshed/actions/bson@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-bson
       with:
         input: |
           ${{ inputs.python-find-versions }}
@@ -535,7 +644,7 @@ jobs:
         echo "message=${COMMIT_MESSAGE}" >> "$GITHUB_OUTPUT"
         echo "changes=true" >> "$GITHUB_OUTPUT"
     - name: Create Pull Request
-      uses: envoyproxy/toolshed/actions/github/pr@6386c410c5fd9aa28c29c60f50271d958f9d1897  # actions-v0.4.27
+      uses: *ts-pr
       if: fromJSON(steps.commit.outputs.changes)
       with:
         base: ${{ inputs.branch }}

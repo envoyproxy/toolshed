@@ -104,7 +104,9 @@ impl Patch {
     pub fn axum_server_handle_new(test: Arc<Mutex<ttest::Test>>) -> axum_server::Handle<std::net::SocketAddr> {
         let test = test.lock().unwrap();
         test.notify(&format!("axum_server::Handle::new({:?})", !test.fails));
-        axum_server::Handle::default()
+        // Not `Handle::default()` or `Handle::new()`: each is the other, and this is what
+        // `Handle::new` is patched with, so it would call itself with the test locked.
+        axum_server::Handle::with_control(axum_server::Control::new())
     }
 
     pub fn axum_serve_with_graceful_shutdown(

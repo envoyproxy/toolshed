@@ -12,4 +12,8 @@ if [[ -f /entrypoint-extra.sh ]]; then
     . /entrypoint-extra.sh
 fi
 
-exec gosu envoybuild "$@"
+# Run the command as the build user, in place of this script, with the home
+# directory of the user.
+HOME="$(getent passwd envoybuild | cut -d: -f6)"
+export HOME
+exec setpriv --reuid=envoybuild --regid="$(id -g envoybuild)" --init-groups -- "$@"

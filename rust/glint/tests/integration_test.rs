@@ -198,6 +198,11 @@ fn test_bad4_txt() {
     run_glint_test("bad4.txt", false);
 }
 
+#[test]
+fn test_empty_txt() {
+    run_glint_test("empty.txt", true);
+}
+
 // Fix tests
 #[test]
 fn test_fix_bad_txt() {
@@ -222,6 +227,11 @@ fn test_fix_bad4_txt() {
 #[test]
 fn test_fix_good_txt() {
     run_glint_fix_test("good.txt");
+}
+
+#[test]
+fn test_fix_empty_txt() {
+    run_glint_fix_test("empty.txt");
 }
 
 // To add more tests, just create:

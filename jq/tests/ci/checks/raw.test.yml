@@ -1,0 +1,76 @@
+name: ci/checks raw is the frame with what was fetched for each branch
+imports:
+- ci/checks
+input:
+  frame:
+    period: week
+    frame: '2026-11-22'
+    complete: true
+    generated: '2026-12-02T17:37:25Z'
+    since: '2026-11-22T00:00:00Z'
+    until: '2026-11-29T00:00:00Z'
+  branches: [main, release/v1.40, release/v1.39, release/v1.2]
+  commits:
+    # Not in the order asked for, and nothing was fetched for `release/v1.2`
+    release/v1.39: []
+    release/v1.40:
+    - oid: bbb
+      committedDate: '2026-11-23T10:00:00Z'
+      messageHeadline: A backport
+      checkSuites:
+        pageInfo: {hasNextPage: false}
+        nodes: []
+    main:
+    - oid: aaa
+      committedDate: '2026-11-24T10:00:00Z'
+      messageHeadline: A change
+      checkSuites:
+        pageInfo: {hasNextPage: false}
+        nodes:
+        - checkRuns:
+            pageInfo: {hasNextPage: false}
+            nodes:
+            - name: Envoy/Checks
+              status: COMPLETED
+              conclusion: SUCCESS
+              externalId: '123'
+              text: 'Envoy/Checks (postsubmit/main@aaa)'
+        - checkRuns:
+            pageInfo: {hasNextPage: false}
+            nodes:
+            - name: Envoy/Publish
+              status: IN_PROGRESS
+              conclusion: null
+              externalId: '124'
+              text: null
+expression: '. as $in | .frame | checks::raw("envoyproxy/envoy"; $in.branches; $in.commits)'
+expected:
+  schema: 6
+  repo: envoyproxy/envoy
+  period: week
+  frame: '2026-11-22'
+  complete: true
+  generated: '2026-12-02T17:37:25Z'
+  since: '2026-11-22T00:00:00Z'
+  until: '2026-11-29T00:00:00Z'
+  branches:
+    main:
+    - sha: aaa
+      date: '2026-11-24T10:00:00Z'
+      title: A change
+      checks:
+      - name: Envoy/Checks
+        status: COMPLETED
+        conclusion: SUCCESS
+        run_id: '123'
+        text: 'Envoy/Checks (postsubmit/main@aaa)'
+      - name: Envoy/Publish
+        status: IN_PROGRESS
+        conclusion: null
+        run_id: '124'
+        text: null
+    release/v1.40:
+    - sha: bbb
+      date: '2026-11-23T10:00:00Z'
+      title: A backport
+      checks: []
