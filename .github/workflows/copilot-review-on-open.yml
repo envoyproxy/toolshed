@@ -6,6 +6,11 @@ on:
 permissions:
   pull-requests: write
 
+# One at a time for a PR, so a second event sees the request made by the first.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
 jobs:
   request-review:
     if: >
@@ -14,11 +19,25 @@ jobs:
       !contains(github.event.pull_request.labels.*.name, 'no-copilot-review')
     runs-on: ubuntu-latest
     steps:
-    - name: Request Copilot review as github-actions[bot] (org-billed)
+    - name: Request Copilot review if none exists (org-billed)
       env:
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         PR_ID: ${{ github.event.pull_request.node_id }}
+        COPILOT: copilot-pull-request-reviewer
       run: |
+        has=$(gh api graphql -f query='
+          query($id:ID!){ node(id:$id){ ... on PullRequest {
+            reviews(first:100){ nodes{ author{ login } } }
+            reviewRequests(first:100){ nodes{ requestedReviewer{ __typename
+              ... on Bot{ login } ... on User{ login } } } }
+          }}}' -F id="$PR_ID" \
+          --jq '[ (.data.node.reviews.nodes[].author.login // empty),
+                  (.data.node.reviewRequests.nodes[].requestedReviewer.login // empty) ]
+                | map(select(. == env.COPILOT)) | length')
+        if [ "${has:-0}" -gt 0 ]; then
+          echo "Copilot review already present or pending; nothing to do."
+          exit 0
+        fi
         gh api graphql -f query='
           mutation($pr:ID!,$bot:ID!){
             requestReviews(input:{pullRequestId:$pr, botIds:[$bot], union:true}){
