@@ -49,6 +49,7 @@
   },
   "overrides": {
     "js-yaml": "^5.4.1",
-    "minimatch": "$minimatch"
+    "minimatch": "$minimatch",
+    "glob": "^14.0.6"
   }
 }
