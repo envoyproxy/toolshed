@@ -1,6 +1,6 @@
 SUPPORTED_ARCHES = ["aarch64", "x86_64"]
 
-BINS_RELEASE = "0.2.35"
+BINS_RELEASE = "0.2.36"
 
 LLVM_VERSION = "22.1.8"
 
@@ -41,10 +41,10 @@ VERSIONS = {
     "ninja": "1.12.0",
     "python": "3.12",
     "bins_release": BINS_RELEASE,
-    "msan_libs_sha256": "5538945e7113677fe90ea809bc15e90c4c573370e76eadf9c432b6936776d2e7",
+    "msan_libs_sha256": "4a94084a2b2692b384777fe993c82f04c9b5fe866e3ec91d0cf340feadd76864",
     "tsan_libs_sha256": "1af4d41cbe88c2c0bbb4611f57edbf8d933b432d501ccba7d4744105d785e81d",
     # Filled after the bins-v* release publishes the shared libunwind artifact.
-    "unwind_libs_sha256": "e51178035361876de4cbc26180dc896591ab86114c11b4520a711545dd698a68",
+    "unwind_libs_sha256": "ba87bd62fb499791268a27fb1ac92cdddd0af1b27d6a935deaf819ca6c32b05d",
     "libcxx_libs_sha256": {
         "aarch64": "b3bd8dfc1c250d5c2c36de174138ffef9754402b33e54abe9b5efb25982fa2f7",
         "x86_64": "e40f39338ffe561dfa26541557c9e548fc7760db9d99f7b6c5de237b725482aa",
@@ -108,14 +108,14 @@ VERSIONS = {
 
     # Glint binary hashes by architecture
     "glint_sha256": {
-        "amd64": "be81a13b771b286ff397ac6bae9a31eed93bc13e11376b554cfc2f0fabfe9b12",
-        "arm64": "5af23e4e242a0973e550c7d40dccf586cac79712d6a8b64e512443514185796e",
+        "amd64": "25acc07448b8a47997502f2dc58a5ee864034644a5f3e2f147587ca54d08d460",
+        "arm64": "4d9d566eee8b78a116ad0f522bfe6b4c3d49edf81a123054f14b9e7a0c7f42d3",
     },
 
     # lcov-merge (rust/lcov) binary hashes by architecture; filled in by the bins release.
     "lcov_merge_sha256": {
-        "amd64": "d292bbda2a2c2757d4007e5fefb77e6f4b1946b6f88eaff013e527e37c318f3a",
-        "arm64": "58429673ed22bae262f8b8fde4b0186cc22943ec62cb8c30993127aa806bcd7d",
+        "amd64": "a10abe8043b0d41103732fe16ef9aecb55346b1a9a5d42c01713c883f1d68edb",
+        "arm64": "851b26192ee82ef3203d7bb20e2652b0fe2d9badde52386a2f1f85516c71c4a7",
     },
 
     # Wee8 prebuilt hashes by architecture and stdlib ABI flavour.
@@ -139,22 +139,22 @@ VERSIONS = {
     "sysroot_hashes": {
         "2.31": {
             "base": {
-                "amd64": "f0a31a5d88385420eb5fad2b41eef3052fe5fef847337988d7c1d62747738d53",
-                "arm64": "3af3dd58c469c8d2eb629bfb394e299a578bc492adcf42c9fe2f4125a334e8cc",
+                "amd64": "5936ad112775006c48d2485d37755b1ac5857126bb7220373583821d39989154",
+                "arm64": "c3270d13bb03abb18004cf865b5cd8e20230e1bd704befc225f7faef57836889",
             },
             "13": {
-                "amd64": "ca09be5f9754ded1f9971fc1aeeb090d8bdfdb631ed77b89055a05fd4d2e4bf7",
-                "arm64": "9e5f07275bd16e176b63ea9107fd42dea10f65189620e21ab92c53ddbc25762f",
+                "amd64": "588ffa0d63f097704d059bfd0b5e72d789c23d0e105cb8c3bb50b2342d2cae99",
+                "arm64": "ddcc245aeb4f5fcbe63108663b96c1b73a62889ed5faae1738496a57f72a1eed",
             },
         },
         "2.28": {
             "base": {
-                "amd64": "aa6b9c3d35288cc31e0d8b79a064365b92281ae20fa74a2aac690074e7f06635",
-                "arm64": "ca1ca649567fa5fed8e24b0d8802310ad5729e152cc5e41c10c0ac50f5299552",
+                "amd64": "291624356701cd0dcc11c5b4f488b6445f6c030654f89614a32e2d8e2845e34e",
+                "arm64": "45a375e1acb31346ad1fcc95822836678ccba4aaa5c7bd12677643e04e2cdabe",
             },
             "13": {
-                "amd64": "d82b3ebbd09cc635e4e61fd5aafaa31a6f74d15db546d0262150caf5a33c4ec6",
-                "arm64": "e8e39096815ba65fa7a74dd8b10bec15e86fffce935befc597d47571908e6e92",
+                "amd64": "e41adddecd7444575ca18f4f522f3ad9bd55c3ae403bbb520fa6195bdd811800",
+                "arm64": "a34f7e8abc890d4c79fe1625e48c23592af26fd318bd04fa4e4a91347da4c3c4",
             },
         },
     },
