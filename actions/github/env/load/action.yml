@@ -36,7 +36,7 @@ runs:
   using: composite
   steps:
   # For dispatch events we have to find the request via the Request workflow
-  - uses: envoyproxy/toolshed/actions/bson@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+  - uses: envoyproxy/toolshed/actions/bson@05f8859fb11e566464be859006d8bb6074980ed3
     name: Find request
     id: find-request
     if: ${{ inputs.head-sha }}
@@ -47,7 +47,7 @@ runs:
         | ("${{ inputs.template-script-current }}" | bash::output)
   - name: Download environment data
     id: download
-    uses: envoyproxy/toolshed/actions/github/artifact/download@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+    uses: envoyproxy/toolshed/actions/github/artifact/download@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       name: ${{ inputs.name }}
       path: ${{ runner.temp }}
@@ -68,7 +68,7 @@ runs:
       RUN_ID: ${{ steps.find-request.outputs.output || inputs.run-id || github.event.workflow_run.id }}
   - name: Validate environment source
     if: ${{ github.event_name == 'workflow_run' }}
-    uses: envoyproxy/toolshed/actions/jq@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+    uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       input: |
         workflow_event: ${{ toJSON(fromJSON(steps.source.outputs.source).event) }}
@@ -92,7 +92,7 @@ runs:
           else
             "✓ Environment source validation passed"
           end
-  - uses: envoyproxy/toolshed/actions/jq@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+  - uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
     name: Load env data
     id: data
     with:

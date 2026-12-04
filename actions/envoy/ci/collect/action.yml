@@ -72,7 +72,7 @@ runs:
   # What to fetch is the `ci/checks` jq module's: these steps only pass what it asks for to
   # the fetcher. Nothing which was fetched is changed.
   - id: frame
-    uses: envoyproxy/toolshed/actions/jq@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+    uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       output-path: ${{ inputs.output-path }}/frame.json
       filter: |
@@ -82,14 +82,14 @@ runs:
       DATE: ${{ inputs.date }}
       PERIOD: ${{ inputs.period }}
   - id: name
-    uses: envoyproxy/toolshed/actions/jq@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+    uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       input: ${{ steps.frame.outputs.value }}
       options: -r
       filter: |
         import "ci/checks" as checks;
         checks::frame_name
-  - uses: envoyproxy/toolshed/actions/jq@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+  - uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       output-path: ${{ runner.temp }}/ci-collect/ref-requests.json
       filter: |
@@ -98,12 +98,12 @@ runs:
     env:
       BRANCHES: ${{ inputs.branches }}
       REPO: ${{ inputs.repo }}
-  - uses: envoyproxy/toolshed/actions/github/fetch@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+  - uses: envoyproxy/toolshed/actions/github/fetch@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       requests: ${{ runner.temp }}/ci-collect/ref-requests.json
       output-path: ${{ runner.temp }}/ci-collect/refs.json
       token: ${{ inputs.token }}
-  - uses: envoyproxy/toolshed/actions/jq@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+  - uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       options: -c --slurpfile refs ${{ runner.temp }}/ci-collect/refs.json
       output-path: ${{ inputs.output-path }}/branches.json
@@ -112,7 +112,7 @@ runs:
         env.BRANCHES | checks::branches($refs[0])
     env:
       BRANCHES: ${{ inputs.branches }}
-  - uses: envoyproxy/toolshed/actions/jq@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+  - uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       input: ${{ inputs.output-path }}/frame.json
       input-format: json-path
@@ -126,13 +126,13 @@ runs:
       APP_ID: ${{ inputs.app-id }}
       COLLECTED: ${{ inputs.output-path }}
       REPO: ${{ inputs.repo }}
-  - uses: envoyproxy/toolshed/actions/github/fetch@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+  - uses: envoyproxy/toolshed/actions/github/fetch@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       requests: ${{ runner.temp }}/ci-collect/commit-requests.json
       output-path: ${{ inputs.output-path }}/commits.json
       token: ${{ inputs.token }}
   # What was fetched is a lot, so it is only ever read from where it was written.
-  - uses: envoyproxy/toolshed/actions/jq@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+  - uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       input: ${{ inputs.output-path }}/frame.json
       input-format: json-path
@@ -149,7 +149,7 @@ runs:
       COLLECTED: ${{ inputs.output-path }}
       JOBS: ${{ inputs.jobs }}
       REPO: ${{ inputs.repo }}
-  - uses: envoyproxy/toolshed/actions/github/fetch@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+  - uses: envoyproxy/toolshed/actions/github/fetch@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       requests: ${{ runner.temp }}/ci-collect/job-requests.json
       output-path: ${{ inputs.output-path }}/jobs.json
