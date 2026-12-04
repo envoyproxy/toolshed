@@ -11,18 +11,46 @@ test_checkout () {
     echo "success:Repository checked out successfully" >> "$TEST_OUTPUT"
 }
 
+# How deep the checkout goes: the most commits there are from HEAD to any commit it has,
+# going the shortest way to each.
+#
+# This is what `fetch-depth` limits, and not how many commits there are on any one line of
+# them. On the merge commit of a PR which is behind its base, commits of the base come by
+# way of the PR as well, and so carry its first-parent line on past the depth.
+checkout_depth () {
+    git rev-list --parents HEAD | awk -v head="$(git rev-parse HEAD)" '
+        {
+            have[$1] = 1
+            for (i = 2; i <= NF; i++) {
+                parents[$1] = parents[$1] " " $i
+            }
+        }
+        END {
+            depth[head] = deepest = last = 1
+            queue[1] = head
+            for (next_ = 1; next_ <= last; next_++) {
+                commit = queue[next_]
+                count = split(parents[commit], parent, " ")
+                for (i = 1; i <= count; i++) {
+                    if ((parent[i] in have) && !(parent[i] in depth)) {
+                        depth[parent[i]] = deepest = depth[commit] + 1
+                        queue[++last] = parent[i]
+                    }
+                }
+            }
+            print deepest
+        }'
+}
+
 test_depth () {
     local depth="${1}"
-    local commit_count
-    # Only count first-parent history: on a PR merge ref the merge commit
-    # has a second parent (the PR head) whose commits are also reachable,
-    # which would inflate the count. fetch-depth applies to first-parent.
-    commit_count=$(git rev-list --count --first-parent HEAD)
-    echo "Commit count: $commit_count"
-    if [[ "$commit_count" -ne "${depth}" ]]; then
-        echo "fail:Expected fetch-depth ${depth}, but got $commit_count commits" >> "$TEST_OUTPUT"
+    local found
+    found=$(checkout_depth)
+    echo "Checkout depth: $found"
+    if [[ "$found" -ne "${depth}" ]]; then
+        echo "fail:Expected fetch-depth ${depth}, but got $found" >> "$TEST_OUTPUT"
     else
-        echo "success:fetch-depth ${depth} applied correctly, got $commit_count commits" >> "$TEST_OUTPUT"
+        echo "success:fetch-depth ${depth} applied correctly" >> "$TEST_OUTPUT"
         git log --oneline --first-parent
     fi
 }
