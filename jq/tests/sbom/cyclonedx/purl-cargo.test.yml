@@ -1,0 +1,17 @@
+name: sbom/cyclonedx::purl is that of the crate for a crates.io download
+
+imports: [sbom/cyclonedx]
+
+input:
+- {version: "0.26.3", urls: ["https://static.crates.io/crates/hickory-resolver/0.26.3/download"]}
+- {version: "1.0.0", urls: ["https://crates.io/api/v1/crates/semver/1.0.0+build.1/download"]}
+- {version: "1.4.0", urls: ["https://static.crates.io/crates/http/http-1.4.0.crate"]}
+- {version: "1.0", urls: ["https://example.com/crates/widget/1.0/download"]}
+
+expression: 'map(cyclonedx::purl("repository_name"))'
+
+expected:
+- "pkg:cargo/hickory-resolver@0.26.3"
+- "pkg:cargo/semver@1.0.0%2Bbuild.1"
+- "pkg:cargo/http@1.4.0"
+- "pkg:generic/repository_name@1.0?download_url=https%3A%2F%2Fexample.com%2Fcrates%2Fwidget%2F1.0%2Fdownload"
