@@ -1,0 +1,53 @@
+name: ci/checks slack is only the headline of a branch which all passed, and not one with allowed failures
+imports:
+- ci/checks
+input:
+- branches:
+    main: &passed
+      commits: 4
+      commits_with_ci: 2
+      commits_not_green: 0
+      commits_pass_rate: 100
+      total: {success: 4, failure: 0, cancelled: 0, pending: 0, other: 0, pass_rate: 100}
+      groups:
+        Envoy: {success: 4, failure: 0, cancelled: 0, pending: 0, other: 0, pass_rate: 100}
+      workflows:
+        Envoy/Checks: {success: 2, failure: 0, cancelled: 0, pending: 0, other: 0, pass_rate: 100}
+        Envoy/Verify: {success: 2, failure: 0, cancelled: 0, pending: 0, other: 0, pass_rate: 100}
+      failed_jobs: {}
+      allowed_failed_jobs: {}
+    release/v1.40:
+      <<: *passed
+      commits: 1
+      commits_with_ci: 1
+    release/v1.39:
+      <<: *passed
+      commits_with_ci: 0
+- branches:
+    main:
+      <<: *passed
+    release/v1.40:
+      <<: *passed
+      allowed_failed_jobs:
+        Envoy/Checks:
+          Check / OpenSSL (test) / ./ci/do_ci.sh openssl.test: 2
+- branches: {}
+expression: >-
+  map({period: "week", since: "2026-11-15T00:00:00Z", complete: true} + .
+      | checks::slack("#envoy-ci"; "")
+      | .blocks
+      | map(if .type == "divider" then "---" else .text.text | split("\n") end))
+expected:
+- - - '*Postsubmit CI, week of 2026-11-15*'
+  - '---'
+  - - '🟩 *main*: CI ran on 2 commits, *100% fully passed*.'
+  - '---'
+  - - '🟩 *release/v1.40*: CI ran on 1 commit, *100% fully passed*.'
+- - - '*Postsubmit CI, week of 2026-11-15*'
+  - '---'
+  - - '🟩 *main*: CI ran on 2 commits, *100% fully passed*.'
+  - '---'
+  - - '🟩 *release/v1.40*: CI ran on 2 commits, *100% fully passed*, 0 had a failed or cancelled workflow.'
+    - 'Allowed to fail, not counted: `openssl.test` (2)'
+- - - '*Postsubmit CI, week of 2026-11-15*'
+    - No commits with CI.

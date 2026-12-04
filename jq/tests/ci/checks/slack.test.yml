@@ -1,4 +1,4 @@
-name: ci/checks slack is the headline numbers per branch
+name: ci/checks slack is the headlines of each branch, and a table of its workflows which failed
 imports:
 - ci/checks
 input:
@@ -154,26 +154,37 @@ input:
       conclusion: failure
     - name: request / complete
       conclusion: success
-expression: 'checks::report | checks::slack("#envoy-ci"; "https://example.com/run") | {channel, text,
-  blocks: (.blocks | map(.text.text | split("\n")))}'
+expression: >-
+  checks::report
+  | checks::slack("#envoy-ci"; "https://example.com/run")
+  | {channel,
+     text,
+     blocks: (.blocks
+              | map(if .type == "table" then
+                      {table: (.rows | map(map(.text // .elements[0].elements[0].text))),
+                       align: (.column_settings | map(.align))}
+                    elif .type == "divider" then
+                      "---"
+                    else
+                      .text.text | split("\n")
+                    end))}
 expected:
   channel: '#envoy-ci'
   text: Postsubmit CI report, week of 2026-11-15
   blocks:
-  - - '*Postsubmit CI on `main`, week of 2026-11-15*'
-    - 'CI ran on 3 commits: 33.3% fully passed, 2 had a failed or cancelled workflow.'
-    - '```'
-    - Envoy/Checks    66.7%    1 failed
-    - Envoy/Verify     0.0%    0 failed, 1 cancelled
-    - Envoy/* (all)   66.7%    1 failed, 1 cancelled
-    - '```'
-    - 1 other workflows had no failures.
-    - 'Most failed jobs: `asan` 1'
-    - 'Allowed to fail, not counted: `openssl.build` 1, `openssl.test` 1'
-  - - '*Postsubmit CI on `release/v1.40`, week of 2026-11-15*'
-    - 'CI ran on 1 commits: 100.0% fully passed, 0 had a failed or cancelled workflow.'
-    - '```'
-    - Envoy/* (all)  100.0%    0 failed
-    - '```'
-    - 1 other workflows had no failures.
+  - - '*Postsubmit CI, week of 2026-11-15*'
+  - '---'
+  - - '🟥 *main*: CI ran on 3 commits, *33.3% fully passed*, 2 had a failed or cancelled workflow.'
+    - 1 other workflow had no failures.
+    - 'Most failed jobs: `asan` (1)'
+    - 'Allowed to fail, not counted: `openssl.build` (1), `openssl.test` (1)'
+  - table:
+    - [Workflow, Pass rate, Failed, Cancelled]
+    - [Envoy/Checks, 66.7%, '1', '0']
+    - [Envoy/Verify, 0.0%, '0', '1']
+    - [Envoy/* (all), 66.7%, '1', '1']
+    align: [left, right, right, right]
+  - '---'
+  - - '🟩 *release/v1.40*: CI ran on 1 commit, *100% fully passed*.'
+  - '---'
   - - <https://example.com/run|Full report>
