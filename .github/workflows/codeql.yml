@@ -17,6 +17,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  _TS_0: &ts-bind-mounts envoyproxy/toolshed/actions/bind-mounts@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+
 
 jobs:
   analyze:
@@ -40,7 +43,7 @@ jobs:
     steps:
 
 
-    - uses: envoyproxy/toolshed/actions/bind-mounts@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+    - uses: *ts-bind-mounts
       if: runner.os == 'Linux'
       with:
         mounts: |

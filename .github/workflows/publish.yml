@@ -14,6 +14,9 @@ on:
     types:
     - completed
 
+env:
+  _TS_0: &ts-jq envoyproxy/toolshed/actions/jq@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+
 
 jobs:
   config:
@@ -25,7 +28,7 @@ jobs:
     steps:
     - name: Resolve publish config for branch
       id: config
-      uses: envoyproxy/toolshed/actions/jq@9bd3b300cf19f67cd2ef8b6e4aaa920f79894c24  # actions-v0.4.29
+      uses: *ts-jq
       env:
         HEAD_BRANCH: ${{ github.event.workflow_run.head_branch || '' }}
       with:
