@@ -7,6 +7,7 @@ This directory contains test files and their expected outputs.
 - `bad2.txt` - 7 lines with all types of issues
 - `bad3.txt` - 7 lines with only trailing whitespace issues
 - `good.txt` - Clean file with no issues
+- `empty.txt` - Empty file, which has no issues
 
 ## Expected Files:
 Each test file has a corresponding `.expected.json` file containing the exact JSON output that glint should produce.
