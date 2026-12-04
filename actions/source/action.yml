@@ -46,7 +46,7 @@ outputs:
 runs:
   using: composite
   steps:
-  - uses: envoyproxy/toolshed/actions/bson@05f8859fb11e566464be859006d8bb6074980ed3
+  - uses: envoyproxy/toolshed/actions/bson@d36fb72d19377c51402fb2c8869e8399f205abf3
     id: create-tarball
     env:
       SOURCE_ACTION_PATH: ${{ github.action_path }}
