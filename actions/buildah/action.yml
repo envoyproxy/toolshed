@@ -71,7 +71,7 @@ runs:
       echo '${{ inputs.gcr-key }}' | base64 -d | buildah login --username _json_key --password-stdin gcr.io
       echo "::endgroup::"
   - name: Execute buildah operations
-    uses: envoyproxy/toolshed/actions/bson@5eeead3b0e39eb99bf7df323793ac044fffa6c6a
+    uses: envoyproxy/toolshed/actions/bson@447562f13f38a65f5841f8cd5071bf0963d98f81
     id: execute
     with:
       title: Execute buildah operations
