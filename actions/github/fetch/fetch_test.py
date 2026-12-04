@@ -51,7 +51,7 @@ class FetchTest(unittest.TestCase):
     def setUp(self):
         self.sleep = mock.patch.object(fetch.time, "sleep").start()
         self.urlopen = mock.patch.object(fetch._opener, "open").start()
-        mock.patch.object(fetch.sys, "stderr", io.StringIO()).start()
+        self.stderr = mock.patch.object(fetch.sys, "stderr", io.StringIO()).start()
         self.addCleanup(mock.patch.stopall)
 
     def _responses(self, *responses):
@@ -62,6 +62,9 @@ class FetchTest(unittest.TestCase):
 
     def _urls(self):
         return [call.args[0].full_url for call in self.urlopen.call_args_list]
+
+    def _logged(self):
+        return self.stderr.getvalue().splitlines()
 
     def _bodies(self):
         return [json.loads(call.args[0].data) for call in self.urlopen.call_args_list]
@@ -161,9 +164,17 @@ class FetchTest(unittest.TestCase):
         self.sleep.assert_not_called()
 
     def test_rest_server_error_is_retried(self):
-        self._responses(_error(502), TimeoutError(), dict(ok=True))
+        self._responses(_error(502), TimeoutError("timed out"), dict(ok=True))
         self.assertEqual(fetch.fetch(dict(id=1, path="/flaky"), None), dict(ok=True))
         self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [5, 10])
+        # What it was retried for is logged, with how long was waited
+        self.assertEqual(
+            self._logged(), [
+                "Failed (502): https://api.github.com/flaky",
+                "Waiting 5s",
+                "Failed (TimeoutError: timed out): https://api.github.com/flaky",
+                "Waiting 10s",
+            ])
 
     def test_rest_params_are_the_requests_own(self):
         self._responses(dict(ok=True), dict(items=[]))
@@ -183,6 +194,13 @@ class FetchTest(unittest.TestCase):
             _error(429, **{"retry-after": "30"}), dict(ok=True))
         self.assertEqual(fetch.fetch(dict(id=1, path="/limited"), None), dict(ok=True))
         self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [61, 31])
+        self.assertEqual(
+            self._logged(), [
+                "Rate limited (403): https://api.github.com/limited",
+                "Waiting 61s",
+                "Rate limited (429): https://api.github.com/limited",
+                "Waiting 31s",
+            ])
 
     def test_rest_slow_down_without_saying_how_long(self):
         self._responses(_error(429), _error(429), dict(ok=True))
@@ -208,6 +226,10 @@ class FetchTest(unittest.TestCase):
             fetch.fetch(dict(id=1, path="/broken"), None)
         # And does not wait once it has
         self.assertEqual([call.args[0] for call in self.sleep.call_args_list], [5, 10, 15, 20, 25])
+        # The last attempt is logged too, with nothing to wait for after it
+        failed = "Failed (500): https://api.github.com/broken"
+        self.assertEqual(self._logged().count(failed), fetch.ATTEMPTS)
+        self.assertEqual(self._logged()[-1], failed)
 
     def test_rest_gives_up_on_a_limit_which_does_not_lift(self):
         self._responses(*[_error(429, **{"retry-after": "60"})] * fetch.ATTEMPTS)
@@ -215,6 +237,9 @@ class FetchTest(unittest.TestCase):
             fetch.fetch(dict(id=1, path="/limited"), None)
         self.assertEqual(self.urlopen.call_count, fetch.ATTEMPTS)
         self.assertEqual(self.sleep.call_count, fetch.ATTEMPTS - 1)
+        self.assertEqual(
+            self._logged().count("Rate limited (429): https://api.github.com/limited"),
+            fetch.ATTEMPTS)
 
     def test_graphql(self):
         self._responses(dict(data=dict(viewer=dict(login="me"))))
