@@ -37,7 +37,7 @@ runs:
 
   - id: keys
     if: ${{ inputs.keys }}
-    uses: envoyproxy/toolshed/actions/jq@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+    uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       input-format: text
       input: ${{ inputs.keys }}
@@ -48,7 +48,7 @@ runs:
         | map(select(length > 0))
 
   - id: entries
-    uses: envoyproxy/toolshed/actions/jq@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+    uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       input-format: yaml
       input: ${{ inputs.entries }}
@@ -64,7 +64,7 @@ runs:
           end
 
   - id: resolved
-    uses: envoyproxy/toolshed/actions/jq@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+    uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       input-format: yaml-path
       input: ${{ inputs.lock-file }}
@@ -85,7 +85,7 @@ runs:
               end)
 
   - id: modules
-    uses: envoyproxy/toolshed/actions/bson@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+    uses: envoyproxy/toolshed/actions/bson@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       input: ${{ steps.resolved.outputs.value }}
       input-format: json
@@ -115,7 +115,7 @@ runs:
       result-filter-options: -csR
 
   - id: caches
-    uses: envoyproxy/toolshed/actions/jq@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+    uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
     with:
       input: ${{ steps.resolved.outputs.value }}
       options: >-

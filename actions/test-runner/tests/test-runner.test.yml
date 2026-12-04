@@ -6,7 +6,7 @@ before:
 - shell: bash
   run: |
     mkdir -p /tmp/testfiles
-- uses: envoyproxy/toolshed/actions/jq@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+- uses: envoyproxy/toolshed/actions/jq@05f8859fb11e566464be859006d8bb6074980ed3
   id: before
   with:
     input-format: yaml
@@ -17,7 +17,7 @@ before:
         run: |
           echo "BEFORE" >> /tmp/test-output
           mkdir /tmp/DELETEME
-      uses: envoyproxy/toolshed/actions/diskspace@49bb39c1453fc30e70477d0796dfb74a79d44a0e
+      uses: envoyproxy/toolshed/actions/diskspace@05f8859fb11e566464be859006d8bb6074980ed3
       with:
         background: false
         to_remove: |
