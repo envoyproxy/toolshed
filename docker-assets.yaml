@@ -1,20 +1,20 @@
 assets:
   toolshed-echo:
-    release-tag: bins-v0.2.35
+    release-tag: bins-v0.2.36
     version: 0.1.0
     # sha256 values are populated by the release prepare step.
     # Placeholder empty strings are replaced with bare hex digests on first docker release.
     sha256:
-      amd64: "8e01572a5debf2005e348199751086716a3e924b9c50e914bedb509ac51a38d3"
-      arm64: "3f3d92db4a7bd4cdeb201d63ccd8273c00e322c58e120cece3462b91e1ffc3e2"
+      amd64: "caf47880009fcb4081e4df1e68f9279c4950f1fa3ff3ed583eded73c6eeb5712"
+      arm64: "387674a39eda833043fddf562262c5d5dbe8499a0c3af0c747406e5758b96545"
   toolshed-healthcheck:
-    release-tag: bins-v0.2.35
+    release-tag: bins-v0.2.36
     version: 0.0.1
     # Updated by the release prepare step, as above.
     sha256:
       healthcheck:
-        amd64: "fc3c659fe905417e4c4d428a0fc2a8969d313ed6b751daa5f1547ea43497e5e4"
-        arm64: "0441d1a128dd31a0f5c9d83d8d69d0978bbfdd94f9e02c25ee234f4b859db7ca"
+        amd64: "6f81e801bb087ca5c6904f38b6c617684d7af4bf92aae1ccac222e07dec5b86f"
+        arm64: "16796c52162b02f7a9244461f744b0b55ec092f625dd6461501068173f4a0577"
       healthcheck-tls:
-        amd64: "c6a26ca1de32e57a0f0bac535eadefce6541b0587cb620629bafc8e2ca0e7009"
-        arm64: "f41a2506d48451f97a49141b97865095010a471386155e6b3ae182e923fb34ad"
+        amd64: "1f8c3aa46a4dd307622b3fbb47bd964398eec1273c28cf9917f30ca7c07b2bb4"
+        arm64: "e1cfd9eef2f647209bc2805747f9e8e9cf5b63eb39afc18c35fd8b8cbdc5eef1"
