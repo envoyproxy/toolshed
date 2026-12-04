@@ -136,10 +136,14 @@ def dt_to_utc_isoformat(dt: datetime) -> str:
 
 
 def last_n_bytes_of(target: str | pathlib.Path, n: int = 1) -> bytes:
-    """Return the last `n` bytes from a file, defaults to 1 byte."""
+    """Return the last `n` bytes from a file, defaults to 1 byte.
+
+    If the file is shorter than `n`, all of it is returned.
+    """
     with open(target, "rb") as f:
         f.seek(0, os.SEEK_END)
-        f.seek(f.tell() - n)
+        # A file shorter than `n` is read from its start.
+        f.seek(max(f.tell() - n, 0))
         return f.read(n)
 
 
