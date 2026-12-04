@@ -9,7 +9,7 @@
 //     "CPython>=3.12"
 //   ],
 //   "generated_with_requirements": [
-//     "flake8>=7.4.1"
+//     "flake8>=7.5.0"
 //   ],
 //   "manylinux": "manylinux2014",
 //   "requirement_constraints": [],
@@ -123,7 +123,7 @@
   "pip_version": "24.2",
   "prefer_older_binary": false,
   "requirements": [
-    "flake8>=7.4.1"
+    "flake8>=7.5.0"
   ],
   "requires_python": [
     "CPython>=3.12"
