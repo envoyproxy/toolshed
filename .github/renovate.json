@@ -3,5 +3,13 @@
   "extends": [
     "config:recommended"
   ],
-  "enabledManagers": ["npm"]
+  "enabledManagers": ["npm"],
+  "packageRules": [
+    {
+      "description": "TypeScript 7 is the compiler alone, without the library which typescript-eslint, ts-jest and ts-loader are built on",
+      "matchPackageNames": ["typescript"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    }
+  ]
 }
