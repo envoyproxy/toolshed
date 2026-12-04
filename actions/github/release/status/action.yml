@@ -42,20 +42,20 @@ runs:
   steps:
   - name: Check all workflows ran
     id: afterall
-    uses: envoyproxy/toolshed/actions/github/afterall@447562f13f38a65f5841f8cd5071bf0963d98f81
+    uses: envoyproxy/toolshed/actions/github/afterall@49bb39c1453fc30e70477d0796dfb74a79d44a0e
     with:
       sha: ${{ inputs.sha }}
       workflows: ${{ inputs.workflows }}
       repo: ${{ inputs.repository }}
   - name: Version info
     id: version
-    uses: envoyproxy/toolshed/actions/version@447562f13f38a65f5841f8cd5071bf0963d98f81
+    uses: envoyproxy/toolshed/actions/version@49bb39c1453fc30e70477d0796dfb74a79d44a0e
     with:
       version: ${{ inputs.version }}
       version-file: ${{ inputs.version-file }}
   - name: Status summary title
     id: status-summary-title
-    uses: envoyproxy/toolshed/actions/jq@447562f13f38a65f5841f8cd5071bf0963d98f81
+    uses: envoyproxy/toolshed/actions/jq@49bb39c1453fc30e70477d0796dfb74a79d44a0e
     with:
       input: |
         name: ${{ inputs.name }}
@@ -72,7 +72,7 @@ runs:
            end) as $release_info
         | "${{ inputs.template-status }}"
   - name: Versions info
-    uses: envoyproxy/toolshed/actions/json/table@447562f13f38a65f5841f8cd5071bf0963d98f81
+    uses: envoyproxy/toolshed/actions/json/table@49bb39c1453fc30e70477d0796dfb74a79d44a0e
     with:
       append: true
       output-path: GITHUB_STEP_SUMMARY
@@ -97,7 +97,7 @@ runs:
             "continue": .continue,
           }
   - name: Generate workflow status table
-    uses: envoyproxy/toolshed/actions/json/table@447562f13f38a65f5841f8cd5071bf0963d98f81
+    uses: envoyproxy/toolshed/actions/json/table@49bb39c1453fc30e70477d0796dfb74a79d44a0e
     with:
       title: Required Workflows Status
       append: true
