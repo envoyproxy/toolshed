@@ -50,6 +50,6 @@
   "overrides": {
     "js-yaml": "^5.4.1",
     "minimatch": "$minimatch",
-    "glob": "^14.0.6"
+    "glob": "^15.0.0"
   }
 }
