@@ -29,14 +29,14 @@ runs:
     id: gpg
     if: >-
       inputs.gpg-key == ''
-    uses: envoyproxy/toolshed/actions/gpg/generate@30d7e24dc877c6b5d44f895987198c571f1d05c6
+    uses: envoyproxy/toolshed/actions/gpg/generate@92b79887f15fbc2ccc49fe9b3b98291e1a61e248
     with:
       debug: ${{ inputs.debug }}
   - name: Import GPG key
     id: gpg-import
     if: >-
       inputs.gpg-key != ''
-    uses: envoyproxy/toolshed/actions/gpg/import@30d7e24dc877c6b5d44f895987198c571f1d05c6
+    uses: envoyproxy/toolshed/actions/gpg/import@92b79887f15fbc2ccc49fe9b3b98291e1a61e248
     with:
       key: ${{ inputs.gpg-key }}
       passphrase: ${{ inputs.gpg-password }}
