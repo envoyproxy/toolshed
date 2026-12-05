@@ -13,4 +13,4 @@ bazel_dep(name = "jq.bzl", version = "0.4.0")
 
 # Only for `//jq/test`, which toolshed runs from `bazel/`, where a dev dependency here would not be
 # visible.
-bazel_dep(name = "rules_shell", version = "0.8.0")
+bazel_dep(name = "rules_shell", version = "0.10.0")
