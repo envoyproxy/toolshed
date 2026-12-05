@@ -38,7 +38,7 @@ single_version_override(
     version = "2.8.bcr.3",
 )
 
-bazel_dep(name = "protobuf", version = "35.1.bcr.envoy", dev_dependency = True, repo_name = "com_google_protobuf")
+bazel_dep(name = "protobuf", version = "37.0-rc3.bcr.envoy", dev_dependency = True, repo_name = "com_google_protobuf")
 bazel_dep(name = "rules_foreign_cc", version = "0.17.0", dev_dependency = True)
 bazel_dep(name = "rules_jq", version = "0.0.0", dev_dependency = True)
 bazel_dep(name = "sq", version = "1.4.0.envoy", dev_dependency = True)
