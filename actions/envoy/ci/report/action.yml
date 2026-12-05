@@ -75,7 +75,7 @@ runs:
   # What to fetch, and what to make of it, is the `ci/checks` jq module's: these steps only
   # pass what it asks for to the fetcher, and what that returns back.
   - id: frame
-    uses: envoyproxy/toolshed/actions/jq@d36fb72d19377c51402fb2c8869e8399f205abf3
+    uses: envoyproxy/toolshed/actions/jq@30d7e24dc877c6b5d44f895987198c571f1d05c6
     with:
       output-path: ${{ runner.temp }}/ci-report/frame.json
       filter: |
@@ -85,7 +85,7 @@ runs:
       DATE: ${{ inputs.date }}
       PERIOD: ${{ inputs.period }}
   - id: name
-    uses: envoyproxy/toolshed/actions/jq@d36fb72d19377c51402fb2c8869e8399f205abf3
+    uses: envoyproxy/toolshed/actions/jq@30d7e24dc877c6b5d44f895987198c571f1d05c6
     with:
       input: ${{ steps.frame.outputs.value }}
       options: -r
@@ -95,7 +95,7 @@ runs:
 
   # A week or a month is fetched from GitHub.
   - if: inputs.period != 'year'
-    uses: envoyproxy/toolshed/actions/jq@d36fb72d19377c51402fb2c8869e8399f205abf3
+    uses: envoyproxy/toolshed/actions/jq@30d7e24dc877c6b5d44f895987198c571f1d05c6
     with:
       output-path: ${{ runner.temp }}/ci-report/ref-requests.json
       filter: |
@@ -105,13 +105,13 @@ runs:
       BRANCHES: ${{ inputs.branches }}
       REPO: ${{ inputs.repo }}
   - if: inputs.period != 'year'
-    uses: envoyproxy/toolshed/actions/github/fetch@d36fb72d19377c51402fb2c8869e8399f205abf3
+    uses: envoyproxy/toolshed/actions/github/fetch@30d7e24dc877c6b5d44f895987198c571f1d05c6
     with:
       requests: ${{ runner.temp }}/ci-report/ref-requests.json
       output-path: ${{ runner.temp }}/ci-report/refs.json
       token: ${{ inputs.token }}
   - if: inputs.period != 'year'
-    uses: envoyproxy/toolshed/actions/jq@d36fb72d19377c51402fb2c8869e8399f205abf3
+    uses: envoyproxy/toolshed/actions/jq@30d7e24dc877c6b5d44f895987198c571f1d05c6
     with:
       options: -c --slurpfile refs ${{ runner.temp }}/ci-report/refs.json
       output-path: ${{ runner.temp }}/ci-report/branches.json
@@ -121,7 +121,7 @@ runs:
     env:
       BRANCHES: ${{ inputs.branches }}
   - if: inputs.period != 'year'
-    uses: envoyproxy/toolshed/actions/jq@d36fb72d19377c51402fb2c8869e8399f205abf3
+    uses: envoyproxy/toolshed/actions/jq@30d7e24dc877c6b5d44f895987198c571f1d05c6
     with:
       input: ${{ runner.temp }}/ci-report/frame.json
       input-format: json-path
@@ -135,14 +135,14 @@ runs:
       APP_ID: ${{ inputs.app-id }}
       REPO: ${{ inputs.repo }}
   - if: inputs.period != 'year'
-    uses: envoyproxy/toolshed/actions/github/fetch@d36fb72d19377c51402fb2c8869e8399f205abf3
+    uses: envoyproxy/toolshed/actions/github/fetch@30d7e24dc877c6b5d44f895987198c571f1d05c6
     with:
       requests: ${{ runner.temp }}/ci-report/commit-requests.json
       output-path: ${{ runner.temp }}/ci-report/commits.json
       token: ${{ inputs.token }}
   # What was fetched is a lot, so it is only ever read from where it was written.
   - if: inputs.period != 'year'
-    uses: envoyproxy/toolshed/actions/jq@d36fb72d19377c51402fb2c8869e8399f205abf3
+    uses: envoyproxy/toolshed/actions/jq@30d7e24dc877c6b5d44f895987198c571f1d05c6
     with:
       input: ${{ runner.temp }}/ci-report/frame.json
       input-format: json-path
@@ -158,13 +158,13 @@ runs:
     env:
       REPO: ${{ inputs.repo }}
   - if: inputs.period != 'year'
-    uses: envoyproxy/toolshed/actions/github/fetch@d36fb72d19377c51402fb2c8869e8399f205abf3
+    uses: envoyproxy/toolshed/actions/github/fetch@30d7e24dc877c6b5d44f895987198c571f1d05c6
     with:
       requests: ${{ runner.temp }}/ci-report/job-requests.json
       output-path: ${{ runner.temp }}/ci-report/jobs.json
       token: ${{ inputs.token }}
   - if: inputs.period != 'year'
-    uses: envoyproxy/toolshed/actions/jq@d36fb72d19377c51402fb2c8869e8399f205abf3
+    uses: envoyproxy/toolshed/actions/jq@30d7e24dc877c6b5d44f895987198c571f1d05c6
     with:
       input: ${{ runner.temp }}/ci-report/frame.json
       input-format: json-path
@@ -194,7 +194,7 @@ runs:
       MONTHS: ${{ inputs.months }}
       WORK: ${{ runner.temp }}/ci-report
   - if: inputs.period == 'year'
-    uses: envoyproxy/toolshed/actions/jq@d36fb72d19377c51402fb2c8869e8399f205abf3
+    uses: envoyproxy/toolshed/actions/jq@30d7e24dc877c6b5d44f895987198c571f1d05c6
     with:
       input: ${{ runner.temp }}/ci-report/months.json
       input-format: json-path
@@ -207,7 +207,7 @@ runs:
       REPO: ${{ inputs.repo }}
 
   - if: fromJSON(inputs.summary)
-    uses: envoyproxy/toolshed/actions/jq@d36fb72d19377c51402fb2c8869e8399f205abf3
+    uses: envoyproxy/toolshed/actions/jq@30d7e24dc877c6b5d44f895987198c571f1d05c6
     with:
       input: ${{ inputs.output-path }}
       input-format: json-path
@@ -217,7 +217,7 @@ runs:
         import "ci/checks" as checks;
         checks::summary
   - id: slack
-    uses: envoyproxy/toolshed/actions/jq@d36fb72d19377c51402fb2c8869e8399f205abf3
+    uses: envoyproxy/toolshed/actions/jq@30d7e24dc877c6b5d44f895987198c571f1d05c6
     with:
       input: ${{ inputs.output-path }}
       input-format: json-path
