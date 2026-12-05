@@ -92,3 +92,22 @@ key = leaf_key.pem
 cfg = v1.cfg
 issuer = self
 out = v1.pem
+
+# An ML-DSA key signs without a digest. The key is in the seed-only encoding, which is the only
+# one that BoringSSL reads: it was generated with
+# `openssl genpkey -algorithm ML-DSA-65 -provparam ml-dsa.output_formats=seed-only`.
+[cert mldsa_ca]
+key = mldsa_ca_key.pem
+cfg = ca.cfg
+out = mldsa_ca.pem
+
+[cert mldsa_leaf]
+key = leaf_key.pem
+cfg = leaf.cfg
+section = v3_leaf
+issuer = mldsa_ca
+out = mldsa_leaf.pem
+
+[crl mldsa_revoked.crl.pem]
+issuer = mldsa_ca
+revoke = mldsa_leaf

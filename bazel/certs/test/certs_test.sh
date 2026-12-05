@@ -46,6 +46,20 @@ grep -q 'TEST_OCSP_NEXT_UPDATE' "$root/ocsp_info.h"
 
 test -s "$root/serial_ca.pem"
 test -s "$root/serial_leaf.pem"
+
+# What the ML-DSA CA signs carries its signature algorithm (id-ml-dsa-65), and the leaf, which has
+# an RSA key, is not signed with RSA.
+der_hex () {
+    grep -v '^-----' "$1" | base64 -d | od -An -v -t x1 | tr -d ' \n'
+}
+for pem in mldsa_ca.pem mldsa_leaf.pem mldsa_revoked.crl.pem; do
+    der_hex "$root/$pem" | grep -q '0609608648016503040312'
+done
+if der_hex "$root/mldsa_leaf.pem" | grep -q '06092a864886f70d01010b'; then
+    echo "mldsa_leaf.pem is signed with RSA" >&2
+    exit 1
+fi
+
 cmp "$root/serial_ca.pem" "$root/serial_ca_2.pem"
 cmp "$root/serial_leaf.pem" "$root/serial_leaf_2.pem"
 grep -q '1234' "$root/ca_cert_info.h"

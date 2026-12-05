@@ -78,6 +78,13 @@ Three validity modes are available:
 | `expired` | Jan 1 2020 | Jan 1 2021 |
 | `long` | Jan 1 of the epoch year | +18250 days |
 
+Certificates and CRLs are signed with the issuer's key: with SHA-256 for an
+RSA or EC key, and with the key's own algorithm for one that takes no digest
+(ML-DSA, Ed25519). An ML-DSA key has to be in the seed-only encoding, which is
+the only one that BoringSSL reads, eg from
+`openssl genpkey -algorithm ML-DSA-65 -provparam ml-dsa.output_formats=seed-only`.
+OCSP responses can only be signed with an RSA or EC key.
+
 Serial numbers are derived from a hash of the fixture name (or pinned in the
 spec), never randomly, so CRL and OCSP entries stay consistent and repeated
 builds are byte-identical for RSA fixtures.
