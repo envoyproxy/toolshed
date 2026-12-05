@@ -17,11 +17,11 @@ load(":proto_compiler_test_rule.bzl", "proto_compiler_version")
 # ---------------------------------------------------------------------------
 # Shared expected protoc version.
 # Derived from the `protobuf` bazel_dep version in MODULE.bazel:
-#   "35.1.bcr.envoy"  →  libprotoc 35.1.x
+#   "37.0-rc3.bcr.envoy"  →  libprotoc 37.0.x
 # Asserted on major.minor only to tolerate patch-level differences.
 # Bump this constant when the protobuf bazel_dep version changes.
 # ---------------------------------------------------------------------------
-EXPECTED_PROTOC_VERSION = "libprotoc 35.1"
+EXPECTED_PROTOC_VERSION = "libprotoc 37.0"
 
 # ---------------------------------------------------------------------------
 # Test 1: genrule / $(location) consumer path

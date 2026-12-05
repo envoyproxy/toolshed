@@ -76,7 +76,7 @@ EOF
         --repo_env=ANDROID_HOME= \
         --incompatible_default_to_explicit_init_py \
         --registry=https://bcr.bazel.build/ \
-        --registry=https://raw.githubusercontent.com/envoyproxy/bazel-registry/1aaaccb88f2950bfdebb9f4d25965f5536165401 \
+        --registry=https://raw.githubusercontent.com/envoyproxy/bazel-registry/98b35541c3684d02bb5ec4a6f679a32b7e4cbe48 \
         --repo_contents_cache= \
         --nobuild \
         //:git_version \
