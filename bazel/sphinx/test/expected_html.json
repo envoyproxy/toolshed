@@ -1,0 +1,9 @@
+{
+  "version_string": "1.3.0-dev-UNKNOW",
+  "release_level": "pre-release",
+  "blob_sha": "UNKNOWN",
+  "version_number": "1.3.0-dev",
+  "docker_image_tag_name": "v1.2-latest",
+  "skip_validation": "true",
+  "intersphinx_mapping": {"v1.1": ["https://www.envoyproxy.io/docs/envoy/v1.1.4", "inventories/v1.1/objects.inv"], "v1.2": ["https://www.envoyproxy.io/docs/envoy/v1.2.3", "inventories/v1.2/objects.inv"]}
+}
