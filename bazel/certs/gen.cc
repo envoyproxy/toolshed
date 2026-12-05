@@ -468,6 +468,19 @@ private:
     return key;
   }
 
+  // The digest that a key signs certificates and CRLs with. RSA and EC keys sign a SHA-256
+  // digest. Any other key (eg ML-DSA, Ed25519) hashes the message itself, and has to be given
+  // no digest.
+  static const EVP_MD* signingDigest(const EVP_PKEY* key) {
+    switch (EVP_PKEY_id(key)) {
+    case EVP_PKEY_RSA:
+    case EVP_PKEY_EC:
+      return EVP_sha256();
+    default:
+      return nullptr;
+    }
+  }
+
   // Serial numbers must be stable across regenerations because CRL entries and
   // OCSP responses reference them. They are either pinned in the spec or
   // derived from a hash of the fixture name.
@@ -635,7 +648,8 @@ private:
     check(X509_set_version(cert.get(), has_extensions ? X509_VERSION_3 : X509_VERSION_1) == 1,
           "unable to set version");
 
-    check(X509_sign(cert.get(), signing_key, EVP_sha256()) > 0, "unable to sign " + name);
+    check(X509_sign(cert.get(), signing_key, signingDigest(signing_key)) > 0,
+          "unable to sign " + name);
 
     bssl::UniquePtr<BIO> bio(BIO_new(BIO_s_mem()));
     check(PEM_write_bio_X509(bio.get(), cert.get()) == 1, "unable to serialize " + name);
@@ -791,7 +805,8 @@ private:
     }
 
     check(X509_CRL_sort(crl.get()) == 1, "unable to sort a CRL");
-    check(X509_CRL_sign(crl.get(), issuer.key.get(), EVP_sha256()) > 0, "unable to sign a CRL");
+    check(X509_CRL_sign(crl.get(), issuer.key.get(), signingDigest(issuer.key.get())) > 0,
+          "unable to sign a CRL");
 
     bssl::UniquePtr<BIO> bio(BIO_new(BIO_s_mem()));
     check(PEM_write_bio_X509_CRL(bio.get(), crl.get()) == 1, "unable to serialize a CRL");
