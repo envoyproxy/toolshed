@@ -151,6 +151,7 @@ updates:
 - package-ecosystem: pip
   directories:
   - /bazel
+  - /bazel/sphinx/ext/test
   - /bazel/website
   - /ci
   - /py/deps
