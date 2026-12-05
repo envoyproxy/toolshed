@@ -57,6 +57,12 @@ and the descriptors of the protos for.
 
 `sphinx_sources_tar` is a tarball of the source directory, for anything else that wants the rst:
 the docs build does not use it.
+
+`//sphinx/ext:yaml_include` is a Sphinx extension, for `deps` (with PyYAML) and the `extensions`
+of `conf.py`. Its `yamlinclude` directive is a `literalinclude` that can include a node of a
+YAML file by its path (`:path: static_resources.listeners[name=listener_0]`), so that what is
+included follows the node as the file changes, and the build fails if the node is no longer
+there.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")

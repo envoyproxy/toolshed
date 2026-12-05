@@ -110,6 +110,15 @@ pip.parse(
 )
 use_repo(pip, "cve_pip3")
 
+# Sphinx itself, to test the Sphinx rules and extensions with.
+dev_pip = use_extension("@rules_python//python/extensions:pip.bzl", "pip", dev_dependency = True)
+dev_pip.parse(
+    hub_name = "sphinx_test_pip3",
+    python_version = PYTHON_VERSION_DEFAULT,
+    requirements_lock = "//sphinx/ext/test:requirements.txt",
+)
+use_repo(dev_pip, "sphinx_test_pip3")
+
 reachability_test_ext = use_extension("//dependency/test:reachability_test_extension.bzl", "reachability_test_extension", dev_dependency = True)
 use_repo(reachability_test_ext, "apparent_excluded_repo", "apparent_excluded_transitive_repo")
 
