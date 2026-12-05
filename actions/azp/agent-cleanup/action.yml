@@ -21,13 +21,13 @@ runs:
 
   - id: fetch
     name: Fetch AZP agents list
-    uses: envoyproxy/toolshed/actions/fetch@30d7e24dc877c6b5d44f895987198c571f1d05c6
+    uses: envoyproxy/toolshed/actions/fetch@92b79887f15fbc2ccc49fe9b3b98291e1a61e248
     with:
       url: https://dev.azure.com/${{ inputs.azp-org }}/_apis/distributedtask/pools/${{ inputs.pool-id }}/agents?api-version=7.1-preview.1
       args: -u ":${{ inputs.azp-token }}"
 
   - name: Get dead AZP agent ids
-    uses: envoyproxy/toolshed/actions/jq@30d7e24dc877c6b5d44f895987198c571f1d05c6
+    uses: envoyproxy/toolshed/actions/jq@92b79887f15fbc2ccc49fe9b3b98291e1a61e248
     with:
       input-format: json-path
       input: ${{ steps.fetch.outputs.path }}

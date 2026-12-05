@@ -36,7 +36,7 @@ runs:
   using: composite
   steps:
   - id: latest
-    uses: envoyproxy/toolshed/actions/bson@30d7e24dc877c6b5d44f895987198c571f1d05c6
+    uses: envoyproxy/toolshed/actions/bson@92b79887f15fbc2ccc49fe9b3b98291e1a61e248
     with:
       input: |
         repo: ${{ inputs.repository }}
