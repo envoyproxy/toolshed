@@ -9,7 +9,7 @@ inputs:
 runs:
   using: "composite"
   steps:
-  - uses: envoyproxy/toolshed/actions/foreach@92b79887f15fbc2ccc49fe9b3b98291e1a61e248
+  - uses: envoyproxy/toolshed/actions/foreach@e16c8e9d059c451dc55b9db186b659e92133051f
     id: json_actions
     with:
       items: ${{ inputs.caches }}

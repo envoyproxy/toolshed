@@ -80,7 +80,7 @@ runs:
   steps:
   - name: Check release status
     id: status
-    uses: envoyproxy/toolshed/actions/github/release/status@92b79887f15fbc2ccc49fe9b3b98291e1a61e248
+    uses: envoyproxy/toolshed/actions/github/release/status@e16c8e9d059c451dc55b9db186b659e92133051f
     with:
       name: ${{ inputs.name }}
       repository: ${{ inputs.repository }}
@@ -96,7 +96,7 @@ runs:
       && fromJSON(inputs.artifacts)
       && ! fromJSON(steps.status.outputs.version).is_dev
     name: Download artifacts from workflow runs
-    uses: envoyproxy/toolshed/actions/github/release/artifacts@92b79887f15fbc2ccc49fe9b3b98291e1a61e248
+    uses: envoyproxy/toolshed/actions/github/release/artifacts@e16c8e9d059c451dc55b9db186b659e92133051f
     with:
       filter-artifacts: ${{ inputs.filter-artifacts }}
       gpg-fingerprint: ${{ inputs.gpg-fingerprint }}
@@ -109,7 +109,7 @@ runs:
     if: >-
       fromJSON(steps.status.outputs.continue)
       && ! fromJSON(steps.status.outputs.version).is_dev
-    uses: envoyproxy/toolshed/actions/github/release/publish@92b79887f15fbc2ccc49fe9b3b98291e1a61e248
+    uses: envoyproxy/toolshed/actions/github/release/publish@e16c8e9d059c451dc55b9db186b659e92133051f
     with:
       assets: ${{ fromJSON(inputs.artifacts) && format('{0}/*', inputs.publish-directory) || '' }}
       branch: ${{ inputs.branch }}

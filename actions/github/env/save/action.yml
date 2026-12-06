@@ -20,7 +20,7 @@ runs:
       # Create temporary directory
       OUTPUT_DIR=$(mktemp -d)
       echo "directory=${OUTPUT_DIR}" >> $GITHUB_OUTPUT
-  - uses: envoyproxy/toolshed/actions/jq@92b79887f15fbc2ccc49fe9b3b98291e1a61e248
+  - uses: envoyproxy/toolshed/actions/jq@e16c8e9d059c451dc55b9db186b659e92133051f
     name: Check proxy data
     id: env
     with:
