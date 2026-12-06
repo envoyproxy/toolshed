@@ -56,7 +56,7 @@ outputs:
 runs:
   using: composite
   steps:
-  - uses: envoyproxy/toolshed/actions/jq@e656338fbe9d6cfd381e4e74611faf94c6b424a4
+  - uses: envoyproxy/toolshed/actions/jq@e979edcc86202516f1747852506a6bd2f2ae77c0
     id: workflows
     with:
       options: -sRc
@@ -65,7 +65,7 @@ runs:
         .
         | split("\n")
         | map(select(length > 0))
-  - uses: envoyproxy/toolshed/actions/bson@e656338fbe9d6cfd381e4e74611faf94c6b424a4
+  - uses: envoyproxy/toolshed/actions/bson@e979edcc86202516f1747852506a6bd2f2ae77c0
     id: check-workflows
     env:
       GH_TOKEN: ${{ inputs.token }}

@@ -32,7 +32,7 @@ runs:
     if: >-
       ! inputs.id
     id: cache-id
-    uses: envoyproxy/toolshed/actions/github/artifact/cache/id@e656338fbe9d6cfd381e4e74611faf94c6b424a4
+    uses: envoyproxy/toolshed/actions/github/artifact/cache/id@e979edcc86202516f1747852506a6bd2f2ae77c0
     with:
       name: ${{ inputs.name }}
       token: ${{ inputs.token }}
