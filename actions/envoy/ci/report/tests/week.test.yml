@@ -4,6 +4,7 @@ with:
   repo: envoyproxy/envoy
   branches: main
   output-path: /tmp/ci-report-test.json
+  jobs-path: /tmp/ci-report-jobs-test.json
   summary: false
 
 after:
@@ -27,7 +28,18 @@ after:
     check "Its commits have CI" '.branches.main.commits_with_ci > 0'
     check "Every commit is in the week" \
         '. as $report | all(.branches.main.history[]; .date >= $report.since and .date < $report.until)'
-    rm -f "$OUTPUT"
+    # The jobs of the runs which failed, or had jobs allowed to, are kept for the next report,
+    # all of theirs and only theirs.
+    if jq -e --slurpfile report "$OUTPUT" \
+        '([$report[0].branches[] | (.failures, .allowed_failures)[].run_id
+           | select(test("^[0-9]+$"))] | unique) as $wanted
+         | type == "object" and (keys | sort) == $wanted' \
+        /tmp/ci-report-jobs-test.json > /dev/null; then
+        echo "success:The jobs of the runs which failed are kept" >> "$TEST_OUTPUT"
+    else
+        echo "fail:The jobs of the runs which failed are kept" >> "$TEST_OUTPUT"
+    fi
+    rm -f "$OUTPUT" /tmp/ci-report-jobs-test.json
 - shell: bash
   env:
     SLACK: ${{ steps.report.outputs.slack }}

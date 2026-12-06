@@ -35,6 +35,19 @@ inputs:
     type: string
     default: ci-report.json
     description: Where to write the report (JSON).
+  jobs:
+    type: string
+    default: ""
+    description: >-
+      The jobs of runs known from an earlier report of the period, as written to `jobs-path`,
+      which are not fetched again. A run's jobs do not change once it has finished, but for a
+      rerun of it, so it is as well to report without them now and then.
+  jobs-path:
+    type: string
+    default: ci-report-jobs.json
+    description: >-
+      Where to write the jobs of the runs which failed (JSON), to be given as `jobs` to the next
+      report of the period.
   summary:
     type: boolean
     default: true
@@ -59,6 +72,9 @@ outputs:
   path:
     value: ${{ inputs.output-path }}
     description: Where the report is
+  jobs-path:
+    value: ${{ inputs.jobs-path }}
+    description: Where the jobs of the runs which failed are, but for a year
   slack:
     value: ${{ steps.slack.outputs.value }}
     description: The headline numbers as a Slack `chat.postMessage` payload
@@ -141,6 +157,19 @@ runs:
       output-path: ${{ runner.temp }}/ci-report/commits.json
       token: ${{ inputs.token }}
   # What was fetched is a lot, so it is only ever read from where it was written.
+  # The jobs which are known already, if any are.
+  - if: inputs.period != 'year'
+    shell: bash
+    run: |
+      if [[ -n "$JOBS" && -s "$JOBS" ]]; then
+          jq -c 'if type == "object" then . else error("not an object of jobs") end' "$JOBS" > "${WORK}/known.json"
+      else
+          echo '{}' > "${WORK}/known.json"
+      fi
+      echo "Jobs of $(jq length "${WORK}/known.json") runs are known already"
+    env:
+      JOBS: ${{ inputs.jobs }}
+      WORK: ${{ runner.temp }}/ci-report
   - if: inputs.period != 'year'
     uses: envoyproxy/toolshed/actions/jq@e656338fbe9d6cfd381e4e74611faf94c6b424a4
     with:
@@ -150,19 +179,44 @@ runs:
         -c
         --slurpfile branches ${{ runner.temp }}/ci-report/branches.json
         --slurpfile commits ${{ runner.temp }}/ci-report/commits.json
+        --slurpfile known ${{ runner.temp }}/ci-report/known.json
       output-path: ${{ runner.temp }}/ci-report/job-requests.json
       filter: |
         import "ci/checks" as checks;
+        # But for those which are known already.
         checks::raw(env.REPO; $branches[0]; $commits[0])
         | checks::job_requests
+        | map(select($known[0][.id] == null))
     env:
       REPO: ${{ inputs.repo }}
   - if: inputs.period != 'year'
     uses: envoyproxy/toolshed/actions/github/fetch@e656338fbe9d6cfd381e4e74611faf94c6b424a4
     with:
       requests: ${{ runner.temp }}/ci-report/job-requests.json
-      output-path: ${{ runner.temp }}/ci-report/jobs.json
+      output-path: ${{ runner.temp }}/ci-report/fetched-jobs.json
       token: ${{ inputs.token }}
+  - if: inputs.period != 'year'
+    uses: envoyproxy/toolshed/actions/jq@e656338fbe9d6cfd381e4e74611faf94c6b424a4
+    with:
+      input: ${{ runner.temp }}/ci-report/frame.json
+      input-format: json-path
+      options: >-
+        -c
+        --slurpfile branches ${{ runner.temp }}/ci-report/branches.json
+        --slurpfile commits ${{ runner.temp }}/ci-report/commits.json
+        --slurpfile known ${{ runner.temp }}/ci-report/known.json
+        --slurpfile fetched ${{ runner.temp }}/ci-report/fetched-jobs.json
+      output-path: ${{ runner.temp }}/ci-report/jobs.json
+      filter: |
+        import "ci/checks" as checks;
+        # Those known and those fetched, but only of the runs which are wanted, so that what is
+        # kept does not grow with runs which are no longer, eg as a rerun passed.
+        ($known[0] + ($fetched[0] | checks::fetched_jobs)) as $jobs
+        | checks::raw(env.REPO; $branches[0]; $commits[0])
+        | [checks::runs[] | select($jobs[.] != null) | {key: ., value: $jobs[.]}]
+        | from_entries
+    env:
+      REPO: ${{ inputs.repo }}
   - if: inputs.period != 'year'
     uses: envoyproxy/toolshed/actions/jq@e656338fbe9d6cfd381e4e74611faf94c6b424a4
     with:
@@ -177,9 +231,17 @@ runs:
       filter: |
         import "ci/checks" as checks;
         checks::raw(env.REPO; $branches[0]; $commits[0])
-        | checks::report($jobs[0] | checks::fetched_jobs)
+        | checks::report($jobs[0])
     env:
       REPO: ${{ inputs.repo }}
+
+  # The jobs, for the next report, wherever they are wanted.
+  - if: inputs.period != 'year'
+    shell: bash
+    run: cp "${WORK}/jobs.json" "$JOBS_PATH"
+    env:
+      JOBS_PATH: ${{ inputs.jobs-path }}
+      WORK: ${{ runner.temp }}/ci-report
 
   # A year is compiled from the reports of its months.
   - if: inputs.period == 'year'
