@@ -96,8 +96,15 @@ fn stores() -> Stores {
     expect_context::<Stores>()
 }
 
+/// A request of the bucket, which is always checked with it rather than taken from the browser's
+/// cache, as what is there is replaced in place as CI runs. What has not changed comes back as
+/// not modified, which is cheap.
+fn request(url: &str) -> gloo_net::http::RequestBuilder {
+    gloo_net::http::Request::get(url).cache(web_sys::RequestCache::NoCache)
+}
+
 async fn get<T: DeserializeOwned>(url: &str) -> Fetched<T> {
-    match gloo_net::http::Request::get(url).send().await {
+    match request(url).send().await {
         Err(_) => Fetched::Failed,
         // The bucket says that there is none either way, as it is not listed to everyone.
         Ok(response) if matches!(response.status(), 403 | 404) => Fetched::Missing,
@@ -273,7 +280,7 @@ pub async fn find_reports() {
         ),
         None => MONTHS.to_string(),
     };
-    let found = match gloo_net::http::Request::get(&url).send().await {
+    let found = match request(&url).send().await {
         Ok(response) if response.ok() => response.text().await.ok().map(|text| model::report_months(&text)),
         _ => None,
     };
