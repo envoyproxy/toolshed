@@ -1,0 +1,331 @@
+:root {
+  --text: #1d2125;
+  --muted: #6b737b;
+  --line: #e3e6e8;
+  --stripe: rgba(0, 0, 0, 0.025);
+  --page: #ffffff;
+  --link: #0b5cad;
+  --visited: #7d6aa8;
+  --active: #b5653a;
+  /* The scale of the reports: all passed, from 90%, from 80%, and below. */
+  --rate-100: #d8f0dc;
+  --rate-90: #fbf1c7;
+  --rate-80: #fde0c2;
+  --rate-0: #f8d2d0;
+  --rate-none: #f3f4f5;
+  --bad: #e0716a;
+  /* As text, which is darker, or lighter, than as fills, to be read. */
+  --bad-text: #b3443c;
+  --ok-text: #2f7d40;
+  --cancelled-text: #8a5d12;
+  --ok: #5aa469;
+  --cancelled: #d9a03f;
+  --bad-over: #9e2a23;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e4e6e8;
+    --muted: #9aa1a8;
+    --line: #33393f;
+    --stripe: rgba(255, 255, 255, 0.03);
+    --page: #16191c;
+    --link: #73b3f3;
+    --visited: #a99bd0;
+    --active: #e09a6c;
+    --rate-100: #1f4a2a;
+    --rate-90: #4d4417;
+    --rate-80: #55361a;
+    --rate-0: #5c2421;
+    --rate-none: #22272b;
+    --bad: #c4524b;
+    --bad-text: #f0857d;
+    --ok-text: #6cc47c;
+    --cancelled-text: #e0ad55;
+    --ok: #4f9a5e;
+    --cancelled: #c08a2e;
+    --bad-over: #ff9a92;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+a { color: var(--link); text-decoration: none; }
+/* As browsers have links, which those that are controls (tabs, days, badges) are not, as they
+   have colours of their own, which these are too weak to change. */
+a:where(:visited) { color: var(--visited); }
+a:where(:active) { color: var(--active); }
+a:hover { text-decoration: underline; }
+
+header {
+  display: flex;
+  gap: 1em;
+  align-items: center;
+  padding: 0.6em 1.5em;
+  border-bottom: 1px solid var(--line);
+}
+header .home {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  font-weight: 700;
+  font-size: 1.1em;
+  color: var(--text);
+}
+header .logo { display: block; }
+header .what { color: var(--muted); }
+
+main { padding: 1em 1.5em 3em; max-width: 1200px; }
+
+h1 { font-size: 1.5em; margin: 0.3em 0; }
+/* A table's head has the only line under it, so that what is under a heading reads as one. */
+h2 { font-size: 1.1em; margin: 1.4em 0 0.4em; }
+
+.note, .muted { color: var(--muted); }
+
+.steps, .tabs { display: flex; flex-wrap: wrap; gap: 0.4em 1em; margin: 0.4em 0; }
+.tab { padding: 0.15em 0.7em; border-radius: 1em; border: 2px solid transparent; color: var(--text); }
+.tab:hover { border-color: var(--line); text-decoration: none; }
+.tab.current { border-color: var(--text); font-weight: 700; }
+
+.rate-100 { background: var(--rate-100); }
+.rate-90 { background: var(--rate-90); }
+.rate-80 { background: var(--rate-80); }
+.rate-0 { background: var(--rate-0); }
+.rate-none { background: var(--rate-none); color: var(--muted); }
+
+table { border-collapse: separate; border-spacing: 2px; }
+th { text-align: left; font-weight: 600; }
+/* As the column it heads is: text to the left, numbers to the right. */
+thead th { color: var(--muted); font-weight: 500; font-size: 0.9em; text-align: left; }
+.year thead th { text-align: center; }
+
+.year .cell { text-align: center; min-width: 4.2em; padding: 0.35em 0.4em; border-radius: 4px; }
+.year .cell a { color: var(--text); display: block; }
+.year .branch { padding-right: 1em; white-space: nowrap; }
+.year .branch a { color: var(--text); }
+.year .total { font-weight: 600; }
+
+.headline { font-size: 1.1em; }
+.badge { padding: 0.1em 0.5em; border-radius: 4px; font-weight: 700; }
+
+.days { display: flex; flex-wrap: wrap; gap: 3px; margin: 0.8em 0; }
+.day {
+  width: 2.2em;
+  text-align: center;
+  padding: 0.3em 0;
+  border-radius: 4px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.day.selected { outline: 2px solid var(--text); }
+
+/* Tables side by side have half of the page each, and fill it; one above the other if it is narrow. */
+.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 0 3em; }
+.columns > * { min-width: 0; }
+.columns table { width: 100%; }
+@media (max-width: 900px) { .columns { grid-template-columns: 1fr; } }
+
+.list td, .list th { padding: 0.2em 0.6em 0.2em 0; vertical-align: top; }
+/* Rates and counts are right-aligned, so that their digits line up, and each column is as wide
+   whatever its digits. */
+.list .cell { text-align: right; padding: 0.2em 0.6em; width: 4.2em; min-width: 4.2em; border-radius: 4px; }
+.count { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.list td.count { width: 2.6em; min-width: 2.6em; }
+.sha { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.failures td { border-bottom: 1px solid var(--line); }
+.failures td:nth-child(-n+3) { white-space: nowrap; }
+
+.more, .filters { display: flex; align-items: center; gap: 0.8em; }
+.filters { margin: 0 0 0.6em; }
+.filters select { font: inherit; padding: 0.15em 0.3em; }
+.hidden { visibility: hidden; }
+.allowed td { color: var(--muted); }
+.tag {
+  margin-left: 0.6em;
+  padding: 0 0.5em;
+  border: 1px solid var(--line);
+  border-radius: 1em;
+  font-size: 0.85em;
+  color: var(--muted);
+}
+.more button, .filters button {
+  font: inherit;
+  color: var(--link);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 1em;
+  padding: 0.15em 0.8em;
+  cursor: pointer;
+}
+.more button:hover, .filters button:hover { border-color: var(--link); }
+
+.pick { cursor: pointer; }
+.pick:hover th { color: var(--link); }
+.picked th { color: var(--link); text-decoration: underline; }
+
+.chart svg { display: block; width: 100%; height: auto; }
+.line path { fill: none; stroke: var(--ok); stroke-width: 2; stroke-linejoin: round; }
+.line circle { fill: var(--ok); stroke: var(--page); stroke-width: 1.5; }
+svg .grid { stroke: var(--line); stroke-width: 1; }
+svg .axis { fill: var(--muted); font-size: 11px; }
+svg .hit { fill: transparent; }
+svg .hit:hover { fill: var(--line); fill-opacity: 0.5; }
+svg .bar { fill: var(--bad); }
+svg .bar.over { fill: var(--bad-over); }
+.spark svg { display: block; width: 100%; height: 28px; }
+.list td:has(> .spark) { width: 50%; }
+.trends td, .trends th { vertical-align: middle; }
+
+.views { display: flex; gap: 0; margin: 0.6em 0; }
+.views a {
+  padding: 0.2em 0.9em;
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+.views a:first-child { border-radius: 4px 0 0 4px; }
+.views a:last-child { border-radius: 0 4px 4px 0; border-left: none; }
+.views a.current { background: var(--line); font-weight: 700; }
+.views a:hover { text-decoration: none; border-color: var(--muted); }
+
+.commits td { border-bottom: 1px solid var(--line); vertical-align: middle; }
+.commits td:nth-child(-n+2) { white-space: nowrap; }
+/* The table is as wide as the page, and the titles have what is left of it, cut short. */
+.commits { width: 100%; }
+.commits .title { width: 100%; max-width: 0; min-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dots { white-space: nowrap; line-height: 0; }
+.run { display: inline-block; width: 10px; height: 10px; margin-right: 2px; border-radius: 2px; }
+.run.ok { background: var(--ok); }
+.run.bad { background: var(--bad-over); }
+.run.cancelled { background: var(--cancelled); }
+.run.pending, .run.other { background: var(--muted); }
+.run.none { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+a.run:hover { outline: 2px solid var(--text); }
+.not-green { color: var(--muted); font-size: 0.9em; }
+.artifact { margin-right: 0.6em; white-space: nowrap; }
+
+td.tests { font-size: 0.9em; }
+td.tests summary { cursor: pointer; }
+.tests-failed { color: var(--bad-over); font-weight: 600; }
+ul.tests { margin: 0.3em 0 0.6em; padding-left: 1.2em; max-width: 48em; }
+ul.tests li { margin: 0.2em 0; }
+.list-title { margin: 0.4em 0 0; color: var(--muted); }
+.message {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+h1.target code { font-size: 0.8em; overflow-wrap: anywhere; }
+.tag.failed { color: var(--bad-over); border-color: var(--bad-over); margin-left: 0; }
+.occurrences td { border-bottom: 1px solid var(--line); }
+/* The links of a run keep their width, and its cases and message wrap. */
+.occurrences td:has(> a.to-run), .occurrences td:has(> a.sha) { width: 1%; white-space: nowrap; }
+.occurrences td.cases { overflow-wrap: anywhere; }
+.occurrences td:nth-child(-n+2) { white-space: nowrap; }
+.spark.wide svg { height: 60px; }
+.not-green div { min-width: 14em; }
+.not-green .jobs { margin-left: 0.5em; color: var(--text); }
+
+/* The crumbs take the room there is, so the badges, if a branch has them, and the search are at the right. */
+.crumbs { display: flex; gap: 0.5em; align-items: center; color: var(--muted); margin-right: auto; }
+.crumb + .crumb::before { content: "›"; margin-right: 0.5em; color: var(--muted); }
+.crumb { overflow-wrap: anywhere; }
+.day.month { width: 3em; }
+svg a .hit { cursor: pointer; }
+.occurrences td:last-child { overflow-wrap: anywhere; min-width: 24em; }
+.occurrences td:nth-child(3) { min-width: 10em; }
+
+.title-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: baseline; gap: 1em; }
+.title-bar h1 { margin: 0.3em 0; text-align: center; }
+.title-bar .before { justify-self: start; }
+.title-bar .after { justify-self: end; }
+.tab.all { border-color: var(--line); }
+.tab.all.current { border-color: var(--text); }
+
+.month-grid .cell.dot { min-width: 1.1em; padding: 0; }
+.month-grid .cell.dot a { display: block; height: 1.6em; }
+.month-grid .cell.dot a:hover { outline: 2px solid var(--text); text-decoration: none; }
+.month-grid th.selected, .month-grid .cell.selected { outline: 2px solid var(--text); }
+
+header { flex-wrap: wrap; }
+.search { margin-left: 0.75em; position: relative; }
+/* The badges of the branch in view, or of main. */
+header .badges { display: flex; gap: 0.4em; font-size: 0.85em; }
+.badges:empty { display: none; }
+.badges a { color: var(--text); text-decoration: none; white-space: nowrap; }
+.badges a:hover { outline: 1px solid var(--text); }
+.search .lens { position: absolute; left: 0.6em; top: 50%; transform: translateY(-50%); color: var(--muted); display: flex; pointer-events: none; }
+.search input {
+  width: 25em; max-width: 60vw; padding: 0.3em 0.6em 0.3em 2em; border-radius: 4px;
+  border: 1px solid var(--line); background: var(--rate-none); color: var(--text); font: inherit;
+}
+.search input:focus { background: var(--page); }
+.filters .chosen {
+  padding: 0.2em 0.7em; border-radius: 1em; border: 1px solid var(--text);
+  background: var(--page); color: var(--text); font: inherit; cursor: pointer;
+}
+.found .green { color: var(--ok-text); font-weight: 600; }
+.found .not-green-list { color: var(--bad-text); }
+.title-bar { border-bottom: 1px solid var(--line); padding-bottom: 0.3em; }
+.title-bar + .tabs, .title-bar ~ .tabs { justify-content: center; margin: 1em 0; }
+
+/* The page is a column in the middle of the window, and its widgets are in the middle of it. */
+main { margin: 0 auto; }
+.views, .days, .filters, .more { justify-content: center; }
+.headline { text-align: center; }
+
+th.passed { color: var(--ok-text); }
+th.failed { color: var(--bad-text); }
+th.cancelled { color: var(--cancelled-text); }
+th.passed, th.failed, th.cancelled { cursor: help; }
+.found .why { color: var(--bad-text); font-size: 0.9em; }
+.found td:first-child, .found td:nth-child(2) { white-space: nowrap; }
+.commits td.not-green { min-width: 16em; }
+.commits td.tests { min-width: 13em; }
+
+.list tbody tr:nth-child(even) { background: var(--stripe); }
+a.branch { white-space: nowrap; }
+a .github { margin-right: 0.3em; vertical-align: -0.1em; }
+a.sha { white-space: nowrap; }
+.found .why div { white-space: nowrap; }
+.found .why .where { color: var(--muted); }
+.found .why a { color: var(--bad-text); }
+
+/* Every table is as wide as where it is, so that it does not change width as what is in it does. */
+table.list, table.year { width: 100%; }
+.note.nothing { text-align: center; margin-top: 2em; }
+thead th.num { text-align: right; }
+/* A faint line under each table's headers, across the gaps between them too. */
+thead th { position: relative; }
+thead th::after { content: ""; position: absolute; left: -1px; right: -1px; bottom: -2px; height: 1px; background: var(--line); }
+/* The branches take what their names need, and the days share what is left. */
+.month-grid th.branch { width: 1%; white-space: nowrap; padding-right: 1em; }
+.month-grid .cell.total { min-width: 4.5em; width: 4.5em; }
+a.to-run { white-space: nowrap; }
+/* A chart's grid is dotted, so that it is not taken for the lines of the page; its base is not. */
+.line .grid, .columns .grid { stroke-dasharray: 1 5; stroke-linecap: round; }
+.line .grid.base, .columns .grid.base { stroke-dasharray: none; }
+.list tr.quiet th, .list tr.quiet td { color: var(--muted); font-weight: normal; }
+
+/* The jobs of a failed run, and whether each is allowed to fail. */
+.failures td.jobs .job:not(:first-child)::before { content: ", "; }
+.note.problem { color: var(--bad-text); }
+/* A count or rate, as deep a colour of how it went as it is of the most in its column. */
+td.shaded { --shade: var(--bad); background: color-mix(in srgb, var(--shade) calc(var(--depth, 0) * 55%), transparent); }
+td.shaded.passed { --shade: var(--ok); }
+td.shaded.cancelled { --shade: var(--cancelled); }
+/* The sections of what failed, in a red which is not alarming. */
+h2.failed { color: var(--bad-text); }
+/* Where the jobs which failed would be, when none did. */
+.no-failures { display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--ok-text); }
+.no-failures .tick { font-size: 6em; line-height: 1; }
+.no-failures p { margin: 0.3em 0 0; font-size: 1.2em; font-weight: 600; }

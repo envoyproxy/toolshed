@@ -1,0 +1,245 @@
+//! Months, days and weeks, as the reports name them: `YYYY-MM` and `YYYY-MM-DD`, in UTC.
+
+/// Whether a text is a month (`YYYY-MM`) that there is.
+pub fn is_month(text: &str) -> bool {
+    text.len() == 7
+        && text.char_indices().all(|(i, c)| if i == 4 { c == '-' } else { c.is_ascii_digit() })
+        && text[5..7].parse::<u32>().is_ok_and(|m| (1..=12).contains(&m))
+}
+
+/// Whether a text is a day (`YYYY-MM-DD`) that there is.
+pub fn is_day(text: &str) -> bool {
+    text.len() == 10
+        && text.as_bytes()[7] == b'-'
+        && is_month(&text[..7])
+        && days_of(&text[..7]).iter().any(|day| day == text)
+}
+
+/// The day of a time (`YYYY-MM-DDTHH:MM:SSZ`), if it has one.
+pub fn day_of(time: &str) -> Option<&str> {
+    time.get(..10).filter(|day| is_day(day))
+}
+
+/// A time as it is shown, to the minute: `2026-11-05 10:42`.
+pub fn when(time: &str) -> String {
+    time.replace('T', " ").chars().take(16).collect()
+}
+
+/// The months of a year that there may be reports of, by `today` (`YYYY-MM-DD`).
+pub fn months_of(year: i32, today: &str) -> Vec<String> {
+    let (this_year, this_month) = (
+        today.get(..4).and_then(|y| y.parse::<i32>().ok()).unwrap_or(year),
+        today.get(5..7).and_then(|m| m.parse::<u32>().ok()).unwrap_or(12),
+    );
+    let last = match year.cmp(&this_year) {
+        std::cmp::Ordering::Less => 12,
+        std::cmp::Ordering::Equal => this_month,
+        std::cmp::Ordering::Greater => 0,
+    };
+    (1..=last).map(|month| format!("{year}-{month:02}")).collect()
+}
+
+/// The month before or after `month` (`YYYY-MM`).
+pub fn month_step(month: &str, step: i32) -> String {
+    let year: i32 = month.get(..4).and_then(|y| y.parse().ok()).unwrap_or(1970);
+    let number: i32 = month.get(5..7).and_then(|m| m.parse().ok()).unwrap_or(1);
+    let index = year * 12 + (number - 1) + step;
+    format!("{}-{:02}", index.div_euclid(12), index.rem_euclid(12) + 1)
+}
+
+/// The day before (`-1`) or after (`1`) a day (`YYYY-MM-DD`), across months and years.
+pub fn day_step(day: &str, step: i32) -> String {
+    let month = day.get(..7).unwrap_or(day);
+    let days = days_of(month);
+    // A day which is not in its month is taken as the first of it.
+    let index = days.iter().position(|d| d == day).map_or(0, |i| i as i32) + step.signum();
+    if index < 0 {
+        days_of(&month_step(month, -1)).pop().unwrap_or_default()
+    } else if index as usize >= days.len() {
+        days_of(&month_step(month, 1)).swap_remove(0)
+    } else {
+        days[index as usize].clone()
+    }
+}
+
+/// The days of a month (`YYYY-MM`), as `YYYY-MM-DD`.
+pub fn days_of(month: &str) -> Vec<String> {
+    let year: i32 = month.get(..4).and_then(|y| y.parse().ok()).unwrap_or(1970);
+    let number: u32 = month.get(5..7).and_then(|m| m.parse().ok()).unwrap_or(1);
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days = match number {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    (1..=days).map(|day| format!("{month}-{day:02}")).collect()
+}
+
+/// The short name of a month (`YYYY-MM`): `Mar`.
+pub fn month_name(month: &str) -> &'static str {
+    const NAMES: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    month_number(month).map_or("?", |m| NAMES[m - 1])
+}
+
+/// A month (`YYYY-MM`), or a day of it, as people write them: `March 2026`, `5 March 2026`.
+pub fn period_name(month: &str, day: Option<&str>) -> String {
+    const NAMES: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+        "November", "December",
+    ];
+    let name = month_number(month).map_or("?", |m| NAMES[m - 1]);
+    let year = month.get(..4).unwrap_or_default();
+    match day.and_then(|d| d.get(8..10)).and_then(|d| d.parse::<u32>().ok()) {
+        Some(day) => format!("{day} {name} {year}"),
+        None => format!("{name} {year}"),
+    }
+}
+
+fn month_number(month: &str) -> Option<usize> {
+    month.get(5..7).and_then(|m| m.parse::<usize>().ok()).filter(|m| (1..=12).contains(m))
+}
+
+/// A month, and the one after it if that has begun by `today`, as a commit's runs may be then.
+pub fn month_and_next(month: &str, today: &str) -> Vec<String> {
+    let next = month_step(month, 1);
+    if today.get(..7).is_some_and(|now| next.as_str() <= now) { vec![month.to_string(), next] } else { vec![month.to_string()] }
+}
+
+/// Labels of months, at the first of these days (`YYYY-MM-DD`) that is in each.
+pub fn month_labels<'a>(days: impl IntoIterator<Item = &'a str>) -> Vec<(usize, String)> {
+    let mut last = "";
+    let mut labels = Vec::new();
+    for (i, day) in days.into_iter().enumerate() {
+        let month = day.get(..7).unwrap_or_default();
+        if month != last {
+            labels.push((i, month_name(month).to_string()));
+            last = month;
+        }
+    }
+    labels
+}
+
+/// The days of a year up to `today`, seven at a time from the first. The last few days of a
+/// year that has ended are in its last week, which is then longer, rather than a week of their
+/// own.
+pub fn week_days(year: i32, today: &str) -> Vec<Vec<String>> {
+    let today = today.get(..10).unwrap_or(today);
+    let days: Vec<String> = months_of(year, today)
+        .iter()
+        .flat_map(|month| days_of(month))
+        .filter(|day| day.as_str() <= today)
+        .collect();
+    let ended = days.last().is_some_and(|day| day.ends_with("-12-31"));
+    let mut weeks: Vec<Vec<String>> = days.chunks(7).map(<[String]>::to_vec).collect();
+    if ended && weeks.len() > 1 && weeks.last().is_some_and(|week| week.len() < 7) {
+        let rest = weeks.pop().unwrap_or_default();
+        if let Some(last) = weeks.last_mut() {
+            last.extend(rest);
+        }
+    }
+    weeks
+}
+
+/// The days that the weeks of a year up to `today` start on.
+pub fn week_starts(year: i32, today: &str) -> Vec<String> {
+    week_days(year, today).into_iter().filter_map(|week| week.into_iter().next()).collect()
+}
+
+/// Which of the weeks a time is in, if it is in any.
+pub fn week_of(starts: &[String], time: &str) -> Option<usize> {
+    let day = time.get(..10)?;
+    let first = starts.first()?;
+    if day < first.as_str() || !day.starts_with(first.get(..5)?) {
+        return None;
+    }
+    starts.iter().rposition(|start| start.as_str() <= day)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn months_and_days() {
+        assert_eq!(months_of(2026, "2026-03-04"), vec!["2026-01", "2026-02", "2026-03"]);
+        assert_eq!(months_of(2025, "2026-03-04").len(), 12);
+        assert!(months_of(2027, "2026-03-04").is_empty());
+        assert_eq!(month_step("2026-01", -1), "2025-12");
+        assert_eq!(month_step("2026-12", 1), "2027-01");
+        assert_eq!(month_step("2026-06", 1), "2026-07");
+        assert_eq!(days_of("2026-02").len(), 28);
+        assert_eq!(days_of("2028-02").len(), 29);
+        assert_eq!(days_of("2026-11").last().unwrap(), "2026-11-30");
+    }
+
+    #[test]
+    fn days_step_across_months_and_years() {
+        assert_eq!(day_step("2026-11-05", 1), "2026-11-06");
+        assert_eq!(day_step("2026-11-30", 1), "2026-12-01");
+        assert_eq!(day_step("2026-03-01", -1), "2026-02-28");
+        assert_eq!(day_step("2027-01-01", -1), "2026-12-31");
+        assert_eq!(day_step("2026-12-31", 1), "2027-01-01");
+    }
+
+    #[test]
+    fn only_months_and_days_there_are() {
+        assert!(is_month("2026-01") && is_month("2026-12"));
+        assert!(!is_month("2026-00") && !is_month("2026-13") && !is_month("2026-1") && !is_month("2026/01"));
+        assert!(is_day("2028-02-29") && is_day("2026-11-30"));
+        assert!(!is_day("2026-02-29") && !is_day("2026-11-31") && !is_day("2026-13-01") && !is_day("2026-11-00"));
+        assert_eq!(day_of("2026-11-05T10:00:00Z"), Some("2026-11-05"));
+        assert_eq!(day_of(""), None);
+        assert_eq!(day_of("2026-1"), None);
+        assert_eq!(when("2026-11-05T10:42:07Z"), "2026-11-05 10:42");
+    }
+
+    #[test]
+    fn months_are_named() {
+        assert_eq!(month_name("2026-03"), "Mar");
+        assert_eq!(month_name("2026-00"), "?");
+        assert_eq!(month_name("2026-13"), "?");
+        assert_eq!(month_name(""), "?");
+        assert_eq!(period_name("2026-03", None), "March 2026");
+        assert_eq!(period_name("2026-03", Some("2026-03-05")), "5 March 2026");
+        assert_eq!(period_name("2026-00", None), "? 2026");
+    }
+
+    #[test]
+    fn months_to_label_and_look_in() {
+        assert_eq!(month_and_next("2026-11", "2026-12-01"), vec!["2026-11", "2026-12"]);
+        assert_eq!(month_and_next("2026-11", "2026-11-30"), vec!["2026-11"]);
+        assert_eq!(month_and_next("2026-12", "2027-01-01"), vec!["2026-12", "2027-01"]);
+        let starts = week_starts(2026, "2026-02-20");
+        assert_eq!(month_labels(starts.iter().map(String::as_str)), vec![(0, "Jan".to_string()), (5, "Feb".to_string())]);
+    }
+
+    #[test]
+    fn times_are_in_weeks() {
+        let starts = week_starts(2026, "2026-01-20T10:00:00Z");
+        assert_eq!(starts, vec!["2026-01-01", "2026-01-08", "2026-01-15"]);
+        assert_eq!(week_of(&starts, "2026-01-07T23:59:00Z"), Some(0));
+        assert_eq!(week_of(&starts, "2026-01-08T00:00:00Z"), Some(1));
+        assert_eq!(week_of(&starts, "2026-01-20T00:00:00Z"), Some(2));
+        assert_eq!(week_of(&starts, "2025-12-31T00:00:00Z"), None);
+        assert_eq!(week_of(&starts, "2027-01-02T00:00:00Z"), None);
+        assert_eq!(week_of(&[], "2026-01-02T00:00:00Z"), None);
+    }
+
+    #[test]
+    fn the_last_days_of_a_year_are_in_its_last_week() {
+        let weeks = week_days(2026, "2027-01-05");
+        assert_eq!(weeks.len(), 52);
+        assert_eq!(weeks[51].len(), 8);
+        assert_eq!(weeks[51].last().unwrap(), "2026-12-31");
+        let leap = week_days(2028, "2029-01-05");
+        assert_eq!(leap.len(), 52);
+        assert_eq!(leap[51].len(), 9);
+        // A week which has not ended yet is not.
+        let now = week_days(2026, "2026-12-29");
+        assert_eq!(now.len(), 52);
+        assert_eq!(now[51].len(), 6);
+        assert_eq!(week_days(2026, "2026-12-31").len(), 52);
+        assert_eq!(week_days(2026, "2026-12-30")[51].len(), 7);
+    }
+}

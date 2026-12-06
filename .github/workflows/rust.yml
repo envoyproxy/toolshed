@@ -372,6 +372,74 @@ jobs:
         path: healthcheck-tls-${{ steps.healthcheck-version.outputs.version }}-${{ matrix.arch }}
         retention-days: 30
 
+  site:
+    # The site for the reports of postsubmit CI, which is served from the bucket they are kept in.
+    needs: request
+    if: >-
+      github.repository_owner == 'envoyproxy'
+      && fromJSON(needs.request.outputs.run || 'false')
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+    - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30  # v2.0.1
+      with:
+        toolchain: stable
+        target: wasm32-unknown-unknown
+        cache-workspaces: rust/ci-site -> target
+    - name: Test
+      run: cargo test --locked
+      working-directory: rust/ci-site
+    - name: Install trunk
+      run: |
+        curl -sSfL -o "${RUNNER_TEMP}/trunk.tar.gz" \
+            "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz"
+        echo "${TRUNK_SHA256}  ${RUNNER_TEMP}/trunk.tar.gz" | sha256sum -c
+        mkdir -p "${RUNNER_TEMP}/trunk"
+        tar xzf "${RUNNER_TEMP}/trunk.tar.gz" -C "${RUNNER_TEMP}/trunk"
+        echo "${RUNNER_TEMP}/trunk" >> "$GITHUB_PATH"
+      env:
+        TRUNK_VERSION: 0.22.2
+        TRUNK_SHA256: 26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f
+    - name: Build
+      run: trunk build --release --locked --public-url ./ --dist "${RUNNER_TEMP}/site/ci"
+      working-directory: rust/ci-site
+    # As it is in the bucket, so that it can be looked at with `python3 -m http.server` in the
+    # preview artifact and `/ci/index.html`, as it cannot fetch the reports from another site.
+    - name: Add the reports there are now
+      run: ./reports.sh envoy-cncf-postsubmit "${RUNNER_TEMP}/site"
+      working-directory: rust/ci-site
+    # Each kind of page, as a browser shows it, from the reports there are now. As those change,
+    # what is looked for in them may not be there any more, which fails pull requests, to be
+    # looked at, but not what is pushed, so that it is still released.
+    - name: Look at it
+      continue-on-error: ${{ github.event_name != 'pull_request' }}
+      run: ./look.sh "${RUNNER_TEMP}/site" "${RUNNER_TEMP}/pages" pages.yaml
+      working-directory: rust/ci-site
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      if: always()
+      with:
+        name: ci-site-pages
+        path: ${{ runner.temp }}/pages
+        retention-days: 7
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: ci-site-preview
+        path: ${{ runner.temp }}/site
+        retention-days: 7
+    # Released with the bins, without the reports, to be uploaded beside them.
+    - name: Package the site
+      id: site-version
+      run: |
+        VERSION=$(cargo metadata --no-deps --format-version=1 | jq -r '.packages[0].version')
+        tar czf "${GITHUB_WORKSPACE}/ci-site-${VERSION}.tar.gz" --exclude=.trunk-lock -C "${RUNNER_TEMP}/site" ci
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      working-directory: rust/ci-site
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: rust-artifacts-ci-site-${{ steps.site-version.outputs.version }}
+        path: ci-site-${{ steps.site-version.outputs.version }}.tar.gz
+        retention-days: 30
+
   status:
     runs-on: ubuntu-24.04
     if: >-
@@ -382,6 +450,7 @@ jobs:
     - request
     - test
     - build
+    - site
     steps:
     - run: |
         if [[ "${{ contains(needs.*.result, 'failure') }}" == "true" || "${{ contains(needs.*.result, 'cancelled') }}" == "true" ]]; then
