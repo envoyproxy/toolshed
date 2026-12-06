@@ -71,7 +71,7 @@ inputs:
 runs:
   using: composite
   steps:
-  - uses: envoyproxy/toolshed/actions/jq@e16c8e9d059c451dc55b9db186b659e92133051f
+  - uses: envoyproxy/toolshed/actions/jq@e656338fbe9d6cfd381e4e74611faf94c6b424a4
     if: >-
       inputs.assets
     id: assets
@@ -83,7 +83,7 @@ runs:
         .
         | split("\n")
         | join(" ")
-  - uses: envoyproxy/toolshed/actions/bson@e16c8e9d059c451dc55b9db186b659e92133051f
+  - uses: envoyproxy/toolshed/actions/bson@e656338fbe9d6cfd381e4e74611faf94c6b424a4
     id: release
     env:
       GH_TOKEN: ${{ inputs.token }}
@@ -123,7 +123,7 @@ runs:
           && '(dry-run)'
           || ''  }}
     if: fromJSON(inputs.summary)
-    uses: envoyproxy/toolshed/actions/jq@e16c8e9d059c451dc55b9db186b659e92133051f
+    uses: envoyproxy/toolshed/actions/jq@e656338fbe9d6cfd381e4e74611faf94c6b424a4
     with:
       input: |
         result: ${{ steps.release.outputs.output || '[]' }}
