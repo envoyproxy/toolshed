@@ -1,0 +1,48 @@
+uses: ./actions/envoy/ci/report
+id: report
+with:
+  repo: envoyproxy/envoy
+  branches: main
+  period: week
+  # A week which has ended, and in which this run of Envoy/Checks failed, for its msan job.
+  date: '2026-11-26'
+  jobs: /tmp/ci-report-known-test.json
+  output-path: /tmp/ci-report-test.json
+  jobs-path: /tmp/ci-report-jobs-test.json
+  summary: false
+
+before:
+- shell: bash
+  run: |
+    # The jobs of a run which failed in the week, as if they were known already, but not as they
+    # are, so that it can be told that they were not fetched again. And those of a run which is
+    # not in the week, which are not wanted.
+    cat > /tmp/ci-report-known-test.json <<'EOF'
+    {"45824550780": [{"name": "Check / known already", "conclusion": "failure"}],
+     "1": [{"name": "Check / not wanted", "conclusion": "failure"}]}
+    EOF
+
+after:
+- shell: bash
+  run: |
+    OUTPUT=/tmp/ci-report-test.json
+    JOBS=/tmp/ci-report-jobs-test.json
+    check () {
+        if jq -e --slurpfile report "$OUTPUT" "$2" "$JOBS" > /dev/null; then
+            echo "success:$1" >> "$TEST_OUTPUT"
+        else
+            echo "fail:$1" >> "$TEST_OUTPUT"
+        fi
+    }
+    check "The jobs which are known are not fetched again" \
+        '.["45824550780"] == [{"name": "Check / known already", "conclusion": "failure"}]'
+    check "The report has the jobs which are known" \
+        'any($report[0].branches.main.failures[];
+             .run_id == "45824550780" and .jobs == ["Check / known already"])'
+    check "The jobs of the other runs which failed are fetched" \
+        '([$report[0].branches.main | (.failures, .allowed_failures)[].run_id
+           | select(test("^[0-9]+$"))] | unique) as $wanted
+         | (keys | sort) == $wanted and ($wanted | length) > 1
+           and all(to_entries[] | select(.key != "45824550780"); .value | length > 0)'
+    check "The jobs of runs which are not wanted are dropped" 'has("1") | not'
+    rm -f "$OUTPUT" "$JOBS" /tmp/ci-report-known-test.json
