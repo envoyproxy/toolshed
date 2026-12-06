@@ -152,6 +152,14 @@ mod enabled {
     use std::path::Path;
     use std::sync::Arc;
 
+    /// The *ring* provider, which rustls deprecates as it has no post-quantum key exchange. A
+    /// probe only needs to reach the services beside it, and *ring* keeps the build free of a C
+    /// toolchain, as aws-lc-rs would not.
+    #[allow(deprecated)]
+    pub(crate) fn provider() -> Arc<CryptoProvider> {
+        Arc::new(rustls::crypto::ring::default_provider())
+    }
+
     /// A connection each of whose reads and writes gets only the time the
     /// probe has left. One read of TLS can take several of the connection
     /// under it, so bounding the TLS read is not enough.
@@ -237,7 +245,7 @@ mod enabled {
             }
         };
         let setup = |e: rustls::Error| format!("tls: {}", describe(&e));
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = provider();
         let builder = ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
             .map_err(setup)?;
@@ -496,7 +504,7 @@ pub(crate) mod tests {
         pub fn serve(response: &'static [u8]) -> u16 {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let port = listener.local_addr().unwrap().port();
-            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let provider = super::super::enabled::provider();
             let config = ServerConfig::builder_with_provider(provider)
                 .with_safe_default_protocol_versions()
                 .unwrap()
@@ -531,7 +539,7 @@ pub(crate) mod tests {
         pub fn trickle(response: &'static [u8], pause: Duration) -> u16 {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let port = listener.local_addr().unwrap().port();
-            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let provider = super::super::enabled::provider();
             let config = ServerConfig::builder_with_provider(provider)
                 .with_safe_default_protocol_versions()
                 .unwrap()
