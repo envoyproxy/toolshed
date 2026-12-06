@@ -59,7 +59,7 @@ runs:
   using: composite
   steps:
   - name: Checkout branch (${{ inputs.branch }})
-    uses: envoyproxy/toolshed/actions/bson@e656338fbe9d6cfd381e4e74611faf94c6b424a4
+    uses: envoyproxy/toolshed/actions/bson@e979edcc86202516f1747852506a6bd2f2ae77c0
     env:
       GH_TOKEN: ${{ inputs.GITHUB_TOKEN }}
       CI_DEBUG: true
@@ -91,7 +91,7 @@ runs:
         | "${{ inputs.template-create-pr }}"
 
   - name: Upload diff
-    uses: envoyproxy/toolshed/actions/upload/diff@e656338fbe9d6cfd381e4e74611faf94c6b424a4
+    uses: envoyproxy/toolshed/actions/upload/diff@e979edcc86202516f1747852506a6bd2f2ae77c0
     if: ${{ inputs.diff-upload }}
     with:
       diff: HEAD^1

@@ -90,7 +90,7 @@ outputs:
 runs:
   using: composite
   steps:
-  - uses: envoyproxy/toolshed/actions/jq@e656338fbe9d6cfd381e4e74611faf94c6b424a4
+  - uses: envoyproxy/toolshed/actions/jq@e979edcc86202516f1747852506a6bd2f2ae77c0
     name: Generate table
     id: table
     with:
@@ -109,7 +109,7 @@ runs:
                      ${{ inputs.mutate-cells || '.cell' }};
                      ${{ inputs.sanitize-filter || '.' }})
 
-  - uses: envoyproxy/toolshed/actions/jq@e656338fbe9d6cfd381e4e74611faf94c6b424a4
+  - uses: envoyproxy/toolshed/actions/jq@e979edcc86202516f1747852506a6bd2f2ae77c0
     id: summary
     if: ${{ steps.table.outputs.value }}
     with:
