@@ -23,7 +23,7 @@ runs:
   using: composite
   steps:
   - name: Bind mount directories
-    uses: envoyproxy/toolshed/actions/bson@92b79887f15fbc2ccc49fe9b3b98291e1a61e248
+    uses: envoyproxy/toolshed/actions/bson@e16c8e9d059c451dc55b9db186b659e92133051f
     id: mount
     with:
       input: ${{ inputs.mounts }}

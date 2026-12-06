@@ -19,7 +19,7 @@ runs:
   using: 'composite'
   steps:
   - name: Fetch regctl
-    uses: envoyproxy/toolshed/actions/fetch@92b79887f15fbc2ccc49fe9b3b98291e1a61e248
+    uses: envoyproxy/toolshed/actions/fetch@e16c8e9d059c451dc55b9db186b659e92133051f
     with:
       url: https://github.com/regclient/regclient/releases/download/${{ inputs.version }}/regctl-linux-${{ inputs.arch }}
       path: /tmp/regctl
