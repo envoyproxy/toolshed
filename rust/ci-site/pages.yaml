@@ -1,0 +1,97 @@
+# The pages the site job looks at, as a browser shows them, from the reports there are now:
+# each by name, with its route (after `#/`), and what it must have, as a grep basic regex.
+
+year:
+  route: '2026'
+  has: 'href="#/2026/main">main</a>'
+month:
+  route: '2026-11/main'
+  has: 'class="tab rate-[a-z0-9][a-z0-9]* current"'
+paged:
+  route: '2026-11/main'
+  has: '<span class="muted">25 of [0-9][0-9]*</span>'
+filtered:
+  route: '2026-11/main'
+  has: '<option value="only">Only those allowed to fail</option>'
+linked:
+  route: '2026-11/main?workflow=Envoy%2FChecks&job=tsan&allowed=with'
+  has: 'data-filtered="?workflow=Envoy/Checks&amp;job=tsan&amp;allowed=with"'
+day:
+  route: '2026-11-05/main'
+  has: 'class="day rate-[a-z0-9][a-z0-9]* selected"'
+release:
+  route: '2026-11/release/v1.37'
+  has: 'Failed runs'
+trends:
+  route: '2026/main'
+  has: '<svg class="line"'
+runs:
+  route: 'runs/2026-11/main?status=bad&workflow=Envoy%2FChecks'
+  has: '<td class="not-green"><div><a href="https://github.com/[^"]*/actions/runs/[0-9][0-9]*">Envoy/Checks</a><span class="jobs">'
+tests:
+  route: 'runs/2026-12-05/main'
+  has: '<td class="tests"><span class="muted">[0-9][0-9]* passed</span>'
+failedtests:
+  route: '2026-11/main'
+  has: 'multiplexed_upstream_integration_test</code>'
+testyear:
+  route: '2026/main'
+  has: 'multiplexed_upstream_integration_test</code>'
+test:
+  route: 'test/test/integration:multiplexed_upstream_integration_test'
+  has: 'class="list occurrences"'
+testweeks:
+  route: 'test/test/integration:multiplexed_upstream_integration_test'
+  has: '<svg class="columns"'
+missing:
+  route: '2025-11/main'
+  has: 'There is no report of 2025-11'
+allmonth:
+  route: '2026-11'
+  has: 'class="year month-grid"'
+allday:
+  route: '2026-11-05'
+  has: '<a class="tab all current" href="#/2026-11-05">All branches</a>'
+titled:
+  route: 'runs/2026-03/main'
+  has: '<h1>March 2026 (Commits and runs)</h1>'
+oneworkflow:
+  route: 'runs/2026-11/main?workflow=Envoy%2FmacOS'
+  has: '<td class="dots"><a class="[^"]*" href="[^"]*" title="Envoy/macOS: [a-z_][a-z_]*"><!----></a><!----></td>'
+search:
+  route: 'search?q=deps'
+  has: '<table class="list found">'
+searchjob:
+  route: 'search?q=tsan'
+  has: '\[Envoy/Checks/tsan\]'
+searchworkflow:
+  route: 'search?q=Envoy%2FPublish'
+  has: '\[Envoy/Publish/'
+searchcase:
+  route: 'search?q=NoInitialStreams'
+  has: '\[Envoy/Checks/msan\]'
+noci:
+  route: '2026-04-05/release/v1.37'
+  has: 'CI did not run on release/v1.37 on this day.'
+byday:
+  route: '2026-11/main'
+  has: 'Commits which fully passed, by day'
+allbyday:
+  route: '2026-11'
+  has: 'Commits which fully passed, by day'
+yearbyweek:
+  route: '2026'
+  has: 'Commits which fully passed, by week'
+badges:
+  route: '2026/release/v1.40'
+  has: 'class="badge rate-[0-9][0-9]*" href="#/runs/[0-9-]*/release/v1.40"'
+quietday:
+  route: '2026-11-27/main'
+  has: '<section class="no-failures">'
+monthbadges:
+  route: '2026-11/main'
+  has: '<div class="badges"><a class="badge rate-[0-9][0-9]*" href="#/runs/[0-9-]*/main"[^>]*>CI [(]main[)] '
+# A branch which has no badges, whose search is still at the right.
+legacy:
+  route: '2026/release/v1.36'
+  has: '<div class="badges">\(<!---->\)*</div>'

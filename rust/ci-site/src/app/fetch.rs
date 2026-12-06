@@ -1,0 +1,281 @@
+//! Fetching what the pages are of, from beside the site in the bucket: the reports of months,
+//! the test results of months, the badges of branches, and what is kept of commits.
+//!
+//! What there is none of, or could not be read, is not fetched again. What could not be fetched
+//! at all is, the next time a page is gone to, as that may have been the network.
+
+use super::{this_year, today, window};
+use crate::model::{self, Badge, Report, TestMonth};
+use crate::route;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde::de::DeserializeOwned;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+/// Where the reports of months are, from the site.
+const MONTHS: &str = "../stats/month/";
+/// Where the index of the test results of each month is.
+const TEST_MONTHS: &str = "../junit/months/";
+/// Where the badges of branches are.
+const BADGES: &str = "../stats/badge/";
+
+/// Something fetched, while it is and once it has been.
+#[derive(Clone)]
+pub enum Fetched<T> {
+    Loading,
+    /// There is none.
+    Missing,
+    /// There is, but it could not be read.
+    Unreadable,
+    /// It could not be fetched.
+    Failed,
+    Loaded(Arc<T>),
+}
+
+impl<T> Fetched<T> {
+    pub fn is_loading(&self) -> bool {
+        matches!(self, Fetched::Loading)
+    }
+
+    pub fn loaded(&self) -> Option<&Arc<T>> {
+        match self {
+            Fetched::Loaded(found) => Some(found),
+            _ => None,
+        }
+    }
+
+    /// Whether there is one, which could not be had.
+    pub fn is_problem(&self) -> bool {
+        matches!(self, Fetched::Unreadable | Fetched::Failed)
+    }
+}
+
+/// What has been fetched of a kind, by what it is of, which the pages share.
+pub type Store<T> = RwSignal<HashMap<String, Fetched<T>>>;
+
+/// The stores, as the app has them.
+#[derive(Clone, Copy)]
+pub struct Stores {
+    pub months: Store<Report>,
+    pub tests: Store<TestMonth>,
+    pub badges: Store<Badge>,
+    pub listings: Store<Listing>,
+}
+
+impl Stores {
+    pub fn provide() -> Stores {
+        let stores = Stores {
+            months: RwSignal::new(HashMap::new()),
+            tests: RwSignal::new(HashMap::new()),
+            badges: RwSignal::new(HashMap::new()),
+            listings: RwSignal::new(HashMap::new()),
+        };
+        provide_context(stores);
+        stores
+    }
+
+    /// Forgets what could not be fetched, so that it is again, as a page is gone to.
+    pub fn forget_failed(&self) {
+        fn forget<T: Send + Sync + 'static>(store: Store<T>) {
+            if store.with_untracked(|s| s.values().any(|f| matches!(f, Fetched::Failed))) {
+                // Those who read them are told, so that they fetch them again, even if the page
+                // is otherwise the same.
+                store.update(|s| s.retain(|_, f| !matches!(f, Fetched::Failed)));
+            }
+        }
+        forget(self.months);
+        forget(self.tests);
+        forget(self.badges);
+        forget(self.listings);
+    }
+}
+
+fn stores() -> Stores {
+    expect_context::<Stores>()
+}
+
+async fn get<T: DeserializeOwned>(url: &str) -> Fetched<T> {
+    match gloo_net::http::Request::get(url).send().await {
+        Err(_) => Fetched::Failed,
+        // The bucket says that there is none either way, as it is not listed to everyone.
+        Ok(response) if matches!(response.status(), 403 | 404) => Fetched::Missing,
+        Ok(response) if !response.ok() => Fetched::Failed,
+        Ok(response) => match response.json::<T>().await {
+            Ok(found) => Fetched::Loaded(Arc::new(found)),
+            Err(_) => Fetched::Unreadable,
+        },
+    }
+}
+
+/// Fetches something into its store, if it is not there already.
+fn load<T: DeserializeOwned + Send + Sync + 'static>(store: Store<T>, key: &str, url: String) {
+    if store.with_untracked(|s| s.contains_key(key)) {
+        return;
+    }
+    // Not yet said, as this can be while a page is being made from the store.
+    store.update_untracked(|s| {
+        s.insert(key.to_string(), Fetched::Loading);
+    });
+    let key = key.to_string();
+    spawn_local(async move {
+        let state = get::<T>(&url).await;
+        store.update(|s| {
+            s.insert(key, state);
+        });
+    });
+}
+
+/// The report of a month, which is fetched if it has not been.
+pub fn report(month: &str) -> Fetched<Report> {
+    let months = stores().months;
+    if !has_report(month) {
+        return Fetched::Missing;
+    }
+    load(months, month, format!("{MONTHS}{month}.json"));
+    months.with(|s| s.get(month).cloned().unwrap_or(Fetched::Loading))
+}
+
+/// The reports of some months, once all of them are fetched, and the months whose could not be
+/// had.
+pub struct Reports {
+    pub months: Vec<(String, Option<Arc<Report>>)>,
+    pub problems: Vec<String>,
+}
+
+impl Reports {
+    pub fn get(&self, month: &str) -> Option<&Report> {
+        self.months.iter().find(|(m, _)| m == month).and_then(|(_, r)| r.as_deref())
+    }
+
+    pub fn found(&self) -> Vec<(&str, &Report)> {
+        self.months.iter().filter_map(|(m, r)| Some((m.as_str(), r.as_deref()?))).collect()
+    }
+}
+
+pub fn reports(months: &[String]) -> Option<Reports> {
+    let fetched: Vec<(String, Fetched<Report>)> = months.iter().map(|m| (m.clone(), report(m))).collect();
+    if fetched.iter().any(|(_, f)| f.is_loading()) {
+        return None;
+    }
+    Some(Reports {
+        problems: fetched.iter().filter(|(_, f)| f.is_problem()).map(|(m, _)| m.clone()).collect(),
+        months: fetched.into_iter().map(|(m, f)| (m, f.loaded().cloned())).collect(),
+    })
+}
+
+/// The test results of some months, once all of them are fetched, of those there are.
+pub struct Tested {
+    pub months: Vec<Arc<TestMonth>>,
+    /// Whether those of some months could not be had.
+    pub problems: bool,
+}
+
+impl Tested {
+    pub fn runs(&self) -> impl Iterator<Item = &model::TestRun> {
+        self.months.iter().flat_map(|m| &m.runs)
+    }
+}
+
+pub fn tested(months: &[String]) -> Option<Tested> {
+    let tests = stores().tests;
+    for month in months {
+        load(tests, month, format!("{TEST_MONTHS}{month}.json"));
+    }
+    tests.with(|loaded| {
+        let mut found = Tested { months: Vec::new(), problems: false };
+        for month in months {
+            match loaded.get(month) {
+                None | Some(Fetched::Loading) => return None,
+                Some(Fetched::Loaded(tests)) => found.months.push(tests.clone()),
+                Some(fetched) => found.problems |= fetched.is_problem(),
+            }
+        }
+        Some(found)
+    })
+}
+
+/// A badge of a branch, `status`, `week` or `month`.
+pub fn badge(branch: &str, name: &str) -> Fetched<Badge> {
+    let badges = stores().badges;
+    let key = format!("{branch}/{name}");
+    load(badges, &key, format!("{BADGES}{}/{name}.json", route::encode(branch, false)));
+    badges.with(|s| s.get(&key).cloned().unwrap_or(Fetched::Loading))
+}
+
+/// What the bucket has under a prefix, as its API lists it.
+#[derive(serde::Deserialize, Default)]
+pub struct Listing {
+    #[serde(default)]
+    prefixes: Vec<String>,
+}
+
+/// What a commit has in the bucket, beside the site, by the short sha it is kept under:
+/// coverage, and whatever else is put there.
+pub fn artifacts(short: &str) -> Vec<String> {
+    let Some(bucket) = bucket() else { return Vec::new() };
+    let listings = stores().listings;
+    let url = format!(
+        "https://storage.googleapis.com/storage/v1/b/{bucket}/o?prefix={}/&delimiter=/&fields=prefixes",
+        route::encode(short, true)
+    );
+    load(listings, short, url);
+    listings.with(|s| {
+        s.get(short).and_then(Fetched::loaded).map_or_else(Vec::new, |listing| {
+            listing
+                .prefixes
+                .iter()
+                .filter_map(|prefix| prefix.trim_end_matches('/').rsplit('/').next().map(String::from))
+                .collect()
+        })
+    })
+}
+
+/// The bucket the site is served from, as `/<bucket>/ci/index.html`.
+fn bucket() -> Option<String> {
+    let path = window().location().pathname().ok()?;
+    let path = path.trim_start_matches('/');
+    let bucket = path.split('/').next()?.to_string();
+    (!bucket.is_empty() && path.contains('/')).then_some(bucket)
+}
+
+thread_local! {
+    /// The months there are reports of, once they are found, if they could be.
+    static KNOWN: RefCell<Option<BTreeSet<String>>> = const { RefCell::new(None) };
+}
+
+/// Whether there is a report of a month, which is assumed if which there are is not known.
+pub fn has_report(month: &str) -> bool {
+    KNOWN.with(|known| known.borrow().as_ref().is_none_or(|known| known.contains(month)))
+}
+
+/// Whether there is a report of any month of a year.
+pub fn has_year(year: i32) -> bool {
+    let prefix = format!("{year}-");
+    KNOWN.with(|known| known.borrow().as_ref().is_none_or(|known| known.iter().any(|m| m.starts_with(&prefix))))
+}
+
+/// The months there are reports of, oldest first, or those of this year if which is not known.
+pub fn report_months() -> Vec<String> {
+    KNOWN
+        .with(|known| known.borrow().as_ref().map(|known| known.iter().cloned().collect()))
+        .unwrap_or_else(|| model::months_of(this_year(), &today()))
+}
+
+/// Finds which months there are reports of: from the bucket's listing, where the site is in
+/// one, or else from the directory's, as a local server lists it.
+pub async fn find_reports() {
+    let on_gcs = window().location().host().is_ok_and(|host| host == "storage.googleapis.com");
+    let url = match bucket().filter(|_| on_gcs) {
+        Some(bucket) => format!(
+            "https://storage.googleapis.com/storage/v1/b/{bucket}/o?prefix=stats/month/&fields=items(name),nextPageToken"
+        ),
+        None => MONTHS.to_string(),
+    };
+    let found = match gloo_net::http::Request::get(&url).send().await {
+        Ok(response) if response.ok() => response.text().await.ok().map(|text| model::report_months(&text)),
+        _ => None,
+    };
+    KNOWN.with(|known| *known.borrow_mut() = found.filter(|found| !found.is_empty()));
+}
