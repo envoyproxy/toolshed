@@ -1,0 +1,54 @@
+name: ci/checks report keeps the runs of each workflow beside their outcomes
+imports:
+- ci/checks
+input:
+  schema: 6
+  repo: envoyproxy/envoy
+  period: week
+  frame: '2026-11-15'
+  complete: true
+  generated: '2026-11-23T02:01:00Z'
+  since: '2026-11-15T00:00:00Z'
+  until: '2026-11-22T00:00:00Z'
+  branches:
+    main:
+    - sha: aaa1111
+      date: '2026-11-16T09:00:00Z'
+      title: run again
+      checks:
+      - name: Envoy/Checks
+        status: COMPLETED
+        conclusion: FAILURE
+        run_id: '10'
+        text: |-
+          # [Envoy/Checks (postsubmit/main@aaa1111)](https://github.com/envoyproxy/envoy/actions/runs/10)
+      - name: Envoy/Checks
+        status: COMPLETED
+        conclusion: SUCCESS
+        run_id: '2'
+        text: |-
+          # [Envoy/Checks (postsubmit/main@aaa1111)](https://github.com/envoyproxy/envoy/actions/runs/2)
+      - name: Envoy/Prechecks
+        status: COMPLETED
+        conclusion: SUCCESS
+        run_id: null
+        text: |-
+          # [Envoy/Prechecks (postsubmit/main@aaa1111)](https://github.com/envoyproxy/envoy/actions/runs/3)
+  jobs: {}
+expression: 'checks::report | .branches.main.history'
+expected:
+- sha: aaa1111
+  date: '2026-11-16T09:00:00Z'
+  title: run again
+  checks:
+    Envoy/Prechecks:
+    - success
+    Envoy/Checks:
+    - success
+    - failure
+  runs:
+    Envoy/Prechecks:
+    - ''
+    Envoy/Checks:
+    - '2'
+    - '10'

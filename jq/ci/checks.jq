@@ -198,6 +198,12 @@ def by_workflow:
   sort_by(if (.run_id | is_digits) then (.run_id | tonumber) else 0 end)
   | reduce .[] as $check ({}; .[$check.workflow] += [$check.outcome]);
 
+# The ids of the runs of each workflow, in the order of their outcomes in `by_workflow`, and
+# `""` for a run whose id is not known.
+def runs_by_workflow:
+  sort_by(if (.run_id | is_digits) then (.run_id | tonumber) else 0 end)
+  | reduce .[] as $check ({}; .[$check.workflow] += [$check.run_id]);
+
 def not_green: any(.checks[]; .outcome == "failure" or .outcome == "cancelled");
 
 def counts(checks; f):
@@ -247,7 +253,9 @@ def aggregate:
      workflows: counts($commits[].checks[]; .workflow),
      failed_jobs: jobs_of($failures[]),
      allowed_failed_jobs: jobs_of($allowed[]),
-     history: ($commits | sort_by(.date) | map({sha, date, checks: (.checks | by_workflow)})),
+     history: ($commits
+               | sort_by(.date)
+               | map({sha, date, title, checks: (.checks | by_workflow), runs: (.checks | runs_by_workflow)})),
      days: ($commits
             | by_name(.date[:10])
             | map_values(

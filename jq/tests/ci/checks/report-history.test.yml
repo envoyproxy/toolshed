@@ -160,14 +160,21 @@ expected:
   history:
   - sha: '0000000'
     date: '2026-11-15T09:00:00Z'
+    title: zeroth
     checks:
       Envoy/Checks:
       - success
+    runs:
+      Envoy/Checks:
+      - '100'
   - sha: aaa1111
     date: '2026-11-16T09:00:00Z'
+    title: first of a push of two
     checks: {}
+    runs: {}
   - sha: bbb2222
     date: '2026-11-16T12:00:00Z'
+    title: second
     checks:
       Envoy/Checks:
       - success
@@ -175,13 +182,26 @@ expected:
       - success
       Envoy/Verify:
       - cancelled
+    runs:
+      Envoy/Checks:
+      - '101'
+      Envoy/Prechecks:
+      - '102'
+      Envoy/Verify:
+      - '105'
   - sha: ccc3333
     date: '2026-11-17T10:00:00Z'
+    title: third
     checks:
       Envoy/Checks:
       - failure
       Envoy/Prechecks:
       - success
+    runs:
+      Envoy/Checks:
+      - '103'
+      Envoy/Prechecks:
+      - '104'
   days:
     '2026-11-15':
       commits: 1
