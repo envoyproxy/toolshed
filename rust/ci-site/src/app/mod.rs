@@ -3,6 +3,7 @@
 mod failures;
 mod fetch;
 mod month;
+mod oncall;
 mod runs;
 mod search;
 mod tests;
@@ -33,12 +34,38 @@ fn today() -> String {
     String::from(js_sys::Date::new_0().to_iso_string())
 }
 
+/// Today (`YYYY-MM-DD`, UTC), as who is on-call is of it, which is looked at again each
+/// minute, so that a page which is left open is of the day it is.
+#[derive(Clone, Copy)]
+struct Day(RwSignal<String>);
+
+impl Day {
+    fn provide() {
+        let day = RwSignal::new(today()[..10].to_string());
+        provide_context(Day(day));
+        let look = Closure::<dyn Fn()>::new(move || {
+            let now = today()[..10].to_string();
+            if day.get_untracked() != now {
+                day.set(now);
+            }
+        });
+        let _ = window().set_interval_with_callback_and_timeout_and_arguments_0(look.as_ref().unchecked_ref(), 60_000);
+        look.forget();
+    }
+}
+
+/// Today, to those who are told when it is another day.
+fn day() -> String {
+    expect_context::<Day>().0.get()
+}
+
 fn this_year() -> i32 {
     today().get(..4).and_then(|year| year.parse().ok()).unwrap_or(2026)
 }
 
 fn app() -> impl IntoView {
     let stores = fetch::Stores::provide();
+    Day::provide();
     let route = RwSignal::new(current_route());
     ui::open_elsewhere();
     let ready = RwSignal::new(false);
@@ -66,6 +93,7 @@ fn app() -> impl IntoView {
             <nav class="crumbs">{move || ui::crumbs(&route.get())}</nav>
             {move || ui::badges(in_view.get())}
             {ui::search_box(route)}
+            {ui::oncall()}
         </header>
         <main>
             {move || if !ready.get() {
@@ -75,6 +103,7 @@ fn app() -> impl IntoView {
                 Route::Branch { year, branch } => year::branch_year_page(year, branch),
                 Route::Test { target } => tests::test_page(target),
                 Route::Search { query } => search::search_page(query),
+                Route::Oncall => oncall::oncall_page(),
                 Route::Month { month, day, branch, runs } => month::month_page(month, day, branch, runs),
             }}}
         </main>

@@ -1,11 +1,11 @@
 //! Fetching what the pages are of, from beside the site in the bucket: the reports of months,
-//! the test results of months, the badges of branches, and what is kept of commits.
+//! the test results of months, the badges of branches, who is on-call, and what is kept of commits.
 //!
 //! What there is none of, or could not be read, is not fetched again. What could not be fetched
 //! at all is, the next time a page is gone to, as that may have been the network.
 
 use super::{this_year, today, window};
-use crate::model::{self, Badge, Report, TestMonth};
+use crate::model::{self, Badge, Report, Rotation, TestMonth};
 use crate::route;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -20,6 +20,8 @@ const MONTHS: &str = "../stats/month/";
 const TEST_MONTHS: &str = "../junit/months/";
 /// Where the badges of branches are.
 const BADGES: &str = "../stats/badge/";
+/// Where the rotation of who is on-call is.
+const ROTATION: &str = "../oncall/rotation.json";
 
 /// Something fetched, while it is and once it has been.
 #[derive(Clone)]
@@ -61,6 +63,7 @@ pub struct Stores {
     pub months: Store<Report>,
     pub tests: Store<TestMonth>,
     pub badges: Store<Badge>,
+    pub rotations: Store<Rotation>,
     pub listings: Store<Listing>,
 }
 
@@ -70,6 +73,7 @@ impl Stores {
             months: RwSignal::new(HashMap::new()),
             tests: RwSignal::new(HashMap::new()),
             badges: RwSignal::new(HashMap::new()),
+            rotations: RwSignal::new(HashMap::new()),
             listings: RwSignal::new(HashMap::new()),
         };
         provide_context(stores);
@@ -88,6 +92,7 @@ impl Stores {
         forget(self.months);
         forget(self.tests);
         forget(self.badges);
+        forget(self.rotations);
         forget(self.listings);
     }
 }
@@ -209,6 +214,13 @@ pub fn badge(branch: &str, name: &str) -> Fetched<Badge> {
     let key = format!("{branch}/{name}");
     load(badges, &key, format!("{BADGES}{}/{name}.json", route::encode(branch, false)));
     badges.with(|s| s.get(&key).cloned().unwrap_or(Fetched::Loading))
+}
+
+/// The rotation of who is on-call, of which there is one.
+pub fn rotation() -> Fetched<Rotation> {
+    let rotations = stores().rotations;
+    load(rotations, "", ROTATION.to_string());
+    rotations.with(|s| s.get("").cloned().unwrap_or(Fetched::Loading))
 }
 
 /// What the bucket has under a prefix, as its API lists it.

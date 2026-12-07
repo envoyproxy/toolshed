@@ -5,6 +5,7 @@ mod commits;
 mod dates;
 mod failures;
 mod junit;
+mod oncall;
 mod search;
 mod tally;
 
@@ -12,6 +13,7 @@ pub use commits::*;
 pub use dates::*;
 pub use failures::*;
 pub use junit::*;
+pub use oncall::*;
 pub use search::*;
 pub use tally::*;
 

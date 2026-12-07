@@ -156,9 +156,70 @@ pub fn week_of(starts: &[String], time: &str) -> Option<usize> {
     starts.iter().rposition(|start| start.as_str() <= day)
 }
 
+/// The number of a day (`YYYY-MM-DD`), counted from 1970-01-01, if it is one.
+pub fn day_number(day: &str) -> Option<i64> {
+    if !day.is_ascii() || !is_day(day) {
+        return None;
+    }
+    let (year, month, date): (i64, i64, i64) = (day[..4].parse().ok()?, day[5..7].parse().ok()?, day[8..].parse().ok()?);
+    // Years are counted from March, so that the day a leap year adds is the last of them.
+    let year = if month <= 2 { year - 1 } else { year };
+    let (era, of_era) = (year.div_euclid(400), year.rem_euclid(400));
+    let of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + date - 1;
+    Some(era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468)
+}
+
+/// The day (`YYYY-MM-DD`) of a number, counted from 1970-01-01.
+pub fn day_numbered(number: i64) -> String {
+    let days = number + 719_468;
+    let (era, of_era) = (days.div_euclid(146_097), days.rem_euclid(146_097));
+    let year = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let from_march = (5 * of_year + 2) / 153;
+    let date = of_year - (153 * from_march + 2) / 5 + 1;
+    let month = if from_march < 10 { from_march + 3 } else { from_march - 9 };
+    format!("{:04}-{month:02}-{date:02}", year + era * 400 + i64::from(month <= 2))
+}
+
+/// The day some days after a day (`YYYY-MM-DD`), or before it, or the day itself if it is not one.
+pub fn day_step_by(day: &str, days: i64) -> String {
+    day_number(day).map_or_else(|| day.to_string(), |number| day_numbered(number + days))
+}
+
+/// A day (`YYYY-MM-DD`) as it is shown in a list of them: `Sun 13 Dec`.
+pub fn short_day(day: &str) -> String {
+    const NAMES: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    match day_number(day) {
+        // 1970-01-01 was a Thursday.
+        Some(number) => {
+            format!("{} {} {}", NAMES[(number + 4).rem_euclid(7) as usize], day[8..].trim_start_matches('0'), month_name(day))
+        }
+        None => day.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn days_are_numbered() {
+        assert_eq!(day_number("1970-01-01"), Some(0));
+        assert_eq!(day_number("2026-12-07"), Some(20_794));
+        assert_eq!(day_number("2026-02-29"), None);
+        assert_eq!(day_number("2026-12-7"), None);
+        assert_eq!(day_number("é26-12-07"), None);
+        for day in ["1969-12-31", "2000-02-29", "2026-03-01", "2026-12-31", "2027-01-01", "2028-02-29", "2100-03-01"] {
+            assert_eq!(day_numbered(day_number(day).unwrap()), day);
+        }
+        assert_eq!(day_number("2028-03-01").unwrap() - day_number("2028-02-28").unwrap(), 2);
+        assert_eq!(day_step_by("2026-12-30", 3), "2027-01-02");
+        assert_eq!(day_step_by("2026-03-01", -1), "2026-02-28");
+        assert_eq!(day_step_by("soon", 1), "soon");
+        assert_eq!(short_day("2026-12-13"), "Sun 13 Dec");
+        assert_eq!(short_day("2026-12-07"), "Mon 7 Dec");
+        assert_eq!(short_day("soon"), "soon");
+    }
 
     #[test]
     fn months_and_days() {
