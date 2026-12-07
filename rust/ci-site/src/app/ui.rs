@@ -2,7 +2,7 @@
 //! month, charts, links to GitHub, and how many of a list are shown.
 
 use super::fetch::{self, Fetched, has_report, has_year};
-use super::{this_year, today, window};
+use super::{day, this_year, today, window};
 use crate::chart::{self, Point};
 use crate::model::{self, Tally, month_name, period_name, rate_class, rate_text};
 use crate::route::{self, Route, month_href, runs_href};
@@ -48,6 +48,24 @@ pub fn svg(class: &'static str, svg: String) -> impl IntoView {
 /// A link to GitHub, with its mark.
 pub fn github_link(class: &'static str, href: String, title: &'static str, text: String) -> impl IntoView + use<> {
     view! { <a class=class href=href title=title><span class="github" inner_html=GITHUB_MARK></span>{text}</a> }
+}
+
+/// Someone's picture, as GitHub has it for their login, which it is asked for by nothing else.
+pub fn avatar(login: &str) -> Option<impl IntoView + use<>> {
+    let login = login.trim();
+    let named = !login.is_empty() && login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    named.then(|| view! { <img class="avatar" src=format!("https://github.com/{login}.png?size=48") alt="" width="20" height="20" loading="lazy" referrerpolicy="no-referrer" /> })
+}
+
+/// Someone, linked to where they are on GitHub, with their picture, or its mark if they have
+/// a login which could not be one.
+pub fn person(login: &str) -> AnyView {
+    let login = login.trim();
+    let href = format!("https://github.com/{login}");
+    match avatar(login) {
+        Some(avatar) => view! { <a class="person" href=href title="On GitHub">{avatar}{login.to_string()}</a> }.into_any(),
+        None => github_link("person", href, "On GitHub", login.to_string()).into_any(),
+    }
 }
 
 /// A link to a commit on GitHub, by the start of its sha.
@@ -323,6 +341,7 @@ pub fn crumbs(route: &Route) -> AnyView {
             }
         }
         Route::Search { .. } => steps.push(("commits found".into(), None)),
+        Route::Oncall => steps.push(("on-call".into(), None)),
         Route::Test { target } => {
             let year = this_year();
             steps.push((year.to_string(), Some(Route::Year(Some(year)).href())));
@@ -392,6 +411,20 @@ pub fn badges(branch: String) -> impl IntoView {
             .collect_view()
     };
     view! { <div class="badges">{shown}</div> }
+}
+
+/// Who is on-call today, linked to the rotation, if there is one.
+pub fn oncall() -> impl IntoView {
+    let shown = move || {
+        let rotation = fetch::rotation().loaded()?.clone();
+        let who = rotation.oncall(&day())?.to_string();
+        Some(view! {
+            <a class="badge rate-none" href=Route::Oncall.href() title="Who is on-call, and who will be">
+                "on-call " {avatar(&who)} {who.clone()}
+            </a>
+        })
+    };
+    view! { <div class="badges oncall">{shown}</div> }
 }
 
 /// Links which leave the site, to GitHub and to what is kept in the bucket, open in a tab of their

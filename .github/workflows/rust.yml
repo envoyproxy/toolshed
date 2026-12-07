@@ -389,6 +389,10 @@ jobs:
     - name: Test
       run: cargo test --locked
       working-directory: rust/ci-site
+    # Who is on-call, from the command line, which is not for the web.
+    - name: Build oncall
+      run: cargo build --release --locked --bin oncall
+      working-directory: rust/ci-site
     - name: Install trunk
       run: |
         curl -sSfL -o "${RUNNER_TEMP}/trunk.tar.gz" \
@@ -407,6 +411,10 @@ jobs:
     # preview artifact and `/ci/index.html`, as it cannot fetch the reports from another site.
     - name: Add the reports there are now
       run: ./reports.sh envoy-cncf-postsubmit "${RUNNER_TEMP}/site"
+      working-directory: rust/ci-site
+    # Only to be looked at: it is not in what is released.
+    - name: Add an example rotation, if there is none
+      run: ./example.sh "${RUNNER_TEMP}/site" target/release/oncall
       working-directory: rust/ci-site
     # Each kind of page, as a browser shows it, from the reports there are now. As those change,
     # what is looked for in them may not be there any more, which fails pull requests, to be
@@ -438,6 +446,19 @@ jobs:
       with:
         name: rust-artifacts-ci-site-${{ steps.site-version.outputs.version }}
         path: ci-site-${{ steps.site-version.outputs.version }}.tar.gz
+        retention-days: 30
+    # Released with the bins as well, to publish the rotation which the site reads.
+    - name: Package oncall
+      run: |
+        strip target/release/oncall
+        cp target/release/oncall "${GITHUB_WORKSPACE}/oncall-${VERSION}-amd64"
+      env:
+        VERSION: ${{ steps.site-version.outputs.version }}
+      working-directory: rust/ci-site
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: rust-artifacts-oncall-${{ steps.site-version.outputs.version }}-amd64
+        path: oncall-${{ steps.site-version.outputs.version }}-amd64
         retention-days: 30
 
   status:

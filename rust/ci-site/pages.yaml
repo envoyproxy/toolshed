@@ -91,6 +91,16 @@ quietday:
 monthbadges:
   route: '2026-11/main'
   has: '<div class="badges"><a class="badge rate-[0-9][0-9]*" href="#/runs/[0-9-]*/main"[^>]*>CI [(]main[)] '
+# Who is on-call, from the rotation in the bucket, or an example of one if it has none.
+oncall:
+  route: 'oncall?view=shifts'
+  has: '<tr class="now">'
+oncallmonth:
+  route: 'oncall'
+  has: '<span style="grid-column: [1-7] / span [1-7]" class="shift now'
+oncalled:
+  route: '2026'
+  has: '<div class="badges oncall">\(<!---->\)*<a class="badge rate-none" href="#/oncall"'
 # A branch which has no badges, whose search is still at the right.
 legacy:
   route: '2026/release/v1.36'

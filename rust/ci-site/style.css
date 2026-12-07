@@ -21,6 +21,15 @@
   --ok: #5aa469;
   --cancelled: #d9a03f;
   --bad-over: #9e2a23;
+  /* Those who are on-call, in turn: eight hues, which are apart for those who see fewer. */
+  --hue-1: #257de0;
+  --hue-2: #f47230;
+  --hue-3: #00b894;
+  --hue-4: #f2a600;
+  --hue-5: #ee7fac;
+  --hue-6: #008a17;
+  --hue-7: #6a4ce2;
+  --hue-8: #ec4647;
   color-scheme: light dark;
 }
 
@@ -46,6 +55,14 @@
     --ok: #4f9a5e;
     --cancelled: #c08a2e;
     --bad-over: #ff9a92;
+    --hue-1: #338ced;
+    --hue-2: #e76624;
+    --hue-3: #00a888;
+    --hue-4: #d28e05;
+    --hue-5: #e24d8b;
+    --hue-6: #0aac23;
+    --hue-7: #9887ef;
+    --hue-8: #eb6263;
   }
 }
 
@@ -315,6 +332,42 @@ a.to-run { white-space: nowrap; }
 .line .grid, .columns .grid { stroke-dasharray: 1 5; stroke-linecap: round; }
 .line .grid.base, .columns .grid.base { stroke-dasharray: none; }
 .list tr.quiet th, .list tr.quiet td { color: var(--muted); font-weight: normal; }
+
+/* Who is on-call: each shift a line, and the one it is now stands out. */
+.shifts td, .shifts th { border-bottom: 1px solid var(--line); }
+.shifts td:nth-child(-n+2) { width: 1%; white-space: nowrap; padding-right: 1.5em; font-variant-numeric: tabular-nums; }
+.shifts th { width: 1%; white-space: nowrap; padding-right: 1.5em; font-weight: normal; }
+.shifts tr.now td, .shifts tr.now th { font-weight: 700; }
+.badge a.person { color: var(--text); }
+img.avatar { width: 1.25em; height: 1.25em; border-radius: 50%; vertical-align: -0.25em; margin-right: 0.35em; background: var(--rate-none); }
+/* A month of it: each week its dates, and under them whose days they are, as wide as they are. */
+/* A sheet, of weeks which are as tall as each other whether anybody has them or not, whose
+   weekends are shaded. */
+.calendar { --shade: color-mix(in oklab, var(--muted) 7%, var(--page)); max-width: 60em; margin: 0 auto; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--page); }
+.calendar .week { display: grid; grid-template-columns: repeat(7, 1fr); align-content: start; gap: 2px; min-height: 4.6em; padding: 0.4em 0.4em 0.6em; border-bottom: 1px solid var(--line); background: linear-gradient(to right, var(--shade) calc(100% / 7), transparent 0, transparent calc(600% / 7), var(--shade) 0); }
+.calendar .week:last-child { border-bottom: 0; }
+.calendar .weekdays { min-height: 0; color: var(--muted); font-size: 0.9em; padding: 0.4em; background: color-mix(in oklab, var(--muted) 13%, var(--page)); }
+.calendar .weekdays span, .calendar .date { padding: 0 0.5em; }
+.calendar .date { font-variant-numeric: tabular-nums; }
+.calendar .date.other { color: var(--muted); }
+.calendar .date.today { justify-self: start; margin-left: 0.2em; padding: 0 0.45em; border-radius: 1em; background: var(--text); color: var(--page); font-weight: 700; }
+/* A shift is a wash of its hue, with an edge of it, and its name is in the ink of the page. */
+.calendar .shift { --hue: var(--muted); --wash: 14%; padding: 0.3em 0.5em 0.3em 0.7em; border-radius: 4px; background: color-mix(in oklab, var(--hue) var(--wash), var(--page)); box-shadow: inset 4px 0 0 var(--hue); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calendar .shift a { color: var(--text); }
+.calendar .shift.hue-1 { --hue: var(--hue-1); }
+.calendar .shift.hue-2 { --hue: var(--hue-2); }
+.calendar .shift.hue-3 { --hue: var(--hue-3); }
+.calendar .shift.hue-4 { --hue: var(--hue-4); }
+.calendar .shift.hue-5 { --hue: var(--hue-5); }
+.calendar .shift.hue-6 { --hue: var(--hue-6); }
+.calendar .shift.hue-7 { --hue: var(--hue-7); }
+.calendar .shift.hue-8 { --hue: var(--hue-8); }
+/* Days of an override are hatched, those which are over are faint, and today's are full. */
+.calendar .shift.overridden { background-image: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in oklab, var(--hue) 22%, transparent) 6px 8px); }
+.calendar .shift.past { --wash: 6%; box-shadow: inset 4px 0 0 color-mix(in oklab, var(--hue) 45%, var(--page)); }
+.calendar .shift.past a { color: var(--muted); }
+.calendar .shift.now { --wash: 34%; font-weight: 700; box-shadow: inset 4px 0 0 var(--hue), inset 0 0 0 1px var(--hue); }
+header .badges.oncall a { color: var(--text); }
 
 /* The jobs of a failed run, and whether each is allowed to fail. */
 .failures td.jobs .job:not(:first-child)::before { content: ", "; }

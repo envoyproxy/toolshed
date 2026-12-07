@@ -8,6 +8,8 @@
 //!   runs, over a month or on a day.
 //! - `#/2026-11/main` is a branch in a month, and `#/2026-11-05/release/v1.40` a branch on a day.
 //! - `#/search?q=abc1234` is the commits found by the start of their sha, or words of their title.
+//! - `#/oncall` is who is on-call, as a calendar of this month, `#/oncall?month=2027-01` of
+//!   another, and `#/oncall?view=shifts` as a list of shifts.
 //! - `#/2026-11` and `#/2026-11-05` are all the branches in a month or on a day, which is a
 //!   branch whose name is empty.
 
@@ -21,6 +23,8 @@ pub enum Route {
     Test { target: String },
     /// The commits which match what is searched for.
     Search { query: String },
+    /// Who is on-call, and who will be.
+    Oncall,
     /// A branch, over a month or on one of its days.
     Month { month: String, day: Option<String>, branch: String, runs: bool },
 }
@@ -39,6 +43,9 @@ impl Route {
         if first == "search" && rest.is_empty() {
             let query = query(hash).into_iter().find(|(name, _)| name == "q").map(|(_, v)| v).unwrap_or_default();
             return Route::Search { query };
+        }
+        if first == "oncall" && rest.is_empty() {
+            return Route::Oncall;
         }
         if rest.is_empty() {
             if is_date(first, 7) || is_date(first, 10) {
@@ -79,6 +86,7 @@ impl Route {
             Route::Branch { year, branch } => format!("#/{year}/{}", encode(branch, false)),
             Route::Test { target } => format!("#/test/{}", target.trim_start_matches('/')),
             Route::Search { query } => with_query("#/search", &[("q", query.clone())]),
+            Route::Oncall => "#/oncall".into(),
             Route::Month { month, day, branch, runs } => format!(
                 "#/{}{}{}{}",
                 if *runs { "runs/" } else { "" },
@@ -196,6 +204,7 @@ mod tests {
         for route in [
             Route::Year(None),
             Route::Year(Some(2025)),
+            Route::Oncall,
             Route::Branch { year: 2026, branch: "release/v1.40".into() },
             month("2026-11", None, "main"),
             month("2026-11", None, "release/v1.40"),
@@ -219,6 +228,7 @@ mod tests {
         assert_eq!(Route::parse("#/2026-1x/main"), Route::Year(None));
         assert_eq!(Route::parse("#/runs/2026/main"), Route::Year(None));
         assert_eq!(Route::parse("#/runs"), Route::Year(None));
+        assert_eq!(Route::parse("#/oncall/main"), Route::Year(None));
     }
 
     #[test]

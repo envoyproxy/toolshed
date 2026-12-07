@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Puts what is in the bucket beside the site into <site>, as it is there: the reports of months,
-# the test results of months, and the badges of branches.
+# the test results of months, the badges of branches, and who is on-call, if there is a rotation.
 #
 #   reports.sh <bucket> <site>
 
@@ -16,5 +16,10 @@ for prefix in stats/month/ junit/months/ stats/badge/; do
         mkdir -p "$(dirname "${site}/${name}")"
         curl -sSf --retry 3 -o "${site}/${name}" "https://storage.googleapis.com/${bucket}/${name}"
     done <<< "$names"
+done
+mkdir -p "${site}/oncall"
+for name in oncall/rotation.json oncall/rotation.ics; do
+    curl -sSf --retry 3 -o "${site}/${name}" "https://storage.googleapis.com/${bucket}/${name}" \
+        || { rm -f "${site}/${name}"; echo "There is no ${name} in ${bucket}"; }
 done
 ls -l "${site}/ci" "${site}/stats/month" "${site}/junit/months"

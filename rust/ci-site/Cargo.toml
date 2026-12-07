@@ -1,6 +1,6 @@
 [package]
 name = "toolshed-ci-site"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 publish = false
 
@@ -21,8 +21,10 @@ leptos = { version = "0.8", features = ["csr"] }
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = ["Document", "Element", "Event", "EventTarget", "History", "HtmlSelectElement", "Location", "RequestCache", "Window"] }
 
-[dev-dependencies]
+# What `oncall` needs, which is not built for the web.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 serde_json = "1.0"
+serde_yaml = "0.9"
 
 [profile.release]
 codegen-units = 1
