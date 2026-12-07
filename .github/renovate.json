@@ -4,6 +4,11 @@
     "config:recommended"
   ],
   "enabledManagers": ["npm"],
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": null
+  },
   "packageRules": [
     {
       "description": "TypeScript 7 is the compiler alone, without the library which typescript-eslint, ts-jest and ts-loader are built on",
