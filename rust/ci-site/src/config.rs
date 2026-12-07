@@ -6,8 +6,9 @@
 //! ```
 //!
 //! - `data`: where the reports (`stats/month/`), the test results (`junit/months/`), the badges
-//!   (`stats/badge/`), who is on-call (`oncall/`) and what is kept of commits (`<short sha>/`)
-//!   are, as a URL, or a path from the site's. By default the directory above the site's, as
+//!   (`stats/badge/`), who is on-call (`oncall/`), what is kept of commits (`<short sha>/`) and
+//!   what says when they are updated (`manifest.json`, as in `model::Manifest`) are, as a URL,
+//!   or a path from the site's. By default the directory above the site's, as
 //!   when it is served from beside them in the bucket.
 //! - `bucket`: the bucket they are in, so that which reports there are, and what is kept of a
 //!   commit, can be listed with its API. By default the bucket that the site is served from, if
