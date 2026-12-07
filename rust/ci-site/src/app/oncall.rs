@@ -6,8 +6,8 @@ use crate::model::{self, Rotation, Shift, Turn, is_month, month_step, period_nam
 use crate::route::{self, Route};
 use leptos::prelude::*;
 
-/// The rotation as a calendar, which is kept beside it.
-const CALENDAR: &str = "../oncall/rotation.ics";
+/// The rotation as a calendar, which is kept beside it, under the data.
+const CALENDAR: &str = "oncall/rotation.ics";
 
 /// Someone, by their login, linked to them on GitHub.
 fn person(login: &str) -> AnyView {
@@ -203,7 +203,7 @@ pub fn oncall_page() -> AnyView {
             }}
             <p class="note">
                 "The days are in UTC. The rotation can be subscribed to as "
-                <a href=CALENDAR>"a calendar"</a> "." {source}
+                <a href=fetch::data(CALENDAR)>"a calendar"</a> "." {source}
             </p>
         }
         .into_any()

@@ -18,7 +18,13 @@ use wasm_bindgen::closure::Closure;
 
 pub fn start() {
     console_error_panic_hook::set_once();
-    mount_to_body(app);
+    // Where the data is is found first, as all that is on the page, the header too, is fetched
+    // from there, from as soon as it is. Not with leptos' `spawn_local`, as what that runs on is
+    // only started once something is mounted.
+    wasm_bindgen_futures::spawn_local(async {
+        fetch::configure().await;
+        mount_to_body(app);
+    });
 }
 
 fn window() -> web_sys::Window {
