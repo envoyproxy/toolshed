@@ -52,7 +52,7 @@ yapf
 zstandard
 
 types-aiofiles
-types-docutils==0.21.0.20250715
+types-docutils==0.23.0.20261122
 types-frozendict
 types-protobuf
 types-pygments
