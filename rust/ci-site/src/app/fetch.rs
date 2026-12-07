@@ -1,10 +1,11 @@
-//! Fetching what the pages are of, from beside the site in the bucket: the reports of months,
+//! Fetching what the pages are of, from where `config` says that it is: the reports of months,
 //! the test results of months, the badges of branches, who is on-call, and what is kept of commits.
 //!
 //! What there is none of, or could not be read, is not fetched again. What could not be fetched
 //! at all is, the next time a page is gone to, as that may have been the network.
 
 use super::{this_year, today, window};
+use crate::config::{Config, Where};
 use crate::model::{self, Badge, Report, Rotation, TestMonth};
 use crate::route;
 use leptos::prelude::*;
@@ -14,14 +15,16 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-/// Where the reports of months are, from the site.
-const MONTHS: &str = "../stats/month/";
+/// What says where the data is, beside the site, if whoever serves it says.
+const CONFIG: &str = "config.json";
+/// Where the reports of months are, under the data.
+const MONTHS: &str = "stats/month/";
 /// Where the index of the test results of each month is.
-const TEST_MONTHS: &str = "../junit/months/";
+const TEST_MONTHS: &str = "junit/months/";
 /// Where the badges of branches are.
-const BADGES: &str = "../stats/badge/";
+const BADGES: &str = "stats/badge/";
 /// Where the rotation of who is on-call is.
-const ROTATION: &str = "../oncall/rotation.json";
+const ROTATION: &str = "oncall/rotation.json";
 
 /// Something fetched, while it is and once it has been.
 #[derive(Clone)]
@@ -145,7 +148,7 @@ pub fn report(month: &str) -> Fetched<Report> {
     if !has_report(month) {
         return Fetched::Missing;
     }
-    load(months, month, format!("{MONTHS}{month}.json"));
+    load(months, month, data(&format!("{MONTHS}{month}.json")));
     months.with(|s| s.get(month).cloned().unwrap_or(Fetched::Loading))
 }
 
@@ -193,7 +196,7 @@ impl Tested {
 pub fn tested(months: &[String]) -> Option<Tested> {
     let tests = stores().tests;
     for month in months {
-        load(tests, month, format!("{TEST_MONTHS}{month}.json"));
+        load(tests, month, data(&format!("{TEST_MONTHS}{month}.json")));
     }
     tests.with(|loaded| {
         let mut found = Tested { months: Vec::new(), problems: false };
@@ -212,14 +215,14 @@ pub fn tested(months: &[String]) -> Option<Tested> {
 pub fn badge(branch: &str, name: &str) -> Fetched<Badge> {
     let badges = stores().badges;
     let key = format!("{branch}/{name}");
-    load(badges, &key, format!("{BADGES}{}/{name}.json", route::encode(branch, false)));
+    load(badges, &key, data(&format!("{BADGES}{}/{name}.json", route::encode(branch, false))));
     badges.with(|s| s.get(&key).cloned().unwrap_or(Fetched::Loading))
 }
 
 /// The rotation of who is on-call, of which there is one.
 pub fn rotation() -> Fetched<Rotation> {
     let rotations = stores().rotations;
-    load(rotations, "", ROTATION.to_string());
+    load(rotations, "", data(ROTATION));
     rotations.with(|s| s.get("").cloned().unwrap_or(Fetched::Loading))
 }
 
@@ -233,12 +236,9 @@ pub struct Listing {
 /// What a commit has in the bucket, beside the site, by the short sha it is kept under:
 /// coverage, and whatever else is put there.
 pub fn artifacts(short: &str) -> Vec<String> {
-    let Some(bucket) = bucket() else { return Vec::new() };
+    let prefix = format!("{}/", route::encode(short, true));
+    let Some(url) = WHERE.with(|w| w.borrow().listing(&prefix, true)) else { return Vec::new() };
     let listings = stores().listings;
-    let url = format!(
-        "https://storage.googleapis.com/storage/v1/b/{bucket}/o?prefix={}/&delimiter=/&fields=prefixes",
-        route::encode(short, true)
-    );
     load(listings, short, url);
     listings.with(|s| {
         s.get(short).and_then(Fetched::loaded).map_or_else(Vec::new, |listing| {
@@ -251,15 +251,9 @@ pub fn artifacts(short: &str) -> Vec<String> {
     })
 }
 
-/// The bucket the site is served from, as `/<bucket>/ci/index.html`.
-fn bucket() -> Option<String> {
-    let path = window().location().pathname().ok()?;
-    let path = path.trim_start_matches('/');
-    let bucket = path.split('/').next()?.to_string();
-    (!bucket.is_empty() && path.contains('/')).then_some(bucket)
-}
-
 thread_local! {
+    /// Where the data is, once the site is configured.
+    static WHERE: RefCell<Where> = RefCell::new(Where::default());
     /// The months there are reports of, once they are found, if they could be.
     static KNOWN: RefCell<Option<BTreeSet<String>>> = const { RefCell::new(None) };
 }
@@ -282,16 +276,27 @@ pub fn report_months() -> Vec<String> {
         .unwrap_or_else(|| model::months_of(this_year(), &today()))
 }
 
-/// Finds which months there are reports of: from the bucket's listing, where the site is in
-/// one, or else from the directory's, as a local server lists it.
-pub async fn find_reports() {
-    let on_gcs = window().location().host().is_ok_and(|host| host == "storage.googleapis.com");
-    let url = match bucket().filter(|_| on_gcs) {
-        Some(bucket) => format!(
-            "https://storage.googleapis.com/storage/v1/b/{bucket}/o?prefix=stats/month/&fields=items(name),nextPageToken"
-        ),
-        None => MONTHS.to_string(),
+/// The URL of something under the data, by its path there.
+pub fn data(path: &str) -> String {
+    WHERE.with(|w| w.borrow().data(path))
+}
+
+/// Finds where the data is: as `config.json` beside the site says, if there is one, or else as
+/// the site is served.
+pub async fn configure() {
+    let config = match request(CONFIG).send().await {
+        Ok(response) if response.ok() => response.text().await.ok().and_then(|text| Config::parse(&text)),
+        _ => None,
     };
+    let location = window().location();
+    let (host, path) = (location.host().unwrap_or_default(), location.pathname().unwrap_or_default());
+    WHERE.with(|w| *w.borrow_mut() = config.unwrap_or_default().resolve(&host, &path));
+}
+
+/// Finds which months there are reports of: from the bucket's listing, where there is a bucket,
+/// or else from the directory's, as a local server lists it.
+pub async fn find_reports() {
+    let url = WHERE.with(|w| w.borrow().listing(MONTHS, false)).unwrap_or_else(|| data(MONTHS));
     let found = match request(&url).send().await {
         Ok(response) if response.ok() => response.text().await.ok().map(|text| model::report_months(&text)),
         _ => None,

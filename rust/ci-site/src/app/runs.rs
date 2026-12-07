@@ -231,7 +231,7 @@ pub fn runs_table(github: &GitHub, history: &[Commit], failures: &[Failure], mon
                     fetch::artifacts(&kept)
                         .into_iter()
                         .map(|name| {
-                            let href = format!("../{kept}/{}/index.html", route::encode(&name, false));
+                            let href = fetch::data(&format!("{kept}/{}/index.html", route::encode(&name, false)));
                             view! { <a class="artifact" href=href>{name.replace('_', " ")}</a> }
                         })
                         .collect_view()
