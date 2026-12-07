@@ -155,7 +155,6 @@ updates:
   - /bazel/sphinx/ext/test
   - /bazel/website
   - /ci
-  - /py/deps
   - /py/deps/docformatter
   - /py/deps/flake8
   - /py/deps/mypy
@@ -166,3 +165,18 @@ updates:
     dependencies:
       patterns:
       - "*"
+
+- package-ecosystem: pip
+  directory: /py/deps
+  schedule:
+    interval: daily
+  groups:
+    dependencies:
+      patterns:
+      - "*"
+  # The Sphinx runner (`envoy.docs.sphinx_runner`) does not work with Sphinx 9, so its bound
+  # (`<9`) is kept, rather than raised.
+  ignore:
+  - dependency-name: sphinx
+    update-types:
+    - version-update:semver-major
