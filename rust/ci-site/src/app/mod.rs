@@ -2,6 +2,7 @@
 
 mod failures;
 mod fetch;
+mod live;
 mod month;
 mod oncall;
 mod runs;
@@ -74,10 +75,12 @@ fn app() -> impl IntoView {
     Day::provide();
     let route = RwSignal::new(current_route());
     ui::open_elsewhere();
+    let newer = RwSignal::new(false);
     let ready = RwSignal::new(false);
     spawn_local(async move {
-        fetch::find_reports().await;
+        fetch::find_reports(stores).await;
         ready.set(true);
+        live::keep_up(stores, newer);
     });
     // The branch whose badges are shown: the one in view, or main.
     let in_view = Memo::new(move |_| match route.get() {
@@ -100,6 +103,7 @@ fn app() -> impl IntoView {
             {move || ui::badges(in_view.get())}
             {ui::search_box(route)}
             {ui::oncall()}
+            {live::newer(newer)}
         </header>
         <main>
             {move || if !ready.get() {
