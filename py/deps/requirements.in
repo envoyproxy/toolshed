@@ -34,7 +34,7 @@ pytest-asyncio>=1.5.0
 python-gnupg<=0.5.7
 pyyaml==6.0.4
 setuptools>=84.2.1
-sphinx>=6.2.0,<9
+sphinx>=9.1,<9.2
 sphinx-copybutton>=0.5.1
 sphinx-rtd-theme>=2.0.0rc2
 sphinx-tabs>=3.5.0

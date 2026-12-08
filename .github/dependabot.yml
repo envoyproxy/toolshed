@@ -174,9 +174,8 @@ updates:
     dependencies:
       patterns:
       - "*"
-  # The Sphinx runner (`envoy.docs.sphinx_runner`) does not work with Sphinx 9, so its bound
-  # (`<9`) is kept, rather than raised.
+  # Sphinx 9.2 requires Python >=3.13, and `/py/deps` is resolved for Python 3.12, so Sphinx
+  # is kept below 9.2.
   ignore:
   - dependency-name: sphinx
-    update-types:
-    - version-update:semver-major
+    versions: [">=9.2"]
