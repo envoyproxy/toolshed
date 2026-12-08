@@ -44,6 +44,8 @@ pub enum Data {
     Badge(String),
     /// Who is on-call.
     Rotation,
+    /// What whoever is on-call has to do.
+    Tasks,
 }
 
 impl Data {
@@ -59,7 +61,11 @@ impl Data {
         if let Some(badge) = json.strip_prefix("stats/badge/") {
             return badge.contains('/').then(|| Data::Badge(badge.into()));
         }
-        (json == "oncall/rotation").then_some(Data::Rotation)
+        match json {
+            "oncall/rotation" => Some(Data::Rotation),
+            "oncall/tasks" => Some(Data::Tasks),
+            _ => None,
+        }
     }
 
     /// Its path under the data.
@@ -69,6 +75,7 @@ impl Data {
             Data::Tests(month) => format!("junit/months/{month}.json"),
             Data::Badge(badge) => format!("stats/badge/{badge}.json"),
             Data::Rotation => "oncall/rotation.json".into(),
+            Data::Tasks => "oncall/tasks.json".into(),
         }
     }
 }
@@ -173,10 +180,11 @@ mod tests {
         assert_eq!(Data::of("junit/months/2026-12.json"), Some(Data::Tests("2026-12".into())));
         assert_eq!(Data::of("stats/badge/release/v1.40/week.json"), Some(Data::Badge("release/v1.40/week".into())));
         assert_eq!(Data::of("oncall/rotation.json"), Some(Data::Rotation));
+        assert_eq!(Data::of("oncall/tasks.json"), Some(Data::Tasks));
         assert_eq!(Data::of("stats/badge/status.json"), None);
         assert_eq!(Data::of("oncall/rotation.ics"), None);
         assert_eq!(Data::of("junit/runs/2026-12-07/1.json"), None);
-        for path in ["stats/month/2026-12.json", "junit/months/2026-12.json", "stats/badge/release/v1.40/week.json", "oncall/rotation.json"] {
+        for path in ["stats/month/2026-12.json", "junit/months/2026-12.json", "stats/badge/release/v1.40/week.json", "oncall/rotation.json", "oncall/tasks.json"] {
             assert_eq!(Data::of(path).unwrap().path(), path);
         }
     }

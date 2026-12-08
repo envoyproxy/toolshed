@@ -363,6 +363,89 @@ h2.failed { color: var(--bad-text); }
 .no-failures { display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--ok-text); }
 .no-failures .tick { font-size: 6em; line-height: 1; }
 .no-failures p { margin: 0.3em 0 0; font-size: 1.2em; font-weight: 600; }
+/* What whoever is on-call has to do, a list at a time: as wide as the page, titles cut short
+   if they are long, and how long each has been always there. */
+/* Who is on-call, then what is shown of it, then, of the tasks, which list, as a step down
+   from what is shown, then the list, each with room of its own. */
+.views.oncall { margin: 1.25em 0 1em; }
+.tasks .tabs { justify-content: center; gap: 0.5em 1.2em; margin: 0 0 1.75em; font-size: 0.9em; }
+/* The title, as it is the link to each, is never squeezed out: the table is as wide as its
+   columns, with their padding, and so much for the title, at least, and scrolls if it must. */
+.tasks-scroll { overflow-x: auto; }
+/* Said to those who do not see it, as it is shown by colour. */
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+table.list.tasks {
+  table-layout: fixed;
+  --title: 15em;
+  min-width: calc(var(--title) + var(--author, 0em) + var(--assignees, 0em) + var(--comments, 0em) + var(--review, 0em) + var(--notes, 0em) + 8.2em);
+}
+table.list.tasks:has(th.author) { --author: 13em; }
+table.list.tasks:has(th.assignees) { --assignees: 15em; }
+table.list.tasks:has(th.comments) { --comments: 7em; }
+table.list.tasks:has(th.review) { --review: 13em; }
+table.list.tasks:has(th.notes) { --notes: 19em; }
+table.list.tasks.deploys:has(th.notes) { --notes: 10em; }
+table.list.tasks.failing:has(th.notes) { --notes: 33em; }
+.tasks .list td, .tasks .list th { padding: 0.4em 1em 0.4em 0; }
+.tasks .list tbody th { font-weight: normal; text-align: left; }
+/* Only the cells of the body are cut short, as the rule under the head is drawn outside its own. */
+.tasks .list tbody .title, .tasks .list tbody .author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tasks .list .author { width: 12em; }
+.tasks .list .assignees { width: 14em; }
+.tasks .list .notes { width: 18em; }
+.tasks .list.deploys .notes { width: 9em; }
+/* What is to be done, as a button, as following it does something. */
+.tasks .action { display: inline-block; padding: 0 0.5em; border: 1px solid var(--line); border-radius: 5px; color: var(--text); line-height: 1.4; white-space: nowrap; }
+.tasks a.action:hover, .tasks a.action:focus-visible { border-color: var(--link); color: var(--link); text-decoration: none; }
+/* Until the code has been looked at, it does nothing, and looks as if it does not. */
+.tasks .action.locked { color: var(--muted); cursor: not-allowed; }
+/* Of what failed, the commit, then what failed of it, which has the rest, as its tests are long:
+   each on a line of its own, cut short if it must be, rather than broken at its slashes. */
+.tasks .list.failing .title { width: 40%; }
+.tasks .list.failing .notes { width: auto; }
+.tasks .list .comments { width: 6em; text-align: right; font-variant-numeric: tabular-nums; }
+.tasks .list .review { width: 12em; }
+.tasks .review.approved { color: var(--ok-text); }
+.tasks .review.changes { color: var(--bad-text); }
+.tasks .review.needed { color: var(--muted); }
+/* How long each has waited, in the shades of the chips, as they say the same: as one which can
+   wait, under a day, then as one which cannot, and more so, in steps. */
+.tasks td.age.waited-0 { background: var(--rate-80); }
+.tasks td.age.waited-1 { background: var(--rate-0); }
+.tasks td.age.waited-2 { background: color-mix(in srgb, var(--bad) 35%, var(--rate-0)); }
+.tasks td.age.waited-3 { background: color-mix(in srgb, var(--bad) 70%, var(--rate-0)); }
+/* What failed, marked, before the first of it, as its list's chip is: red if tests failed, and
+   orange if only else did; as a dot, hung before the first, so all of what failed lines up, and
+   nothing draws a line down the row. */
+.tasks .list.failing td.notes > div { padding-left: 0.85em; }
+.tasks .mark { display: inline-block; width: 0.5em; height: 0.5em; margin: 0 0.35em 0 -0.85em; border-radius: 50%; vertical-align: 0.1em; background: var(--failed); }
+.tasks .mark.tests { --failed: var(--bad); }
+.tasks .mark.other { --failed: var(--cancelled); }
+/* The tests which failed of a job, folded under how many, small, as they are a step down. */
+.tasks .failed-tests { margin-left: 0.9em; font-size: 0.85em; }
+.tasks .failed-tests summary { color: var(--muted); cursor: pointer; }
+.tasks .failed-tests ul { margin: 0.1em 0 0.2em; padding-left: 1em; list-style: none; }
+.tasks .failed-tests li a { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.tasks .list .age { width: 7em; padding: 0.4em 0.6em; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Someone is never split across lines, only one from another. */
+.tasks .list .person { white-space: nowrap; }
+.tasks .list td.assignees .person { display: inline-block; margin-right: 0.6em; }
+@media (max-width: 40em) {
+  /* What can be done of each, as its notes link to, is kept, as it wraps. */
+  .tasks .list .assignees, .tasks .list .comments, .tasks .list .review { display: none; }
+  table.list.tasks { --title: 8em; }
+  table.list.tasks:has(th.assignees) { --assignees: 0em; }
+  table.list.tasks:has(th.comments) { --comments: 0em; }
+  table.list.tasks:has(th.review) { --review: 0em; }
+  table.list.tasks:has(th.author) { --author: 6.6em; }
+  table.list.tasks:has(th.notes) { --notes: 8.6em; }
+  table.list.tasks.deploys:has(th.notes) { --notes: 9.6em; }
+  table.list.tasks.failing:has(th.notes) { --notes: 16em; }
+  .tasks .list .notes { width: 8em; overflow-wrap: anywhere; }
+  .tasks .list .author { width: 6em; }
+  .tasks .list td, .tasks .list th { padding-right: 0.6em; }
+}
+.views a + a { border-left: none; }
 
 /* What made the site, and where it is kept: crusti, in the colours of passing, of some failing, and of failing. */
 footer {

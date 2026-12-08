@@ -98,6 +98,9 @@ oncall:
 oncallmonth:
   route: 'oncall'
   has: '<span style="grid-column: [1-7] / span [1-7]" class="shift now'
+tasks:
+  route: 'oncall?view=tasks&list=unassigned'
+  has: '<a class="tab rate-[0-9][0-9]* current" href="#/oncall?view=tasks&amp;list=unassigned"'
 oncalled:
   route: '2026'
   has: '<div class="badges oncall">\(<!---->\)*<a class="badge rate-none" href="#/oncall"'

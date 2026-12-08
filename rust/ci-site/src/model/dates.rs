@@ -198,9 +198,70 @@ pub fn short_day(day: &str) -> String {
     }
 }
 
+/// The second of a time (`YYYY-MM-DDTHH:MM:SSZ`), counted from 1970-01-01, if it is one, as
+/// GitHub gives them, to the second and in UTC.
+pub fn seconds_of(time: &str) -> Option<i64> {
+    let bytes = time.as_bytes();
+    if bytes.len() != 20 || bytes[10] != b'T' || bytes[13] != b':' || bytes[16] != b':' || bytes[19] != b'Z' {
+        return None;
+    }
+    let day = day_number(&time[..10])?;
+    let part = |at: usize, below: i64| {
+        let text = &time[at..at + 2];
+        text.bytes().all(|b| b.is_ascii_digit()).then(|| text.parse::<i64>().ok()).flatten().filter(|n| *n < below)
+    };
+    Some(day * 86_400 + part(11, 24)? * 3_600 + part(14, 60)? * 60 + part(17, 60)?)
+}
+
+/// The time (`YYYY-MM-DDTHH:MM:SSZ`) of a second, counted from 1970-01-01.
+pub fn time_of(seconds: i64) -> String {
+    let of_day = seconds.rem_euclid(86_400);
+    format!("{}T{:02}:{:02}:{:02}Z", day_numbered(seconds.div_euclid(86_400)), of_day / 3_600, of_day / 60 % 60, of_day % 60)
+}
+
+/// How long something has been, in days and hours, or hours and minutes if it is less than a
+/// day: `3d 4h`, `5h 12m`.
+pub fn age(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3_600 % 24, seconds / 60 % 60);
+    if days > 0 { format!("{days}d {hours}h") } else { format!("{hours}h {minutes}m") }
+}
+
+/// How long it has been from one time (`YYYY-MM-DDTHH:MM:SSZ`) until another, as `age` says it,
+/// or nothing if either is not a time.
+pub fn age_since(since: &str, now: &str) -> String {
+    seconds_of(now).zip(seconds_of(since)).map(|(now, since)| age(now - since)).unwrap_or_default()
+}
+
+/// Whether a day (`YYYY-MM-DD`) is a Monday.
+pub fn is_monday(day: &str) -> bool {
+    // 1970-01-01 was a Thursday.
+    day_number(day).is_some_and(|number| (number + 4).rem_euclid(7) == 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn times_are_counted_in_seconds() {
+        assert_eq!(seconds_of("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(seconds_of("2026-12-07T20:26:05Z"), Some(20_794 * 86_400 + 20 * 3_600 + 26 * 60 + 5));
+        for time in ["1969-12-31T23:59:59Z", "2026-12-07T20:26:05Z", "2028-02-29T00:00:00Z"] {
+            assert_eq!(time_of(seconds_of(time).unwrap()), time);
+        }
+        for not in ["2026-12-07T24:00:00Z", "2026-12-07T20:60:00Z", "2026-12-07 20:26:05Z", "2026-12-07T20:26:05", "2026-12-07T20:26:05.1Z", "2026-02-30T00:00:00Z", "2026-12-07T+1:00:00Z", ""] {
+            assert_eq!(seconds_of(not), None, "{not}");
+        }
+        assert_eq!(age(3 * 86_400 + 4 * 3_600 + 59), "3d 4h");
+        assert_eq!(age(5 * 3_600 + 12 * 60), "5h 12m");
+        assert_eq!(age(-5), "0h 0m");
+        assert_eq!(age_since("2026-12-07T10:00:00Z", "2026-12-08T12:30:00Z"), "1d 2h");
+        assert_eq!(age_since("soon", "2026-12-08T12:30:00Z"), "");
+        assert!(is_monday("2026-12-07"));
+        assert!(!is_monday("2026-12-08"));
+        assert!(!is_monday("soon"));
+    }
 
     #[test]
     fn days_are_numbered() {

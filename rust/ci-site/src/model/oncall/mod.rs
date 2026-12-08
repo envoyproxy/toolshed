@@ -6,6 +6,17 @@
 
 mod edit;
 mod ical;
+mod known;
+mod lists;
+mod reviews;
+mod tasks;
+mod viewed;
+
+pub use known::{Had, Known, Source, known, of_failing, of_reports_at};
+pub use lists::*;
+pub use reviews::{Decision, Review};
+pub use tasks::*;
+pub use viewed::*;
 
 use super::{day_number, day_numbered};
 use serde::{Deserialize, Serialize};

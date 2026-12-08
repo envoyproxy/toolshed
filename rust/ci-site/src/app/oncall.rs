@@ -1,6 +1,6 @@
 //! Who is on-call, and who will be: as a calendar of a month, or as a list of shifts.
 
-use super::fetch::{self, Fetched};
+use super::fetch;
 use super::{day, ui};
 use crate::model::{self, Rotation, Shift, Turn, is_month, month_step, period_name, short_day};
 use crate::route::{self, Route};
@@ -58,12 +58,35 @@ fn headline(turn: Option<Turn>, first: Option<(String, Shift)>) -> impl IntoView
 /// How many hues there are for those in the rotation, which `style.css` has as `hue-1` and on.
 const HUES: usize = 8;
 
-/// Where the calendar of a month is, which is the page itself if it is of this one, or the
-/// list of shifts if it is of none.
-fn href(month: Option<&str>, this: &str) -> String {
-    let view = if month.is_none() { "shifts" } else { "" };
-    let month = month.filter(|month| *month != this).unwrap_or_default();
-    route::with_query(&Route::Oncall.href(), &[("view", view.into()), ("month", month.into())])
+/// What is shown under who is on-call: what they have to do, a calendar of a month, or the list
+/// of shifts.
+#[derive(Clone, PartialEq)]
+enum Showing {
+    Tasks,
+    Calendar(String),
+    Shifts,
+}
+
+impl Showing {
+    /// As the URL asks, of this month (`YYYY-MM`): a calendar of this month unless it says.
+    fn asked(query: &[(String, String)], this: &str) -> Showing {
+        let asked = |name: &str| query.iter().find(|(asked, _)| asked == name).map(|(_, value)| value.as_str());
+        match asked("view") {
+            Some("tasks") => Showing::Tasks,
+            Some("shifts") => Showing::Shifts,
+            _ => Showing::Calendar(asked("month").filter(|month| is_month(month)).unwrap_or(this).to_string()),
+        }
+    }
+
+    /// Where it is, which for the calendar of this month is the page itself.
+    fn href(&self, this: &str) -> String {
+        let (view, month) = match self {
+            Showing::Tasks => ("tasks", ""),
+            Showing::Calendar(month) => ("", if month == this { "" } else { month.as_str() }),
+            Showing::Shifts => ("shifts", ""),
+        };
+        route::with_query(&Route::Oncall.href(), &[("view", view.into()), ("month", month.into())])
+    }
 }
 
 /// A month as a calendar: its weeks, each from a Sunday, with whose days they are under them.
@@ -119,7 +142,7 @@ fn calendar(rotation: &Rotation, month: &str, today: &str) -> AnyView {
     let known_from = rotation.known_from().unwrap_or_default();
     let step = |by: i32| {
         let to = month_step(month, by);
-        (by > 0 || known_from.get(..7).is_some_and(|known| to.as_str() >= known)).then(|| (href(Some(&to), &today[..7]), period_name(&to, None)))
+        (by > 0 || known_from.get(..7).is_some_and(|known| to.as_str() >= known)).then(|| (Showing::Calendar(to.clone()).href(&today[..7]), period_name(&to, None)))
     };
     let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(|name| view! { <span>{name}</span> }).collect_view();
     view! {
@@ -166,50 +189,71 @@ fn shifts(rotation: &Rotation, shown: RwSignal<usize>, today: &str) -> AnyView {
 
 pub fn oncall_page() -> AnyView {
     let shown = RwSignal::new(ui::PAGE);
-    let body = move || {
+    // Which of the tests which failed are unfolded, while the page is.
+    let opened = RwSignal::new(std::collections::BTreeSet::new());
+    // Which pull requests' changes have been looked at, as the site has it.
+    let viewed = super::tasks::viewed_here();
+    // Who is on-call, then what they have to do, then the rotation, as a calendar or a list.
+    let headline_of = move || {
         let fetched = fetch::rotation();
         let Some(rotation) = fetched.loaded() else {
-            let said = match fetched {
-                Fetched::Loading => return ui::fetching("the rotation".into()),
-                Fetched::Missing => "There is no rotation.",
-                Fetched::Unreadable => "The rotation could not be read.",
-                _ => "The rotation could not be fetched. Going to it again tries again.",
+            let Some(said) = model::known(model::Source::Rotation, fetched.had(), true).said() else {
+                return ui::fetching("the rotation".into());
             };
             return view! { <p class="note nothing">{said}</p> }.into_any();
         };
-        let problems = rotation
-            .problems()
+        // That it is as it was, if it could not be had again, or read, when it changed.
+        let old = fetch::unrefreshed(model::Data::Rotation).then(|| model::known(model::Source::Rotation, model::Had::Partial, true).said()).flatten();
+        let problems = old
             .into_iter()
+            .map(String::from)
+            .chain(rotation.problems())
             .map(|problem| view! { <p class="note problem">{problem}</p> })
             .collect_view();
-        let source = rotation.source.clone().filter(|source| model::is_web(source)).map(|source| view! { " It is changed " <a href=source>"where it is kept"</a> "." });
         let today = day();
-        // The month of the calendar, which is this one unless it says, or none for the list of shifts.
-        let query = ui::query();
-        let asked = |name: &str| query.iter().find(|(asked, _)| asked == name).map(|(_, value)| value.as_str());
-        let month = (asked("view") != Some("shifts"))
-            .then(|| asked("month").filter(|month| is_month(month)).unwrap_or(&today[..7]).to_string());
-        let (list_class, calendar_class) = if month.is_some() { ("", "current") } else { ("current", "") };
         view! {
             {problems}
             {headline(rotation.turn(&today), rotation.first(&today))}
-            <nav class="views">
-                <a class=calendar_class href=href(Some(&today[..7]), &today[..7])>"Calendar"</a>
-                <a class=list_class href=href(None, &today[..7])>"Shifts"</a>
-            </nav>
-            {match &month {
-                Some(month) => calendar(rotation, month, &today),
-                None => shifts(rotation, shown, &today),
-            }}
-            <p class="note">
-                "The days are in UTC. The rotation can be subscribed to as "
-                <a href=fetch::data(CALENDAR)>"a calendar"</a> "." {source}
-            </p>
         }
         .into_any()
     };
+    let body = move || {
+        let today = day();
+        let this = &today[..7];
+        let query = ui::query();
+        let showing = Showing::asked(&query, this);
+        let views = [(Showing::Calendar(this.to_string()), "Calendar"), (Showing::Shifts, "Shifts"), (Showing::Tasks, "Tasks")]
+            .into_iter()
+            .map(|(view, name)| {
+                let current = std::mem::discriminant(&view) == std::mem::discriminant(&showing);
+                view! { <a class=if current { "current" } else { "" } href=view.href(this) aria-current=current.then_some("page")>{name}</a> }
+            })
+            .collect_view();
+        let shown_of = |rotation: &Rotation| match &showing {
+            Showing::Tasks => None,
+            Showing::Calendar(month) => Some(calendar(rotation, month, &today)),
+            Showing::Shifts => Some(shifts(rotation, shown, &today)),
+        };
+        let of_rotation = fetch::rotation().loaded().cloned().and_then(|rotation| {
+            let source = rotation.source.clone().filter(|source| model::is_web(source)).map(|source| view! { " It is changed " <a href=source>"where it is kept"</a> "." });
+            shown_of(&rotation).map(|shown| view! {
+                {shown}
+                <p class="note">
+                    "The days are in UTC. The rotation can be subscribed to as "
+                    <a href=fetch::data(CALENDAR)>"a calendar"</a> "." {source}
+                </p>
+            })
+        });
+        let asked = query.iter().find(|(name, _)| name == "list").map(|(_, list)| list.clone());
+        view! {
+            <nav class="views oncall">{views}</nav>
+            {(showing == Showing::Tasks).then(|| super::tasks::tasks(asked, shown, viewed, opened))}
+            {of_rotation}
+        }
+    };
     view! {
         <h1>"On-call maintainer"</h1>
+        {headline_of}
         {body}
     }
     .into_any()

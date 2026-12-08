@@ -1,11 +1,14 @@
 //! The rotation of who is on-call, from the command line: who is, what the site and calendars
-//! read of it, and changing who is in it, as it is kept as YAML.
+//! read of it, and changing who is in it, as it is kept as YAML. And what whoever is on-call has
+//! to do, as `tasks`.
+
+mod tasks;
 
 use crate::model::Rotation;
 use std::path::Path;
 
 pub const USAGE: &str = "\
-Usage: oncall <command> <rotation.yaml> ...
+Usage: oncall <command> ...
 
   who <rotation.yaml> [<YYYY-MM-DD>]
       Who is on-call today, or on a day.
@@ -21,6 +24,25 @@ Usage: oncall <command> <rotation.yaml> ...
   remove <rotation.yaml> <login> [--substitute <login>] [--dirty]
       Remove someone. If their next week is within 8 weeks, a substitute has it instead and
       nobody else's week moves until after it, or else --dirty lets those weeks move.
+  tasks --repo <owner/name> --pulls <json> --issues <json> --deploys <json>
+        --maintainers <file> --out <tasks.json> [--reviews <json>] [<rules>]
+        [--now <YYYY-MM-DDTHH:MM:SSZ>]
+      Write tasks.json, which the site reads, of what is to be done: the pull requests no
+      maintainer is assigned, those whose review is stalled, the issues to triage, and the runs
+      waiting to be approved. Each <json> is as `gh api --paginate` gives it: the open pull
+      requests, the issues to triage, and the runs waiting to be approved. The maintainers are
+      a login a line. The reviews, if they are given, are as `gh api graphql --paginate` gives
+      the number, reviewDecision, comments and reviewThreads (totalCount of each), and
+      latestOpinionatedReviews (state and author's login) of the open pull requests.
+      Of each, only numbers, logins, times and titles are kept. The rules are:
+        --skip-author <login>            Whose pull requests are not waiting, such as bots'.
+                                         It may be given more than once.
+        --waiting-label-prefix <prefix>  Pull requests with a label starting with it are
+                                         waiting on their authors.
+        --owned-label <label>            Pull requests with it need no maintainer.
+        --slo-hours <hours>              How long a review is due in (24),
+        --slo-monday-hours <hours>       and on a Monday (72).
+        --stalled-after-hours <hours>    How long after it is due it is stalled (36).
 ";
 
 /// What is said at the top of the rotation, as it is written.
@@ -134,8 +156,12 @@ fn shifts(rotation: &Rotation, today: &str) -> String {
         .collect()
 }
 
-/// Does what is asked, and gives what is to be said of it.
-pub fn run(args: &[String], today: &str) -> Result<String, String> {
+/// Does what is asked, as of `now` (`YYYY-MM-DDTHH:MM:SSZ`), and gives what is to be said of it.
+pub fn run(args: &[String], now: &str) -> Result<String, String> {
+    if args.first().is_some_and(|command| command == "tasks") {
+        return tasks::run(&args[1..], now);
+    }
+    let today = crate::model::day_of(now).ok_or_else(|| format!("\"{now}\" is not a time"))?;
     let args = Args::parse(args)?;
     let (Some(command), Some(path)) = (args.given.first().copied(), args.given.get(1).copied()) else {
         return Err(USAGE.to_string());
@@ -197,6 +223,7 @@ mod tests {
     use super::*;
 
     const TODAY: &str = "2026-12-09";
+    const NOW: &str = "2026-12-09T12:00:00Z";
 
     /// A rotation as a file of its own, which is removed with what is beside it.
     struct Kept(std::path::PathBuf);
@@ -216,7 +243,7 @@ mod tests {
         fn run(&self, args: &[&str]) -> Result<String, String> {
             let mut all = vec![args[0].to_string(), self.path()];
             all.extend(args[1..].iter().map(|arg| arg.to_string()));
-            run(&all, TODAY)
+            run(&all, NOW)
         }
     }
 
@@ -258,8 +285,8 @@ overrides:
         let out = kept.0.join("out").display().to_string();
         assert_eq!(kept.run(&["publish", &out, "--source", "javascript:alert(1)"]).unwrap_err(), "\"javascript:alert(1)\" is not an https URL");
         assert!(!kept.0.join("out").exists());
-        assert_eq!(run(&[], TODAY).unwrap_err(), USAGE);
-        assert!(run(&["who".into(), "/nowhere/rotation.yaml".into()], TODAY).unwrap_err().contains("could not be read"));
+        assert_eq!(run(&[], NOW).unwrap_err(), USAGE);
+        assert!(run(&["who".into(), "/nowhere/rotation.yaml".into()], NOW).unwrap_err().contains("could not be read"));
     }
 
     #[test]

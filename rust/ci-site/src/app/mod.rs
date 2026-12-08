@@ -7,6 +7,7 @@ mod month;
 mod oncall;
 mod runs;
 mod search;
+mod tasks;
 mod tests;
 mod theme;
 mod ui;
@@ -42,19 +43,27 @@ fn today() -> String {
     String::from(js_sys::Date::new_0().to_iso_string())
 }
 
-/// Today (`YYYY-MM-DD`, UTC), as who is on-call is of it, which is looked at again each
-/// minute, so that a page which is left open is of the day it is.
+/// Today (`YYYY-MM-DD`, UTC), as who is on-call is of it, and the minute
+/// (`YYYY-MM-DDTHH:MM`), as how long what is to be done has waited is, which are looked at again
+/// each minute, so that a page which is left open is of the time it is.
 #[derive(Clone, Copy)]
 struct Day(RwSignal<String>);
+
+#[derive(Clone, Copy)]
+struct Minute(RwSignal<String>);
 
 impl Day {
     fn provide() {
         let day = RwSignal::new(today()[..10].to_string());
+        let minute = RwSignal::new(today()[..16].to_string());
         provide_context(Day(day));
+        provide_context(Minute(minute));
         let look = Closure::<dyn Fn()>::new(move || {
-            let now = today()[..10].to_string();
-            if day.get_untracked() != now {
-                day.set(now);
+            let now = today();
+            for (signal, now) in [(day, &now[..10]), (minute, &now[..16])] {
+                if signal.get_untracked() != now {
+                    signal.set(now.to_string());
+                }
             }
         });
         let _ = window().set_interval_with_callback_and_timeout_and_arguments_0(look.as_ref().unchecked_ref(), 60_000);
@@ -76,6 +85,11 @@ fn day() -> String {
     expect_context::<Day>().0.get()
 }
 
+/// Now, to the minute, to those who are told when it is another minute.
+fn minute() -> String {
+    expect_context::<Minute>().0.get()
+}
+
 fn this_year() -> i32 {
     today().get(..4).and_then(|year| year.parse().ok()).unwrap_or(2026)
 }
@@ -83,6 +97,7 @@ fn this_year() -> i32 {
 fn app() -> impl IntoView {
     let stores = fetch::Stores::provide();
     Day::provide();
+    tasks::provide_viewed();
     let route = RwSignal::new(current_route());
     ui::open_elsewhere();
     let newer = RwSignal::new(false);

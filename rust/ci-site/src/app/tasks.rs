@@ -1,0 +1,406 @@
+//! What whoever is on-call has to do, a list at a time: of what was worked out when the data was
+//! last updated, if it is known, and of what was not green on the default branch lately, from the
+//! reports.
+
+use super::fetch;
+use super::ui;
+use crate::model::{self, Columns, Had, Item, Known, List, Report, Source, VIEWED_KEY, Viewed, chosen, known};
+use crate::route::{self, Route};
+use leptos::prelude::*;
+use std::collections::BTreeSet;
+use wasm_bindgen::JsCast;
+
+/// The default branch, as the site has it elsewhere.
+const BRANCH: &str = "main";
+/// How many hours back what was not green on it is of.
+const FAILING_HOURS: u32 = 24;
+/// Now, to the minute, as the times of what there is to do are, which those who read it are told
+/// of each minute, so that how long each has waited, and what is old, is kept as it is.
+fn now() -> String {
+    format!("{}:00Z", super::minute())
+}
+
+/// The commits of the default branch which were not green lately, once the reports are fetched,
+/// and that some of the reports, or test results, could not be had.
+fn failing(now: &str) -> Option<(List, AnyView)> {
+    let months = model::months_back(now, FAILING_HOURS);
+    let reports = fetch::reports(&months)?;
+    let found: Vec<&Report> = reports.found().into_iter().map(|(_, report)| report).collect();
+    // What the tests said, once it is fetched, which until it is is not known.
+    let tested = fetch::tested(&months);
+    let runs: Option<Vec<&model::TestRun>> = tested.as_ref().map(|tested| tested.runs().collect());
+    let commits = model::not_green_since(&found, BRANCH, now, FAILING_HOURS);
+    // What is known, as the reports, and the test results, were had: those the site lists which
+    // are not there are as those which could not be had.
+    let had = |problems: bool, missing: bool| match (problems, missing) {
+        (true, _) => Had::Failed,
+        (false, true) => Had::Missing,
+        (false, false) => Had::Loaded,
+    };
+    // As are those which changed, but could not be had again, as what is had of them is old.
+    let old = |data: fn(String) -> model::Data| months.iter().any(|month| fetch::unrefreshed(data(month.clone())));
+    // That of now is always expected, listed or not, as what failed lately is in it.
+    let had_report = |month: &str| reports.get(month).is_some() || reports.problems.iter().any(|problem| problem == month);
+    let missing = !model::months_missing(&months, now, had_report, fetch::has_report).is_empty();
+    let of_reports = known(Source::Report, had(!reports.problems.is_empty() || old(model::Data::Month), missing), true);
+    // Nor are those which are old, as they are no longer made.
+    let of_reports = model::of_reports_at(&found, now, of_reports);
+    let of_tests = match &tested {
+        Some(tested) => known(Source::TestResults, had(tested.problems || old(model::Data::Tests), tested.missing), true),
+        None => Known::Waiting,
+    };
+    let (all, said) = model::of_failing(of_reports, of_tests, !commits.is_empty());
+    // Nor until the tests' results are had, if they matter, so that nothing is shown as it may
+    // not be.
+    if all == Known::Waiting {
+        return None;
+    }
+    let list = List::failing(&commits, BRANCH, FAILING_HOURS, runs.as_deref(), all);
+    let problems = said.into_iter().map(|said| view! { <p class="note problem">{said}</p> }).collect_view();
+    Some((list, problems.into_any()))
+}
+
+/// Which pull requests' changes have been looked at, from here, as they are kept in the browser,
+/// if they can be; if they cannot, they are known only until the site is left, as it is had once,
+/// for all of its pages. What other tabs of the site keep is added as they keep it.
+#[derive(Clone, Copy)]
+struct Viewing(RwSignal<Viewed>);
+
+pub fn provide_viewed() {
+    provide_context(Viewing(viewed()));
+}
+
+pub fn viewed_here() -> RwSignal<Viewed> {
+    expect_context::<Viewing>().0
+}
+
+fn viewed() -> RwSignal<Viewed> {
+    let viewed = RwSignal::new(Viewed::of(kept().as_deref()));
+    let listening = window_event_listener(leptos::ev::storage, move |event| {
+        if event.key().as_deref() == Some(VIEWED_KEY) {
+            let theirs = event.new_value();
+            let mut merged = viewed.get_untracked();
+            merged.merge(&Viewed::of(theirs.as_deref()));
+            // As many as are kept, though none is forgotten for not being waiting, as what is
+            // waiting is not known here.
+            merged.reconcile_with(None, "", None);
+            // And kept, as two tabs may have each kept theirs over the other's, so neither is
+            // lost; but not if it is as they kept it, so the tabs do not answer each other
+            // without end.
+            let said = merged.kept();
+            if theirs.as_deref() != Some(said.as_str())
+                && let Some(storage) = super::theme::storage()
+            {
+                let _ = storage.set_item(VIEWED_KEY, &said);
+            }
+            if viewed.with_untracked(|was| *was != merged) {
+                viewed.set(merged);
+            }
+        }
+    });
+    on_cleanup(move || listening.remove());
+    viewed
+}
+
+/// What is kept in the browser of what has been looked at, if anything is.
+fn kept() -> Option<String> {
+    super::theme::storage().and_then(|storage| storage.get_item(VIEWED_KEY).ok().flatten())
+}
+
+/// The time, to the millisecond, as what was looked at is kept as of.
+fn this_instant() -> String {
+    super::today()
+}
+
+/// That the code of what is in a list has been looked at, as is, of what is `waiting` to be, as
+/// of when that was worked out.
+#[derive(Clone)]
+struct Looked {
+    viewed: RwSignal<Viewed>,
+    /// What is waiting, if it is all known, as it is not if GitHub did not give all of it.
+    waiting: Option<Vec<String>>,
+    as_of: String,
+    /// Which of the tests which failed are unfolded, by what they are under, so they stay so as
+    /// the page is drawn again, as it is each minute.
+    opened: RwSignal<BTreeSet<String>>,
+}
+
+impl Looked {
+    /// That it was looked at, just now.
+    fn look(&self, key: &str) {
+        self.keep(Some(key));
+    }
+
+    /// What has been looked at, as it is here and as other tabs have kept it, of only what is
+    /// waiting, and only so many, `newest` among them if it was just looked at; which is kept,
+    /// and shown, if it is not as it was.
+    fn keep(&self, newest: Option<&str>) {
+        let mut viewed = self.viewed.get_untracked();
+        if let Some(key) = newest {
+            viewed.view(key, &this_instant());
+        }
+        let kept = kept();
+        viewed.merge(&Viewed::of(kept.as_deref()));
+        viewed.reconcile_with(self.waiting.as_deref(), &self.as_of, newest);
+        let said = viewed.kept();
+        if kept.as_deref() != Some(said.as_str())
+            && let Some(storage) = super::theme::storage()
+        {
+            let _ = storage.set_item(VIEWED_KEY, &said);
+        }
+        if self.viewed.with_untracked(|was| *was != viewed) {
+            self.viewed.set(viewed);
+        }
+    }
+}
+
+/// A list to choose, with how many are in it.
+fn chip(list: &List, current: bool) -> impl IntoView + use<> {
+    let href = route::with_query(&Route::Oncall.href(), &[("view", "tasks".into()), ("list", list.key.into())]);
+    let class = format!("tab {}{}", list.status.class(), if current { " current" } else { "" });
+    // How it is going is said, not only by its colour, to those who do not see it.
+    view! {
+        <a class=class href=href title=format!("{}: {}", list.name, list.why) aria-current=current.then_some("page")>
+            {format!("{} ({})", list.short, list.count())}
+            <span class="visually-hidden">{format!(": {}", list.why)}</span>
+        </a>
+    }
+}
+
+fn row(item: &Item, columns: Columns, now: &str, looked: &Looked) -> impl IntoView + use<> {
+    // A commit as it is elsewhere, linked to it with GitHub's mark, then its title, or else the
+    // title, linked to what it is, marked as what it is: a pull request, or an issue. Following
+    // it, in this tab or another, is looking at it, if what is to be done of it waits on that.
+    let title = match (&item.sha, item.href.clone()) {
+        (Some(sha), Some(href)) => view! { {ui::sha_link(href, sha)} " " {item.title.clone()} }.into_any(),
+        (None, Some(href)) => {
+            let icon = ui::icon(if item.issue { ui::ISSUE_ICON } else { ui::PULL_ICON });
+            let look = match item.look_first.clone() {
+                Some(model::Look::At(key)) => Some(key),
+                _ => None,
+            };
+            let look = look.map(|key| {
+                let looked = looked.clone();
+                move || looked.look(&key)
+            });
+            let (on_click, on_middle) = (look.clone(), look);
+            view! {
+                <a
+                    href=href
+                    on:click=move |_| on_click.as_ref().map_or((), |look| look())
+                    on:auxclick=move |event: web_sys::MouseEvent| {
+                        // Opened in another tab, by the middle button, not a menu, by the right.
+                        if event.button() == 1 {
+                            on_middle.as_ref().map_or((), |look| look())
+                        }
+                    }
+                >
+                    {icon}
+                    {item.title.clone()}
+                </a>
+            }
+            .into_any()
+        }
+        _ => item.title.clone().into_any(),
+    };
+    let author = columns.author.then(|| view! { <td class="author">{(!item.author.is_empty()).then(|| ui::person(&item.author))}</td> });
+    let assignees = columns.assignees.then(|| view! { <td class="assignees">{item.assignees.iter().map(|login| ui::person(login)).collect_view()}</td> });
+    let notes = columns.notes.then(|| {
+        let notes = item
+            .notes
+            .iter()
+            .enumerate()
+            .map(|(n, note)| {
+                let text = match (note.href.clone(), note.action) {
+                    // Something to do, as a button, which, until what it waits on is done, does
+                    // nothing, and says what is to be done first.
+                    (Some(href), Some(does)) => {
+                        let (item, text, viewed) = (item.clone(), note.text.clone(), looked.viewed);
+                        let button = move || {
+                            let (icon, text) = (ui::icon(ui::PLAY_ICON), text.clone());
+                            if let Some(why) = viewed.with(|viewed| item.locked(viewed)) {
+                                view! {
+                                    <span class="action locked" role="link" aria-disabled="true" title=why>
+                                        {icon}
+                                        {text}
+                                    </span>
+                                }
+                                .into_any()
+                            } else {
+                                view! { <a class="action" href=href.clone() title=does>{icon}{text}</a> }.into_any()
+                            }
+                        };
+                        button.into_any()
+                    }
+                    (Some(href), None) => view! { <a href=href>{note.text.clone()}</a> }.into_any(),
+                    (None, _) => note.text.clone().into_any(),
+                };
+                let aside = note.aside.clone().map(|aside| view! { <span class="muted">" " {aside}</span> });
+                // Marked, before the first, as the chip of its list is, if it failed: red if
+                // tests did, and orange if not, which is said, not only by its colour.
+                let mark = item.failed.filter(|_| n == 0).map(|(status, why)| {
+                    let class = if status == model::Status::Overdue { "mark tests" } else { "mark other" };
+                    view! { <span class=class title=why></span><span class="visually-hidden">{format!("{why}: ")}</span> }
+                });
+                let opened = item.sha.as_ref().map(|sha| (looked.opened, format!("{sha} {} {}", note.text, note.href.as_deref().unwrap_or_default())));
+                view! { <div>{mark}{text}{aside}{failed_tests(note, opened)}</div> }
+            })
+            .collect_view();
+        view! { <td class="notes">{notes}</td> }
+    });
+    let comments = columns.comments.then(|| view! { <td class="comments">{item.comments.map(|n| n.to_string())}</td> });
+    let review = columns.review.then(|| {
+        let review = item.review.clone().map(|review| view! { <span class=format!("review {}", review.class)>{review.text}</span> });
+        view! { <td class="review">{review}</td> }
+    });
+    // How long ago it was, always, shaded by how long it has waited, if it is waiting.
+    let (aged, waited) = item.aged(now);
+    let class = waited.as_ref().map_or_else(|| "age".to_string(), |waited| format!("age {}", waited.class()));
+    let age = view! { <td class=class title=waited.map(|waited| waited.why)>{aged}</td> };
+    // Cut short, if it is long, so it is all here.
+    let full = item.title.clone();
+    view! {
+        <tr>
+            <th scope="row" class="title" title=full>{title}</th>
+            {author}
+            {assignees}
+            {comments}
+            {review}
+            {notes}
+            {age}
+        </tr>
+    }
+}
+
+/// The tests which failed of a job, if any did, folded, as they may be many, under how many:
+/// each linked to its log, or else its page, as is said over it, with the whole of its name,
+/// as it may be cut short, and whether it failed of other commits.
+fn failed_tests(job: &model::Note, opened: Option<(RwSignal<BTreeSet<String>>, String)>) -> Option<impl IntoView + use<>> {
+    let failed = job.failed()?;
+    let open = opened.as_ref().is_some_and(|(opened, key)| opened.with_untracked(|opened| opened.contains(key)));
+    let toggled = move |event: web_sys::Event| {
+        let now = event.target().and_then(|target| target.dyn_into::<web_sys::Element>().ok()).is_some_and(|details| details.has_attribute("open"));
+        if let Some((opened, key)) = &opened {
+            opened.update(|opened| if now { opened.insert(key.clone()); } else { opened.remove(key); });
+        }
+    };
+    let tests = job.tests.iter().map(|test| {
+        let aside = test.aside.clone().map(|aside| view! { <span class="muted">" · " {aside}</span> });
+        view! { <li><a href=test.href.clone() title=test.title.clone()>{test.text.clone()}</a>{aside}</li> }
+    });
+    let more = job.more().map(|more| view! { <li class="muted">{more}</li> });
+    Some(view! {
+        <details class="failed-tests" open=open on:toggle=toggled>
+            <summary>{failed}</summary>
+            <ul>{tests.collect_view()}{more}</ul>
+        </details>
+    })
+}
+
+fn table(list: &List, shown: RwSignal<usize>, now: &str, looked: &Looked) -> AnyView {
+    let count = list.items.len();
+    if count == 0 {
+        return view! { <p class="note">{list.empty()}</p> }.into_any();
+    }
+    let columns = list.columns();
+    let head = |shown: bool, class: &'static str, name: &'static str| shown.then(|| view! { <th scope="col" class=class>{name}</th> });
+    let rows = list.items.iter().take(shown.get()).map(|item| row(item, columns, now, looked)).collect_view();
+    view! {
+        <div class="tasks-scroll">
+        <table class=format!("list tasks {}", list.key)>
+            <thead>
+                <tr>
+                    <th scope="col" class="title">{list.each}</th>
+                    {head(columns.author, "author", "By")}
+                    {head(columns.assignees, "assignees", "Assigned")}
+                    {head(columns.comments, "comments", "Comments")}
+                    {head(columns.review, "review", "Review")}
+                    {head(columns.notes, "notes", list.notes)}
+                    <th scope="col" class="age" title=list.since>"Age"</th>
+                </tr>
+            </thead>
+            <tbody>{rows}</tbody>
+        </table>
+        </div>
+        {(count > shown.get()).then(|| ui::more(shown, count))}
+    }
+    .into_any()
+}
+
+/// What there is to do, as lists to choose from, and the one which is chosen: the one `asked`
+/// for, or else the first which has anything in it.
+pub fn tasks(asked: Option<String>, shown: RwSignal<usize>, viewed: RwSignal<Viewed>, opened: RwSignal<BTreeSet<String>>) -> AnyView {
+    let now = now();
+    let fetched = fetch::tasks();
+    // That the lists of what is waiting could not be had, or are not there, or are not what was
+    // written, rather than that there is nothing in them; and, until they are had, nothing,
+    // rather than only some.
+    let tasks = fetched.loaded().cloned();
+    let had = match tasks.as_ref().map(|tasks| tasks.had()) {
+        // As they were, as they could not be had again, or read, when they changed.
+        Some(model::Had::Loaded) if fetch::unrefreshed(model::Data::Tasks) => model::Had::Partial,
+        Some(had) => had,
+        None => fetched.had(),
+    };
+    let of_tasks = known(Source::Tasks, had, true);
+    if of_tasks == Known::Waiting {
+        return ui::fetching("tasks".into());
+    }
+    // What is had of them, if anything, as is, or as it was, which none of is shown as clear.
+    let tasks = tasks.filter(|_| matches!(of_tasks, Known::Complete | Known::Partial(_)));
+    let unknown = of_tasks.said().map(|said| view! { <p class="note problem">{said}</p> });
+    // And that GitHub did not give all of them, when they were made.
+    let partly = tasks.as_ref().map(|tasks| tasks.partly().into_iter().chain(tasks.reviews_said()).collect::<Vec<_>>()).unwrap_or_default();
+    let partly = partly.into_iter().map(|said| view! { <p class="note problem">{said}</p> }).collect_view();
+    // That they are old, as whatever updates them has stopped, so what is in them may be done.
+    let old = |tasks: &&std::sync::Arc<model::Tasks>| tasks.stale(&now);
+    let stale = tasks.as_ref().filter(old).map(|tasks| {
+        let age = model::age_since(&tasks.generated, &now);
+        view! { <p class="note problem">{format!("The task lists were last updated {age} ago, so some of what they list may already be done.")}</p> }
+    });
+    let as_of = tasks.as_ref().map(|tasks| tasks.generated.clone()).unwrap_or_default();
+    // Each list, even if what is in them is not known, as that is said of each.
+    // What is waiting to be approved is all known only if GitHub gave all of it.
+    let all_waiting = tasks.as_ref().is_some_and(|tasks| !tasks.partial.iter().any(|key| key == "deploys"));
+    let mut lists = match (tasks, of_tasks.said()) {
+        // None empty of which is clear if they are old, as is said above them, with how old.
+        (Some(tasks), _) => model::as_known(tasks.lists(&now), tasks.known_at(&now, of_tasks)),
+        (None, said) => model::Tasks::unknown(&now, said.unwrap_or_default()),
+    };
+    // What has been looked at is kept of only what is waiting, as it is now, whenever it is had,
+    // and never as of lists which could not be, lest all that was looked at be forgotten.
+    let deploys = lists.iter().find(|list| list.key == "deploys" && !list.unknown);
+    let waiting = deploys.map(List::to_look_at).filter(|_| all_waiting);
+    let looked = Looked { viewed, waiting, as_of, opened };
+    if deploys.is_some() {
+        looked.keep(None);
+    }
+    // Nor until what failed is known, so that its chip is not left out, as if it were clear.
+    let Some((failing, problems)) = failing(&now) else {
+        return ui::fetching("tasks".into());
+    };
+    lists.push(failing);
+    let Some(list) = lists.get(chosen(&lists, asked.as_deref())) else {
+        return ui::fetching("tasks".into());
+    };
+    let chips = lists.iter().map(|each| chip(each, each.key == list.key)).collect_view();
+    view! {
+        <section class="tasks">
+            // Whichever list is shown, as the counts of all of them are: that the lists could not
+            // be had, or are old, and that what failed may be more than is shown, if some of the
+            // reports could not be had.
+            {unknown}
+            {partly}
+            {stale}
+            {problems}
+            <nav class="tabs">{chips}</nav>
+            <h2>{list.name.clone()}</h2>
+            <p class="list-title">
+                {list.about.clone()}
+                {list.heed.map(|heed| view! { " " <strong>{heed}</strong> })}
+            </p>
+            {table(list, shown, &now, &looked)}
+        </section>
+    }
+    .into_any()
+}

@@ -1,6 +1,6 @@
 //! Commits, and how the runs of their workflows went.
 
-use super::{Commit, Failure, failure_of};
+use super::{Commit, Failure, Report, day_of, failure_of, seconds_of, time_of};
 
 /// How a workflow went for a commit: how its latest run concluded, which run that was, if it is
 /// known, and how many times it ran.
@@ -147,6 +147,44 @@ pub fn workflows_of(commits: &[&Commit]) -> Vec<String> {
     names
 }
 
+/// The months whose reports have the commits of the `hours` before `now` (`YYYY-MM-DDTHH:MM:SSZ`):
+/// its own, and the one before, if those hours began in it.
+pub fn months_back(now: &str, hours: u32) -> Vec<String> {
+    let Some(at) = seconds_of(now) else { return Vec::new() };
+    let mut months: Vec<String> =
+        [time_of(at - i64::from(hours) * 3_600), time_of(at)].iter().filter_map(|time| day_of(time)).map(|day| day[..7].to_string()).collect();
+    months.dedup();
+    months
+}
+
+/// Of `months`, those whose reports were not `had`, as they should be: those which are `listed`,
+/// and that of `now`, whether it is or not, as what failed lately is in it; though not one which
+/// could not be had, `failed`, as that is said otherwise.
+pub fn months_missing<'a>(months: &'a [String], now: &str, had: impl Fn(&str) -> bool, listed: impl Fn(&str) -> bool) -> Vec<&'a str> {
+    let current = day_of(now).map(|day| day[..7].to_string());
+    months.iter().map(String::as_str).filter(|month| !had(month) && (listed(month) || current.as_deref() == Some(*month))).collect()
+}
+
+/// The commits of a branch which were not green, as the reports count them, of the `hours`
+/// before `now` (`YYYY-MM-DDTHH:MM:SSZ`), the newest first, each with the report it is in.
+pub fn not_green_since<'a>(reports: &[&'a Report], branch: &str, now: &str, hours: u32) -> Vec<(&'a Report, &'a Commit)> {
+    let Some(since) = seconds_of(now).map(|now| now - i64::from(hours) * 3_600) else { return Vec::new() };
+    let mut found: Vec<(&Report, &Commit)> = reports
+        .iter()
+        .filter_map(|report| Some((*report, report.branches.get(branch)?)))
+        .flat_map(|(report, branch)| branch.history.iter().map(move |commit| (report, commit)))
+        .filter(|(_, commit)| seconds_of(&commit.date).is_some_and(|date| date >= since))
+        .collect();
+    // As a commit may be in the reports of two months, if they overlap, of which the one made
+    // last is kept, as it has the most of what ran of it; and only then whether it was green, so
+    // that it was not, in an older report, is not kept if it was in the newer.
+    found.sort_by(|(r, a), (s, b)| b.date.cmp(&a.date).then_with(|| s.generated.cmp(&r.generated)));
+    let mut seen = std::collections::BTreeSet::new();
+    found.retain(|(_, commit)| seen.insert(commit.sha.clone()));
+    found.retain(|(_, commit)| commit.not_green(None));
+    found
+}
+
 /// Which commits are listed, by how they went: all, those which were not green, or those which
 /// were, of all workflows or of one.
 pub fn status_matches(commit: &Commit, status: &str, workflow: Option<&str>) -> bool {
@@ -174,6 +212,51 @@ mod tests {
                 .collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn what_was_not_green_lately() {
+        let history = |commits: &str| report(&format!(r#"{{"repo": "envoyproxy/envoy", "branches": {{"main": {{"history": [{commits}]}},
+            "release/v1.40": {{"history": [{{"sha": "rel", "date": "2026-12-01T10:00:00Z", "checks": {{"A": ["failure"]}}}}]}}}}}}"#));
+        let november = history(
+            r#"{"sha": "old", "date": "2026-11-30T11:59:59Z", "checks": {"A": ["failure"]}},
+               {"sha": "late", "date": "2026-11-30T20:00:00Z", "checks": {"A": ["success"], "B": ["cancelled", "success"]}}"#,
+        );
+        let december = history(
+            r#"{"sha": "new", "date": "2026-12-01T09:00:00Z", "checks": {"A": ["failure"]}},
+               {"sha": "green", "date": "2026-12-01T10:00:00Z", "checks": {"A": ["success"]}},
+               {"sha": "late", "date": "2026-11-30T20:00:00Z", "checks": {"A": ["success"], "B": ["cancelled", "success"]}},
+               {"sha": "odd", "date": "soon", "checks": {"A": ["failure"]}}"#,
+        );
+        let now = "2026-12-01T12:00:00Z";
+        assert_eq!(months_back(now, 24), vec!["2026-11", "2026-12"]);
+        assert_eq!(months_back("2026-12-02T12:00:00Z", 24), vec!["2026-12"]);
+        assert!(months_back("now", 24).is_empty());
+        let found = not_green_since(&[&november, &december], "main", now, 24);
+        assert_eq!(found.iter().map(|(_, c)| c.sha.as_str()).collect::<Vec<_>>(), vec!["new", "late"]);
+        assert_eq!(found[0].0.github().commit("new"), "https://github.com/envoyproxy/envoy/commit/new");
+        assert!(not_green_since(&[&december], "other", now, 24).is_empty());
+        assert!(not_green_since(&[&december], "main", "now", 24).is_empty());
+        // Of a commit in both, that of the report made last, whichever is first.
+        let late = |found: &[(&Report, &Commit)]| found.iter().find(|(_, c)| c.sha == "late").map(|(r, _)| r.generated.clone());
+        let (november, december) = (Report { generated: "2026-12-01T00:10:00Z".into(), ..november }, Report { generated: "2026-12-01T11:00:00Z".into(), ..december });
+        assert_eq!(late(&not_green_since(&[&november, &december], "main", now, 24)).as_deref(), Some("2026-12-01T11:00:00Z"));
+        assert_eq!(late(&not_green_since(&[&december, &november], "main", now, 24)).as_deref(), Some("2026-12-01T11:00:00Z"));
+        // Nor is one which failed, as the older says, if the newer says it is green.
+        let older = Report { generated: "2026-12-01T00:10:00Z".into(), ..history(r#"{"sha": "fixed", "date": "2026-12-01T09:30:00Z", "checks": {"A": ["failure"]}}"#) };
+        let newer = Report { generated: "2026-12-01T11:00:00Z".into(), ..history(r#"{"sha": "fixed", "date": "2026-12-01T09:30:00Z", "checks": {"A": ["success"]}}"#) };
+        assert!(not_green_since(&[&older, &newer], "main", now, 24).is_empty());
+        assert!(not_green_since(&[&newer, &older], "main", now, 24).is_empty());
+    }
+
+    #[test]
+    fn the_report_of_now_is_always_expected() {
+        let months = months_back("2026-12-01T12:00:00Z", 24);
+        let none = |_: &str| false;
+        // That of now, even if it is not listed; that before, only if it is.
+        assert_eq!(months_missing(&months, "2026-12-01T12:00:00Z", none, none), vec!["2026-12"]);
+        assert_eq!(months_missing(&months, "2026-12-01T12:00:00Z", none, |_| true), vec!["2026-11", "2026-12"]);
+        assert!(months_missing(&months, "2026-12-01T12:00:00Z", |_| true, |_| true).is_empty());
     }
 
     #[test]
