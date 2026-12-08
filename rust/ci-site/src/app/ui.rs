@@ -45,9 +45,22 @@ pub fn svg(class: &'static str, svg: String) -> impl IntoView {
     view! { <div class=class inner_html=svg></div> }
 }
 
+/// What a link to GitHub is to, or does, as it is marked, from GitHub's Octicons: Copyright (c)
+/// GitHub Inc., MIT licensed, as `git-pull-request`, `issue-opened` and `play` (now
+/// `triangle-circle`) are, of the same size as its mark.
+pub const PULL_ICON: &str = r#"<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z"/></svg>"#;
+pub const ISSUE_ICON: &str = r#"<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z"/><path fill="currentColor" d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Z"/></svg>"#;
+
+pub const PLAY_ICON: &str = r#"<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm4.879-2.773 4.264 2.559a.25.25 0 0 1 0 .428l-4.264 2.559A.25.25 0 0 1 6 10.559V5.442a.25.25 0 0 1 .379-.215Z"/></svg>"#;
+
+/// An icon, of those above, before what it marks, as GitHub's mark is.
+pub fn icon(svg: &'static str) -> impl IntoView + use<> {
+    view! { <span class="github" inner_html=svg></span> }
+}
+
 /// A link to GitHub, with its mark.
 pub fn github_link(class: &'static str, href: String, title: &'static str, text: String) -> impl IntoView + use<> {
-    view! { <a class=class href=href title=title><span class="github" inner_html=GITHUB_MARK></span>{text}</a> }
+    view! { <a class=class href=href title=title>{icon(GITHUB_MARK)}{text}</a> }
 }
 
 /// Someone's picture, as GitHub has it for their login, which it is asked for by nothing else.

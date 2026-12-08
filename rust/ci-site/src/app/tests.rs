@@ -24,6 +24,7 @@ pub fn test_failures(title: &'static str, failures: &[TestFailure]) -> impl Into
                 <li>
                     {test_link(&f.target)}
                     <span class="muted">{format!(" ({}{}){cases}", f.job, shards(f))}</span>
+                    {f.log.clone().map(|log| view! { " " <a href=log title="Test log">"log"</a> })}
                     {(!f.message.is_empty()).then(|| view! { <div class="message">{f.message.clone()}</div> })}
                 </li>
             }
@@ -36,7 +37,7 @@ fn fetching() -> AnyView {
     ui::fetching("the test results".into())
 }
 
-fn problem(tested: &fetch::Tested) -> Option<impl IntoView + use<>> {
+pub(super) fn problem(tested: &fetch::Tested) -> Option<impl IntoView + use<>> {
     tested.problems.then(|| view! { <p class="note problem">"Some of the test results could not be fetched or read."</p> })
 }
 

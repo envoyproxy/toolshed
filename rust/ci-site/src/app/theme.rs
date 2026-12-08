@@ -57,7 +57,8 @@ impl Theme {
     }
 }
 
-fn storage() -> Option<web_sys::Storage> {
+/// Where what is chosen in the browser is kept, if it can be.
+pub(super) fn storage() -> Option<web_sys::Storage> {
     window().local_storage().ok().flatten()
 }
 

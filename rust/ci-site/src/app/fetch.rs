@@ -1,12 +1,13 @@
 //! Fetching what the pages are of, from where `config` says that it is: the reports of months,
-//! the test results of months, the badges of branches, who is on-call, and what is kept of commits.
+//! the test results of months, the badges of branches, who is on-call and what they have to do,
+//! and what is kept of commits.
 //!
 //! What there is none of, or could not be read, is not fetched again. What could not be fetched
 //! at all is, the next time a page is gone to, as that may have been the network.
 
 use super::{this_year, today, window};
 use crate::config::{Config, Where};
-use crate::model::{self, Badge, Data, Manifest, Report, Rotation, TestMonth};
+use crate::model::{self, Badge, Data, Manifest, Report, Rotation, Tasks, TestMonth};
 use crate::route;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -25,6 +26,8 @@ const TEST_MONTHS: &str = "junit/months/";
 const BADGES: &str = "stats/badge/";
 /// Where the rotation of who is on-call is.
 const ROTATION: &str = "oncall/rotation.json";
+/// Where what whoever is on-call has to do is.
+const TASKS: &str = "oncall/tasks.json";
 /// What says what there is under the data, as it is updated.
 const MANIFEST: &str = "manifest.json";
 
@@ -68,6 +71,17 @@ impl<T> Fetched<T> {
     pub fn is_problem(&self) -> bool {
         matches!(self, Fetched::Unreadable | Fetched::Failed)
     }
+
+    /// How it was had, as what is known of it is.
+    pub fn had(&self) -> model::Had {
+        match self {
+            Fetched::Loading => model::Had::Loading,
+            Fetched::Missing => model::Had::Missing,
+            Fetched::Unreadable => model::Had::Unreadable,
+            Fetched::Failed => model::Had::Failed,
+            Fetched::Loaded(_) => model::Had::Loaded,
+        }
+    }
 }
 
 /// What has been fetched of a kind, by what it is of, which the pages share. Each is a signal of
@@ -88,9 +102,13 @@ pub struct Stores {
     pub tests: Store<TestMonth>,
     pub badges: Store<Badge>,
     pub rotations: Store<Rotation>,
+    pub tasks: Store<Tasks>,
     pub listings: Store<Listing>,
     /// The months there are reports of, once they are found, if they could be.
     pub known: RwSignal<Option<BTreeSet<String>>>,
+    /// What could not be fetched again, or read, when it changed, by its path, so that what is
+    /// still had of it, as it was before, is not taken as it is now.
+    pub unrefreshed: RwSignal<BTreeSet<String>>,
 }
 
 impl Stores {
@@ -100,8 +118,10 @@ impl Stores {
             tests: RwSignal::new(HashMap::new()),
             badges: RwSignal::new(HashMap::new()),
             rotations: RwSignal::new(HashMap::new()),
+            tasks: RwSignal::new(HashMap::new()),
             listings: RwSignal::new(HashMap::new()),
             known: RwSignal::new(None),
+            unrefreshed: RwSignal::new(BTreeSet::new()),
         };
         provide_context(stores);
         stores
@@ -121,6 +141,7 @@ impl Stores {
         forget(self.tests);
         forget(self.badges);
         forget(self.rotations);
+        forget(self.tasks);
         forget(self.listings);
     }
 }
@@ -187,7 +208,7 @@ enum Reload {
 /// Fetches again something which is in its store, as it changed, and puts it there in place of
 /// what was, once it is there, so that what is shown of it is not gone meanwhile. Until it is, the
 /// file it is from is kept as stale, to be tried again.
-fn reload<T>(store: Store<T>, key: String, url: String, path: String) -> Reload
+fn reload<T>(store: Store<T>, unrefreshed: RwSignal<BTreeSet<String>>, key: String, url: String, path: String) -> Reload
 where
     T: DeserializeOwned + Send + Sync + 'static,
 {
@@ -200,6 +221,16 @@ where
         let done = matches!(state, Fetched::Loaded(_) | Fetched::Missing);
         if done {
             entry.set(state);
+        }
+        // That what is had of it is as it was, not as it is, until it is had again.
+        if unrefreshed.with_untracked(|u| u.contains(&path)) == done {
+            unrefreshed.update(|u| {
+                if done {
+                    u.remove(&path);
+                } else {
+                    u.insert(path.clone());
+                }
+            });
         }
         STALE.with(|stale| {
             let mut stale = stale.borrow_mut();
@@ -273,6 +304,7 @@ pub fn reconcile(stores: Stores, manifest: &Manifest) {
         held(stores.tests, Data::Tests),
         held(stores.badges, Data::Badge),
         held(stores.rotations, |_| Data::Rotation),
+        held(stores.tasks, |_| Data::Tasks),
     ];
     STALE.with(|stale| {
         let mut stale = stale.borrow_mut();
@@ -290,10 +322,11 @@ pub fn refresh(stores: Stores) {
     for path in paths {
         let url = data(&route::encode(&path, false));
         let reload = match Data::of(&path) {
-            Some(Data::Month(month)) => reload(stores.months, month, url, path.clone()),
-            Some(Data::Tests(month)) => reload(stores.tests, month, url, path.clone()),
-            Some(Data::Badge(badge)) => reload(stores.badges, badge, url, path.clone()),
-            Some(Data::Rotation) => reload(stores.rotations, String::new(), url, path.clone()),
+            Some(Data::Month(month)) => reload(stores.months, stores.unrefreshed, month, url, path.clone()),
+            Some(Data::Tests(month)) => reload(stores.tests, stores.unrefreshed, month, url, path.clone()),
+            Some(Data::Badge(badge)) => reload(stores.badges, stores.unrefreshed, badge, url, path.clone()),
+            Some(Data::Rotation) => reload(stores.rotations, stores.unrefreshed, String::new(), url, path.clone()),
+            Some(Data::Tasks) => reload(stores.tasks, stores.unrefreshed, String::new(), url, path.clone()),
             None => Reload::NotHeld,
         };
         STALE.with(|stale| {
@@ -357,8 +390,9 @@ pub fn reports(months: &[String]) -> Option<Reports> {
 /// The test results of some months, once all of them are fetched, of those there are.
 pub struct Tested {
     pub months: Vec<Arc<TestMonth>>,
-    /// Whether those of some months could not be had.
+    /// Whether those of some months could not be had, or are not there.
     pub problems: bool,
+    pub missing: bool,
 }
 
 impl Tested {
@@ -372,11 +406,14 @@ pub fn tested(months: &[String]) -> Option<Tested> {
     for month in months {
         load(tests, month, data(&format!("{TEST_MONTHS}{month}.json")));
     }
-    let mut found = Tested { months: Vec::new(), problems: false };
+    let mut found = Tested { months: Vec::new(), problems: false, missing: false };
     for month in months {
         match read(tests, month) {
             Fetched::Loading => return None,
             Fetched::Loaded(tests) => found.months.push(tests),
+            // Not there, as it need not be, if there is no report of its month either, as then
+            // nothing of it is listed as having failed.
+            Fetched::Missing => found.missing |= has_report(month),
             fetched => found.problems |= fetched.is_problem(),
         }
     }
@@ -396,6 +433,20 @@ pub fn rotation() -> Fetched<Rotation> {
     let rotations = stores().rotations;
     load(rotations, "", data(ROTATION));
     read(rotations, "")
+}
+
+/// What whoever is on-call has to do, of which there is one.
+/// Whether what is had of something is as it was before it changed, as it could not be fetched
+/// again, or read, since; which whoever reads it is told of when it changes.
+pub fn unrefreshed(data: Data) -> bool {
+    let path = data.path();
+    stores().unrefreshed.with(|u| u.contains(&path))
+}
+
+pub fn tasks() -> Fetched<Tasks> {
+    let tasks = stores().tasks;
+    load(tasks, "", data(TASKS));
+    read(tasks, "")
 }
 
 /// What the bucket has under a prefix, as its API lists it.

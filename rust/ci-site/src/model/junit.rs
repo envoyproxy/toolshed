@@ -51,6 +51,25 @@ pub struct TestFailure {
     pub failed_shards: u32,
     pub cases: Vec<String>,
     pub message: String,
+    /// Where the log of its run is, if it is known, and an `https://` URL: anything else is
+    /// dropped, as it is not followed.
+    #[serde(deserialize_with = "https_url")]
+    pub log: Option<String>,
+}
+
+/// An `https://` URL, of something, if that is what it is, as anything else is not linked to;
+/// nor is it a reason that the rest cannot be read.
+fn https_url<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_str().filter(|url| is_https(url)).map(String::from))
+}
+
+/// Whether it is an `https://` URL, of somewhere, with nothing in it which is not printable.
+fn is_https(url: &str) -> bool {
+    url.strip_prefix("https://").is_some_and(|rest| {
+        let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        !host.is_empty() && rest.chars().all(|c| c.is_ascii_graphic())
+    })
 }
 
 /// A link to GitHub, if that is what it is, as links from the data are only followed there.
@@ -185,6 +204,34 @@ pub fn shards(failure: &TestFailure) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_https_logs_are_kept() {
+        let log = |log: &str| -> Option<String> {
+            let failure: TestFailure = serde_json::from_str(&format!(r#"{{"target": "//test:a", "log": {log}}}"#)).unwrap();
+            assert_eq!(failure.target, "//test:a");
+            failure.log
+        };
+        assert_eq!(log(r#""https://logs.example/invocation/1?x=y#z""#).as_deref(), Some("https://logs.example/invocation/1?x=y#z"));
+        for dropped in [
+            r#""http://logs.example/1""#,
+            r#""javascript:alert(1)""#,
+            r#""HTTPS://logs.example/1""#,
+            r#""https://""#,
+            r#""https:///path""#,
+            r#""https://logs.example/a b""#,
+            r#""//logs.example/1""#,
+            r#""/relative""#,
+            "\"\"",
+            "null",
+            "1",
+            "[]",
+        ] {
+            assert_eq!(log(dropped), None, "{dropped}");
+        }
+        let none: TestFailure = serde_json::from_str(r#"{"target": "//test:a"}"#).unwrap();
+        assert_eq!(none.log, None);
+    }
 
     #[test]
     fn tests_are_found_by_commit() {
