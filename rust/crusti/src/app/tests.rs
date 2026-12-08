@@ -14,6 +14,11 @@ pub fn test_link(target: &str) -> impl IntoView + use<> {
     view! { <a href=href><code>{target.to_string()}</code></a> }
 }
 
+/// Where why it failed can be read, if that is known.
+fn log_link(failure: &TestFailure) -> Option<impl IntoView + use<>> {
+    failure.log.clone().map(|log| view! { " " <a href=log title="Test log">"log"</a> })
+}
+
 /// The targets which failed, with the jobs, cases and messages they did in.
 pub fn test_failures(title: &'static str, failures: &[TestFailure]) -> impl IntoView + use<> {
     let items = failures
@@ -24,7 +29,7 @@ pub fn test_failures(title: &'static str, failures: &[TestFailure]) -> impl Into
                 <li>
                     {test_link(&f.target)}
                     <span class="muted">{format!(" ({}{}){cases}", f.job, shards(f))}</span>
-                    {f.log.clone().map(|log| view! { " " <a href=log title="Test log">"log"</a> })}
+                    {log_link(f)}
                     {(!f.message.is_empty()).then(|| view! { <div class="message">{f.message.clone()}</div> })}
                 </li>
             }
@@ -186,7 +191,10 @@ pub fn test_page(target: String) -> AnyView {
                         <td>{run.branch.clone()}</td>
                         <td>{format!("{} · {}{}", run.workflow, failure.job, shards(failure))}</td>
                         <td>{run.commit_url().map(|href| ui::sha_link(href, &run.sha))}</td>
-                        <td>{run.run_url().map(|href| ui::run_link(href.to_string()))}</td>
+                        <td>
+                            {run.run_url().map(|href| ui::run_link(href.to_string()))}
+                            {log_link(failure)}
+                        </td>
                         <td class="cases"><span class="muted">{failure.cases.join(", ")}</span>{message}</td>
                     </tr>
                 }
