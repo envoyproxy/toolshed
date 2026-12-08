@@ -169,37 +169,48 @@ fn chip(list: &List, current: bool) -> impl IntoView + use<> {
 
 fn row(item: &Item, columns: Columns, now: &str, looked: &Looked) -> impl IntoView + use<> {
     // A commit as it is elsewhere, linked to it with GitHub's mark, then its title, or else the
-    // title, linked to what it is, marked as what it is: a pull request, or an issue. Following
-    // it, in this tab or another, is looking at it, if what is to be done of it waits on that.
+    // title, linked to what it is, marked as what it is: a pull request, or an issue; then its
+    // changes, if they are linked to apart from it. Following that, in this tab or another, is
+    // looking at them, if what is to be done of it waits on that.
+    let named = format!("Changes of {}", item.title);
+    let changes = item.changes.clone().map(|href| {
+        let look = match item.look_first.clone() {
+            Some(model::Look::At(key)) => Some(key),
+            _ => None,
+        };
+        let look = look.map(|key| {
+            let looked = looked.clone();
+            move || looked.look(&key)
+        });
+        let (on_click, on_middle) = (look.clone(), look);
+        view! {
+            <a
+                class="changes"
+                href=href
+                title=named.clone()
+                aria-label=named
+                on:click=move |_| on_click.as_ref().map_or((), |look| look())
+                on:auxclick=move |event: web_sys::MouseEvent| {
+                    // Opened in another tab, by the middle button, not a menu, by the right.
+                    if event.button() == 1 {
+                        on_middle.as_ref().map_or((), |look| look())
+                    }
+                }
+            >
+                "(changes)"
+            </a>
+        }
+    });
     let title = match (&item.sha, item.href.clone()) {
         (Some(sha), Some(href)) => view! { {ui::sha_link(href, sha)} " " {item.title.clone()} }.into_any(),
         (None, Some(href)) => {
             let icon = ui::icon(if item.issue { ui::ISSUE_ICON } else { ui::PULL_ICON });
-            let look = match item.look_first.clone() {
-                Some(model::Look::At(key)) => Some(key),
-                _ => None,
-            };
-            let look = look.map(|key| {
-                let looked = looked.clone();
-                move || looked.look(&key)
-            });
-            let (on_click, on_middle) = (look.clone(), look);
-            view! {
-                <a
-                    href=href
-                    on:click=move |_| on_click.as_ref().map_or((), |look| look())
-                    on:auxclick=move |event: web_sys::MouseEvent| {
-                        // Opened in another tab, by the middle button, not a menu, by the right.
-                        if event.button() == 1 {
-                            on_middle.as_ref().map_or((), |look| look())
-                        }
-                    }
-                >
-                    {icon}
-                    {item.title.clone()}
-                </a>
+            let title = view! { <a href=href>{icon}{item.title.clone()}</a> };
+            // Its changes kept in view as a long title is cut short.
+            match changes {
+                Some(changes) => view! { <span class="with-changes">{title}{changes}</span> }.into_any(),
+                None => title.into_any(),
             }
-            .into_any()
         }
         _ => item.title.clone().into_any(),
     };

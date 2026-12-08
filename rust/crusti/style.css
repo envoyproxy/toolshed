@@ -390,6 +390,9 @@ table.list.tasks.failing:has(th.notes) { --notes: 33em; }
 .tasks .list tbody th { font-weight: normal; text-align: left; }
 /* Only the cells of the body are cut short, as the rule under the head is drawn outside its own. */
 .tasks .list tbody .title, .tasks .list tbody .author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tasks .with-changes { display: flex; gap: 0.4em; min-width: 0; }
+.tasks .with-changes > a:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tasks a.changes { flex: none; }
 .tasks .list .author { width: 12em; }
 .tasks .list .assignees { width: 14em; }
 .tasks .list .notes { width: 18em; }

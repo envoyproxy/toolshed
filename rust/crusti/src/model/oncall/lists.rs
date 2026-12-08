@@ -153,9 +153,12 @@ pub struct Item {
     pub issue: bool,
     /// Of a commit which failed, how, as the chip of its list says, and as it is said.
     pub failed: Option<(Status, &'static str)>,
+    /// Where its changes are, if they are linked to apart from it, as a pull request's are, whose
+    /// CI is to be approved.
+    pub changes: Option<String>,
     /// If what is to be done of it waits on its code being looked at, as approving its CI does:
-    /// what it is kept as having been looked at as, its link being to its changes as of the
-    /// commit to approve, and following it looking; or, if what that commit is, or what it is to
+    /// what it is kept as having been looked at as, its changes being linked to as of the commit
+    /// to approve, and following that link looking; or, if what that commit is, or what it is to
     /// be merged into, is not known, so its changes cannot be shown as of it, nothing, and what
     /// is to be done is not to be done from here.
     pub look_first: Option<Look>,
@@ -194,7 +197,7 @@ impl Item {
     pub fn locked(&self, viewed: &Viewed) -> Option<&'static str> {
         match self.look_first.as_ref()? {
             Look::At(key) if viewed.has(key) => None,
-            Look::At(_) => Some("Look at the code first: open the pull request's changes"),
+            Look::At(_) => Some("Look at the code first: open its (changes)"),
             Look::Unknown => Some("The commit this run is for isn't known, so its code can't be shown here: approve it from the pull request on GitHub"),
         }
     }
@@ -531,13 +534,14 @@ impl Tasks {
             issue: true,
             ..Item::default()
         };
-        // The changes of the pull request, as of the commit the run is of, to look at before its
+        // The pull request, and its changes, as of the commit the run is of, to look at before its
         // CI is approved, so what is looked at is what is approved, as it may have moved on
         // since; and the run, to approve. If that commit, or what it is to be merged into, is not
         // known, its changes as they are now, and the run is not to be approved from here.
         let pinned = |deploy: &Deploy| (!deploy.sha.is_empty() && is_branch(&deploy.base)).then(|| format!("compare/{}...{}", deploy.base, deploy.sha));
         let deploy = |deploy: &Deploy| Item {
-            href: self.href(&pinned(deploy).unwrap_or_else(|| format!("pull/{}/files", deploy.number))),
+            href: self.href(&format!("pull/{}", deploy.number)),
+            changes: self.href(&pinned(deploy).unwrap_or_else(|| format!("pull/{}/files", deploy.number))),
             look_first: Some(pinned(deploy).map_or(Look::Unknown, |_| Look::At(viewed_key(deploy.number, &deploy.sha)))),
             title: titled(&deploy.title, format!("#{}", deploy.number)),
             author: deploy.author.clone(),
@@ -620,13 +624,15 @@ mod tests {
         // Issues are marked as issues, and the rest as the pull requests they are.
         assert_eq!(lists.iter().map(|l| l.items.iter().all(|i| i.issue == (l.key == "triage"))).collect::<Vec<_>>(), vec![true; 4]);
         let run = &lists[3].items[0];
-        // Linked to the changes of the pull request as of the commit of the run, to look at, and
+        // Linked to the pull request, to its changes as of the commit of the run, to look at, and
         // to the run, to approve, which waits on that, until they have been looked at, as they
         // are.
-        assert_eq!(run.href.as_deref(), Some("https://github.com/envoyproxy/envoy/compare/main...abc"));
+        assert_eq!(run.href.as_deref(), Some("https://github.com/envoyproxy/envoy/pull/8"));
+        assert_eq!(run.changes.as_deref(), Some("https://github.com/envoyproxy/envoy/compare/main...abc"));
+        assert_eq!(pull.changes, None);
         assert_eq!(lists[3].to_look_at(), vec!["8@abc"]);
         let mut viewed = Viewed::default();
-        let look = Some("Look at the code first: open the pull request's changes");
+        let look = Some("Look at the code first: open its (changes)");
         assert_eq!(run.locked(&viewed), look);
         viewed.view("8@older", NOW);
         assert_eq!(run.locked(&viewed), look);
@@ -636,7 +642,8 @@ mod tests {
         // If the commit is not known, as it is not of an older list, its changes as they are now,
         // and it is not to be approved from here, whatever has been looked at.
         let unknown = &lists[3].items[1];
-        assert_eq!(unknown.href.as_deref(), Some("https://github.com/envoyproxy/envoy/pull/9/files"));
+        assert_eq!(unknown.href.as_deref(), Some("https://github.com/envoyproxy/envoy/pull/9"));
+        assert_eq!(unknown.changes.as_deref(), Some("https://github.com/envoyproxy/envoy/pull/9/files"));
         viewed.view("9@", NOW);
         assert!(unknown.locked(&viewed).is_some_and(|why| why.starts_with("The commit this run is for isn't known")));
         assert_eq!(
