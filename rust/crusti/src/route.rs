@@ -8,8 +8,9 @@
 //!   runs, over a month or on a day.
 //! - `#/2026-11/main` is a branch in a month, and `#/2026-11-05/release/v1.40` a branch on a day.
 //! - `#/search?q=abc1234` is the commits found by the start of their sha, or words of their title.
-//! - `#/oncall` is who is on-call, as a calendar of this month, `#/oncall?month=2027-01` of
-//!   another, and `#/oncall?view=shifts` as a list of shifts.
+//! - `#/oncall` is who is on-call, and what they have to do, `#/oncall?view=calendar` the
+//!   rotation as a calendar of this month, `#/oncall?month=2027-01` of another, and
+//!   `#/oncall?view=shifts` as a list of shifts.
 //! - `#/2026-11` and `#/2026-11-05` are all the branches in a month or on a day, which is a
 //!   branch whose name is empty.
 

@@ -58,8 +58,8 @@ fn headline(turn: Option<Turn>, first: Option<(String, Shift)>) -> impl IntoView
 /// How many hues there are for those in the rotation, which `style.css` has as `hue-1` and on.
 const HUES: usize = 8;
 
-/// What is shown under who is on-call: what they have to do, a calendar of a month, or the list
-/// of shifts.
+/// What is shown under who is on-call: what they have to do, unless the URL asks for a calendar
+/// of a month, or the list of shifts.
 #[derive(Clone, PartialEq)]
 enum Showing {
     Tasks,
@@ -68,21 +68,23 @@ enum Showing {
 }
 
 impl Showing {
-    /// As the URL asks, of this month (`YYYY-MM`): a calendar of this month unless it says.
+    /// As the URL asks, of this month (`YYYY-MM`): what is to be done unless it asks for the
+    /// calendar, or a month of it, or the shifts.
     fn asked(query: &[(String, String)], this: &str) -> Showing {
         let asked = |name: &str| query.iter().find(|(asked, _)| asked == name).map(|(_, value)| value.as_str());
-        match asked("view") {
-            Some("tasks") => Showing::Tasks,
-            Some("shifts") => Showing::Shifts,
-            _ => Showing::Calendar(asked("month").filter(|month| is_month(month)).unwrap_or(this).to_string()),
+        let month = asked("month").filter(|month| is_month(month));
+        match (asked("view"), month) {
+            (Some("shifts"), _) => Showing::Shifts,
+            (Some("calendar"), _) | (None, Some(_)) => Showing::Calendar(month.unwrap_or(this).to_string()),
+            _ => Showing::Tasks,
         }
     }
 
-    /// Where it is, which for the calendar of this month is the page itself.
+    /// Where it is, which for what is to be done is the page itself.
     fn href(&self, this: &str) -> String {
         let (view, month) = match self {
-            Showing::Tasks => ("tasks", ""),
-            Showing::Calendar(month) => ("", if month == this { "" } else { month.as_str() }),
+            Showing::Tasks => ("", ""),
+            Showing::Calendar(month) => ("calendar", if month == this { "" } else { month.as_str() }),
             Showing::Shifts => ("shifts", ""),
         };
         route::with_query(&Route::Oncall.href(), &[("view", view.into()), ("month", month.into())])
@@ -193,7 +195,7 @@ pub fn oncall_page() -> AnyView {
     let opened = RwSignal::new(std::collections::BTreeSet::new());
     // Which pull requests' changes have been looked at, as the site has it.
     let viewed = super::tasks::viewed_here();
-    // Who is on-call, then what they have to do, then the rotation, as a calendar or a list.
+    // Who is on-call, then what they have to do, or the rotation, as a calendar or a list.
     let headline_of = move || {
         let fetched = fetch::rotation();
         let Some(rotation) = fetched.loaded() else {
@@ -222,7 +224,7 @@ pub fn oncall_page() -> AnyView {
         let this = &today[..7];
         let query = ui::query();
         let showing = Showing::asked(&query, this);
-        let views = [(Showing::Calendar(this.to_string()), "Calendar"), (Showing::Shifts, "Shifts"), (Showing::Tasks, "Tasks")]
+        let views = [(Showing::Tasks, "Tasks"), (Showing::Calendar(this.to_string()), "Calendar"), (Showing::Shifts, "Shifts")]
             .into_iter()
             .map(|(view, name)| {
                 let current = std::mem::discriminant(&view) == std::mem::discriminant(&showing);

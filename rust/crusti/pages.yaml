@@ -96,11 +96,16 @@ oncall:
   route: 'oncall?view=shifts'
   has: '<tr class="now">'
 oncallmonth:
-  route: 'oncall'
+  route: 'oncall?view=calendar'
   has: '<span style="grid-column: [1-7] / span [1-7]" class="shift now'
+# What is to be done, which is what the page opens on.
+oncalltasks:
+  route: 'oncall'
+  has: '<section class="tasks">'
+# A list of it, by an older link, which still goes to it.
 tasks:
   route: 'oncall?view=tasks&list=unassigned'
-  has: '<a class="tab rate-[0-9][0-9]* current" href="#/oncall?view=tasks&amp;list=unassigned"'
+  has: '<a class="tab rate-[0-9][0-9]* current" href="#/oncall?list=unassigned"'
 oncalled:
   route: '2026'
   has: '<div class="badges oncall">\(<!---->\)*<a class="badge rate-none" href="#/oncall"'
