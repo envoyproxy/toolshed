@@ -365,7 +365,14 @@ h2.failed { color: var(--bad-text); }
 .no-failures p { margin: 0.3em 0 0; font-size: 1.2em; font-weight: 600; }
 
 /* What made the site, and where it is kept: crusti, in the colours of passing, of some failing, and of failing. */
-footer { display: flex; flex-direction: column; align-items: center; gap: 0.4em; padding: 0 1.5em 2em; }
+footer {
+  display: flex; flex-direction: column; align-items: center; gap: 0.5em;
+  margin-top: 3em; padding: 1.2em 1.5em 1.6em;
+  /* Set apart from the page, as the header is, below a line, and a shade darker or lighter, but
+     not so much that its muted text is too faint to read (WCAG AA). */
+  border-top: 1px solid var(--line);
+  background: color-mix(in oklab, var(--muted) 3%, var(--page));
+}
 footer .crusti { font-weight: bold; font-size: 1.25em; text-decoration: none; letter-spacing: 0.01em; }
 footer .crusti .c { color: light-dark(#2f7d40, #4f9a5e); }
 footer .crusti .rust { color: light-dark(#8a5222, #a8672e); }
