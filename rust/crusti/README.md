@@ -16,7 +16,7 @@ Routes are in the URL fragment (`src/route.rs`), as the site is served as files.
 | `#/runs/2026-11/main`, `#/runs/2026-11-05/main` | The commits of a branch, with their runs and tests. |
 | `#/test/<package>:<target>` | A test target: when it failed, by week. |
 | `#/search?q=<sha or words>` | Commits by the start of their sha, or words of their title. |
-| `#/oncall` | Who is on-call: a calendar of a month (`?month=2027-01`), the shifts (`?view=shifts`), and what is to be done (`?view=tasks&list=<list>`). |
+| `#/oncall` | Who is on-call, and what is to be done (`?list=<list>`); the rotation as a calendar (`?view=calendar`, or `?month=2027-01`), or the shifts (`?view=shifts`). |
 
 The footer says when the data was last updated, and the page says when there is a newer
 release of the site.

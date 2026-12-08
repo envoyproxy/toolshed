@@ -458,7 +458,7 @@ pub fn oncall() -> impl IntoView {
         let changed = flash::value("on-call", who.as_deref().unwrap_or_default());
         let who = who?;
         Some(view! {
-            <a class="badge rate-none" href=Route::Oncall.href() title="Who is on-call, and who will be" use:flash=changed>
+            <a class="badge rate-none" href=Route::Oncall.href() title="Who is on-call, and what is to be done" use:flash=changed>
                 "on-call " {avatar(&who)} {who.clone()}
             </a>
         })
