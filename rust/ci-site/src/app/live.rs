@@ -34,18 +34,18 @@ thread_local! {
 
 /// Starts keeping up, once which months there are reports of is found, so that it is kept up with
 /// from then, and says whether there is a newer release of the site.
-pub fn keep_up(stores: Stores, newer: RwSignal<bool>) {
+pub fn keep_up(stores: Stores, newer: RwSignal<bool>, seen: RwSignal<Option<Manifest>>) {
     let on_shown = Closure::<dyn Fn()>::new(move || {
         if !hidden() && KEEPING_UP.get() && !LOOKING.get() {
             cancel();
-            spawn_local(look(stores, newer));
+            spawn_local(look(stores, newer, seen));
         }
     });
     if let Some(document) = window().document() {
         let _ = document.add_event_listener_with_callback("visibilitychange", on_shown.as_ref().unchecked_ref());
     }
     on_shown.forget();
-    spawn_local(look(stores, newer));
+    spawn_local(look(stores, newer, seen));
 }
 
 fn hidden() -> bool {
@@ -71,7 +71,7 @@ impl Drop for Looking {
     }
 }
 
-async fn look(stores: Stores, newer: RwSignal<bool>) {
+async fn look(stores: Stores, newer: RwSignal<bool>, seen: RwSignal<Option<Manifest>>) {
     // Not shown, it is looked at once it is.
     if hidden() {
         return;
@@ -91,7 +91,7 @@ async fn look(stores: Stores, newer: RwSignal<bool>) {
         (_, last) => {
             let last = last.unwrap_or_default();
             fetch::refresh(stores);
-            return wait_again(stores, newer, &last, now);
+            return wait_again(stores, newer, seen, &last, now);
         }
     };
     match LAST.replace(Some(manifest.clone())) {
@@ -107,14 +107,17 @@ async fn look(stores: Stores, newer: RwSignal<bool>) {
         None => fetch::reconcile(stores, &manifest),
     }
     fetch::refresh(stores);
-    wait_again(stores, newer, &manifest, now);
+    if seen.get_untracked().as_ref() != Some(&manifest) {
+        seen.set(Some(manifest.clone()));
+    }
+    wait_again(stores, newer, seen, &manifest, now);
 }
 
 /// Looks again when the next update is due, or, if it was, and it has not been looked for since,
 /// soonest, then less so each time it is not there.
-fn wait_again(stores: Stores, newer: RwSignal<bool>, manifest: &Manifest, now: f64) {
+fn wait_again(stores: Stores, newer: RwSignal<bool>, seen: RwSignal<Option<Manifest>>, manifest: &Manifest, now: f64) {
     let updated = updated(manifest);
-    wait(stores, newer, manifest.next_look(updated, now, MISSED.get()));
+    wait(stores, newer, seen, manifest.next_look(updated, now, MISSED.get()));
     if manifest.due(updated).is_some_and(|due| now >= due) {
         MISSED.set(MISSED.get() + 1);
     }
@@ -128,11 +131,11 @@ fn cancel() {
 
 /// Looks again after a while, in milliseconds, and not before then, unless the page is shown
 /// again meanwhile.
-fn wait(stores: Stores, newer: RwSignal<bool>, ms: f64) {
+fn wait(stores: Stores, newer: RwSignal<bool>, seen: RwSignal<Option<Manifest>>, ms: f64) {
     cancel();
     // What it calls is not freed by itself, as it is running then, but when it is replaced, by the
     // look it starts, which is after.
-    let then = Closure::<dyn FnMut()>::new(move || spawn_local(look(stores, newer)));
+    let then = Closure::<dyn FnMut()>::new(move || spawn_local(look(stores, newer, seen)));
     let ms = ms.clamp(1000.0, i32::MAX as f64) as i32;
     let timer = window().set_timeout_with_callback_and_timeout_and_arguments_0(then.as_ref().unchecked_ref(), ms);
     if let Ok(timer) = timer {
@@ -156,4 +159,14 @@ pub fn newer(newer: RwSignal<bool>) -> impl IntoView {
         })
     };
     view! { <div class="badges">{shown}</div> }
+}
+
+/// When the data was last updated, and how often it is, as the manifest says, once it is had.
+pub fn updated_line(seen: RwSignal<Option<Manifest>>) -> impl IntoView {
+    move || {
+        seen.get().filter(|manifest| !manifest.updated.is_empty()).map(|manifest| {
+            let cadence = manifest.cadence().map(|cadence| format!(" · updates about {cadence}")).unwrap_or_default();
+            view! { <p class="updated">{format!("Data updated {} UTC{cadence}", crate::model::when(&manifest.updated))}</p> }
+        })
+    }
 }

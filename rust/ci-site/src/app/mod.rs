@@ -86,11 +86,12 @@ fn app() -> impl IntoView {
     let route = RwSignal::new(current_route());
     ui::open_elsewhere();
     let newer = RwSignal::new(false);
+    let seen = RwSignal::new(None);
     let ready = RwSignal::new(false);
     spawn_local(async move {
         fetch::find_reports(stores).await;
         ready.set(true);
-        live::keep_up(stores, newer);
+        live::keep_up(stores, newer, seen);
     });
     // The branch whose badges are shown: the one in view, or main.
     let in_view = Memo::new(move |_| match route.get() {
@@ -134,6 +135,7 @@ fn app() -> impl IntoView {
             }}}
         </main>
         <footer>
+            {live::updated_line(seen)}
             <a class="crusti" href="https://github.com/envoyproxy/toolshed/tree/main/rust/ci-site" title="crusti, in the toolshed">
                 <span class="c">"c"</span><span class="rust">"rust"</span><span class="i">"i"</span>
             </a>
