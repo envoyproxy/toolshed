@@ -1,70 +1,40 @@
 :root {
-  --text: #1d2125;
-  --muted: #6b737b;
-  --line: #e3e6e8;
-  --stripe: rgba(0, 0, 0, 0.025);
-  --page: #ffffff;
-  --link: #0b5cad;
-  --visited: #7d6aa8;
-  --active: #b5653a;
-  /* The scale of the reports: all passed, from 90%, from 80%, and below. */
-  --rate-100: #d8f0dc;
-  --rate-90: #fbf1c7;
-  --rate-80: #fde0c2;
-  --rate-0: #f8d2d0;
-  --rate-none: #f3f4f5;
-  --bad: #e0716a;
-  /* As text, which is darker, or lighter, than as fills, to be read. */
-  --bad-text: #b3443c;
-  --ok-text: #2f7d40;
-  --cancelled-text: #8a5d12;
-  --ok: #5aa469;
-  --cancelled: #d9a03f;
-  --bad-over: #9e2a23;
-  /* Those who are on-call, in turn: eight hues, which are apart for those who see fewer. */
-  --hue-1: #257de0;
-  --hue-2: #f47230;
-  --hue-3: #00b894;
-  --hue-4: #f2a600;
-  --hue-5: #ee7fac;
-  --hue-6: #008a17;
-  --hue-7: #6a4ce2;
-  --hue-8: #ec4647;
+  /* Each as it is light, and dark: which, as the browser prefers, or as chosen on the page. */
   color-scheme: light dark;
+  --text: light-dark(#1d2125, #e4e6e8);
+  --muted: light-dark(#6b737b, #9aa1a8);
+  --line: light-dark(#e3e6e8, #33393f);
+  --stripe: light-dark(rgba(0, 0, 0, 0.025), rgba(255, 255, 255, 0.03));
+  --page: light-dark(#ffffff, #16191c);
+  --link: light-dark(#0b5cad, #73b3f3);
+  --visited: light-dark(#7d6aa8, #a99bd0);
+  --active: light-dark(#b5653a, #e09a6c);
+  /* The scale of the reports: all passed, from 90%, from 80%, and below. */
+  --rate-100: light-dark(#d8f0dc, #1f4a2a);
+  --rate-90: light-dark(#fbf1c7, #4d4417);
+  --rate-80: light-dark(#fde0c2, #55361a);
+  --rate-0: light-dark(#f8d2d0, #5c2421);
+  --rate-none: light-dark(#f3f4f5, #22272b);
+  --bad: light-dark(#e0716a, #c4524b);
+  /* As text, which is darker, or lighter, than as fills, to be read. */
+  --bad-text: light-dark(#b3443c, #f0857d);
+  --ok-text: light-dark(#2f7d40, #6cc47c);
+  --cancelled-text: light-dark(#8a5d12, #e0ad55);
+  --ok: light-dark(#5aa469, #4f9a5e);
+  --cancelled: light-dark(#d9a03f, #c08a2e);
+  --bad-over: light-dark(#9e2a23, #ff9a92);
+  /* Those who are on-call, in turn: eight hues, which are apart for those who see fewer. */
+  --hue-1: light-dark(#257de0, #338ced);
+  --hue-2: light-dark(#f47230, #e76624);
+  --hue-3: light-dark(#00b894, #00a888);
+  --hue-4: light-dark(#f2a600, #d28e05);
+  --hue-5: light-dark(#ee7fac, #e24d8b);
+  --hue-6: light-dark(#008a17, #0aac23);
+  --hue-7: light-dark(#6a4ce2, #9887ef);
+  --hue-8: light-dark(#ec4647, #eb6263);
 }
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #e4e6e8;
-    --muted: #9aa1a8;
-    --line: #33393f;
-    --stripe: rgba(255, 255, 255, 0.03);
-    --page: #16191c;
-    --link: #73b3f3;
-    --visited: #a99bd0;
-    --active: #e09a6c;
-    --rate-100: #1f4a2a;
-    --rate-90: #4d4417;
-    --rate-80: #55361a;
-    --rate-0: #5c2421;
-    --rate-none: #22272b;
-    --bad: #c4524b;
-    --bad-text: #f0857d;
-    --ok-text: #6cc47c;
-    --cancelled-text: #e0ad55;
-    --ok: #4f9a5e;
-    --cancelled: #c08a2e;
-    --bad-over: #ff9a92;
-    --hue-1: #338ced;
-    --hue-2: #e76624;
-    --hue-3: #00a888;
-    --hue-4: #d28e05;
-    --hue-5: #e24d8b;
-    --hue-6: #0aac23;
-    --hue-7: #9887ef;
-    --hue-8: #eb6263;
-  }
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 body {
   margin: 0;
@@ -368,6 +338,17 @@ img.avatar { width: 1.25em; height: 1.25em; border-radius: 50%; vertical-align: 
 .calendar .shift.past a { color: var(--muted); }
 .calendar .shift.now { --wash: 34%; font-weight: 700; box-shadow: inset 4px 0 0 var(--hue), inset 0 0 0 1px var(--hue); }
 header .badges.oncall a { color: var(--text); }
+header .theme {
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+  line-height: 1;
+  padding: 0.25em 0.45em;
+}
+header .theme:hover { border-color: var(--text); }
 
 /* The jobs of a failed run, and whether each is allowed to fail. */
 .failures td.jobs .job:not(:first-child)::before { content: ", "; }

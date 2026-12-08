@@ -8,6 +8,7 @@ mod oncall;
 mod runs;
 mod search;
 mod tests;
+mod theme;
 mod ui;
 mod year;
 
@@ -103,6 +104,7 @@ fn app() -> impl IntoView {
             {move || ui::badges(in_view.get())}
             {ui::search_box(route)}
             {ui::oncall()}
+            {theme::switcher()}
             {live::newer(newer)}
         </header>
         <main>
