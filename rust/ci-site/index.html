@@ -9,6 +9,8 @@
   <!-- Envoy's mark, from the CNCF's artwork (https://github.com/cncf/artwork), as the logo. -->
   <link data-trunk rel="copy-file" href="envoy.svg">
   <link rel="icon" href="envoy.svg" type="image/svg+xml">
+  <!-- Light or dark, as chosen on the page (`app::theme`), before it is shown. -->
+  <script>try { var theme = localStorage.getItem("ci-theme"); if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme; } catch (e) {}</script>
 </head>
 <body></body>
 </html>
