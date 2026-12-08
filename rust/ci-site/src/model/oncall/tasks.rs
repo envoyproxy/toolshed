@@ -279,11 +279,11 @@ impl Tasks {
             triage.push(Issue { number: issue.number, title: plain(&issue.title), author: login(issue.user.as_ref()), created: issue.created_at });
         }
         short(&mut partial, warned, before, &["triage"]);
-        let waiting_on = |pull: &GitPull| labelled(pull, &rules.waiting_prefix, |name, prefix| name.starts_with(prefix));
+        let not_ready = |pull: &GitPull| pull.draft || labelled(pull, &rules.waiting_prefix, |name, prefix| name.starts_with(prefix));
         let before = warned.len();
         let runs = items::<GitRun>(given.deploys, "deploys", warned, &mut noted)?;
         let runs = once_each(numbered(runs, "deploys", |run| run.id, warned), |run| run.id);
-        let deploys = deploys(&pulls, runs, waiting_on, warned, &mut noted);
+        let deploys = deploys(&pulls, runs, not_ready, warned, &mut noted);
         short(&mut partial, warned, before, &["deploys"]);
         warned.extend(noted);
         let mut tasks = Tasks {
@@ -307,11 +307,12 @@ impl Tasks {
 /// The open pull requests whose runs are waiting to be approved, a pull request each. The runs
 /// of pull requests from forks do not say which they are of, so they are found by the commit, or
 /// else by the branch of the fork. Runs of none which are open are of those which have moved on,
-/// and are left out, as are those of pull requests which are waiting on something else, as
-/// they are labelled.
+/// and are left out, as are those of pull requests which are not ready for it: drafts, which are
+/// not approved until they are ready to be reviewed, and those which are waiting on something
+/// else, as they are labelled.
 /// What is left out as it may not be what it seems, as when it started is not known, or which
 /// pull request it is of is not, is `warned` of; those of no open pull request are `noted`.
-fn deploys(pulls: &[GitPull], runs: Vec<GitRun>, waiting_on: impl Fn(&GitPull) -> bool, warned: &mut Vec<String>, noted: &mut Vec<String>) -> Vec<Deploy> {
+fn deploys(pulls: &[GitPull], runs: Vec<GitRun>, not_ready: impl Fn(&GitPull) -> bool, warned: &mut Vec<String>, noted: &mut Vec<String>) -> Vec<Deploy> {
     let mut deploys: Vec<Deploy> = Vec::new();
     for run in runs {
         if seconds_of(&run.created_at).is_none() {
@@ -342,7 +343,7 @@ fn deploys(pulls: &[GitPull], runs: Vec<GitRun>, waiting_on: impl Fn(&GitPull) -
                 let unsure = |is: &dyn Fn(&GitPull) -> bool| -> Vec<String> {
                     pulls
                         .iter()
-                        .filter(|pull| pull.state != "closed" && !waiting_on(pull) && is(pull))
+                        .filter(|pull| pull.state != "closed" && !not_ready(pull) && is(pull))
                         .map(|pull| format!("#{}", pull.number))
                         .collect()
                 };
@@ -368,7 +369,7 @@ fn deploys(pulls: &[GitPull], runs: Vec<GitRun>, waiting_on: impl Fn(&GitPull) -
                 }
             },
         };
-        if waiting_on(pull) {
+        if not_ready(pull) {
             continue;
         }
         match deploys.iter_mut().find(|deploy| deploy.number == pull.number) {
@@ -968,7 +969,9 @@ mod tests {
                         {"number": 13, "title": "Pushed", "user": {"login": "ivy"}, "updated_at": "2026-12-07T09:00:00Z",
                          "head": {"sha": "ggg", "ref": "pushed", "repo": {"full_name": "ivy/envoy"}}},
                         {"number": 14, "title": "Whenever", "user": {"login": "jo"}, "updated_at": "soon",
-                         "head": {"sha": "iii", "ref": "whenever", "repo": {"full_name": "jo/envoy"}}}]
+                         "head": {"sha": "iii", "ref": "whenever", "repo": {"full_name": "jo/envoy"}}},
+                        {"number": 15, "title": "Not yet", "user": {"login": "kim"}, "updated_at": "2026-12-07T09:00:00Z", "draft": true,
+                         "head": {"sha": "kkk", "ref": "not-yet", "repo": {"full_name": "kim/envoy"}}}]
                        [{"number": 11, "title": "Other, again in the next page", "updated_at": "2026-12-07T09:00:00Z",
                          "head": {"sha": "ddd", "ref": "other", "repo": {"full_name": "gil/envoy"}}}]"#;
         let run = |id: u64, sha: &str, branch: &str, repo: &str, created: &str| {
@@ -994,6 +997,8 @@ mod tests {
                 run(17, "ddd", "else", "hal/envoy", "2026-12-07T10:00:00Z"),
                 // Of one which is waiting on something else, as it is labelled.
                 run(19, "fff", "waits", "hal/envoy", "2026-12-07T10:00:00Z"),
+                // Of a draft, which is not approved until it is ready to be reviewed.
+                run(22, "kkk", "not-yet", "kim/envoy", "2026-12-07T10:00:00Z"),
                 // Of the branch, but not the commit, of one updated as late as the run, or of one
                 // not known to be updated when, which may be of the commit before.
                 run(20, "hhh", "pushed", "ivy/envoy", "2026-12-07T09:00:00Z"),
