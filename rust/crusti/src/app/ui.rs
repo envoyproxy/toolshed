@@ -2,6 +2,7 @@
 //! month, charts, links to GitHub, and how many of a list are shown.
 
 use super::fetch::{self, Fetched, has_report, has_year};
+use super::flash::{self, flash};
 use super::{day, this_year, today, window};
 use crate::chart::{self, Point};
 use crate::model::{self, Tally, month_name, period_name, rate_class, rate_text};
@@ -173,11 +174,18 @@ pub fn tab_bar(all: String, all_current: bool, tabs: impl IntoView) -> impl Into
     }
 }
 
+/// Notes that a page has no headline, so that the first it has flashes.
+pub fn no_headline() {
+    flash::value(&flash::on_page("headline"), "");
+}
+
 /// How the commits went, which pass rate is the headline of a page.
 pub fn headline(tally: Tally, any_branch: bool) -> impl IntoView {
+    let rate = rate_text(tally.rate());
+    let changed = flash::value(&flash::on_page("headline"), &rate);
     view! {
         <p class="headline">
-            <span class=format!("badge {}", rate_class(tally.rate()))>{rate_text(tally.rate())}</span>
+            <span class=format!("badge {}", rate_class(tally.rate())) use:flash=changed>{rate}</span>
             " of the " {tally.with_ci} " commits that CI ran on"
             {any_branch.then_some(", on any branch,")}
             " fully passed, and " {tally.not_green} " had a failed or cancelled workflow."
@@ -195,7 +203,10 @@ pub fn day_strip(month: &str, day: Option<&str>, branch: &str, link: Link, tally
             let selected = day == Some(date.as_str());
             let class = format!("day {}{}", rate_class(on.and_then(|t| t.rate())), if selected { " selected" } else { "" });
             let href = link(month, (!selected).then_some(date.as_str()), branch);
-            view! { <a class=class href=href title=Tally::describe(on, &date)>{date[8..].to_string()}</a> }
+            let title = Tally::describe(on, &date);
+            // As its title says, as it shows the day, and how it went only by its colour.
+            let changed = flash::value(&flash::on_page(&format!("day-strip {date}")), &title);
+            view! { <a class=class href=href title=title use:flash=changed>{date[8..].to_string()}</a> }
         })
         .collect_view();
     view! { <div class="days">{days}</div> }
@@ -405,7 +416,15 @@ pub fn badges(branch: String) -> impl IntoView {
         ["status", "week", "month"]
             .into_iter()
             .filter_map(|name| {
-                let badge = fetch::badge(&branch, name).loaded()?.clone();
+                let at = format!("badge {branch} {name}");
+                let fetched = fetch::badge(&branch, name);
+                let Some(badge) = fetched.loaded().cloned() else {
+                    // Noted as none, once that is known, so the first to come flashes.
+                    if !fetched.is_loading() {
+                        flash::value(&at, "");
+                    }
+                    return None;
+                };
                 let (text, class, href) = match name {
                     "status" => (
                         format!("CI ({}) {}", branch.trim_start_matches("release/"), badge.message),
@@ -419,7 +438,8 @@ pub fn badges(branch: String) -> impl IntoView {
                         Route::Branch { year: this_year(), branch: branch.clone() }.href(),
                     ),
                 };
-                Some(view! { <a class=format!("badge {class}") href=href title=badge.label.clone()>{text}</a> })
+                let changed = flash::value(&at, &text);
+                Some(view! { <a class=format!("badge {class}") href=href title=badge.label.clone() use:flash=changed>{text}</a> })
             })
             .collect_view()
     };
@@ -429,10 +449,16 @@ pub fn badges(branch: String) -> impl IntoView {
 /// Who is on-call today, linked to the rotation, if there is one.
 pub fn oncall() -> impl IntoView {
     let shown = move || {
-        let rotation = fetch::rotation().loaded()?.clone();
-        let who = rotation.oncall(&day())?.to_string();
+        let fetched = fetch::rotation();
+        if fetched.is_loading() {
+            return None;
+        }
+        // Noted as nobody, if nobody is, so whoever is next flashes.
+        let who = fetched.loaded().and_then(|rotation| rotation.oncall(&day()).map(String::from));
+        let changed = flash::value("on-call", who.as_deref().unwrap_or_default());
+        let who = who?;
         Some(view! {
-            <a class="badge rate-none" href=Route::Oncall.href() title="Who is on-call, and who will be">
+            <a class="badge rate-none" href=Route::Oncall.href() title="Who is on-call, and who will be" use:flash=changed>
                 "on-call " {avatar(&who)} {who.clone()}
             </a>
         })

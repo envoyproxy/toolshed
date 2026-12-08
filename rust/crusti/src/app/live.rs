@@ -7,6 +7,7 @@
 //! A page which is not shown does not look, but does as soon as it is shown again.
 
 use super::fetch::{self, Fetched, Stores};
+use super::flash;
 use super::window;
 use crate::model::Manifest;
 use leptos::prelude::*;
@@ -77,6 +78,7 @@ async fn look(stores: Stores, newer: RwSignal<bool>, seen: RwSignal<Option<Manif
         return;
     }
     let Some(_looking) = Looking::start() else { return };
+    let page = fetch::page();
     let manifest = fetch::manifest().await;
     let now = js_sys::Date::now();
     let last = LAST.with(|last| last.borrow().clone());
@@ -96,6 +98,8 @@ async fn look(stores: Stores, newer: RwSignal<bool>, seen: RwSignal<Option<Manif
     };
     match LAST.replace(Some(manifest.clone())) {
         Some(before) if before != manifest => {
+            flash::went_live();
+            fetch::newly_listed(&manifest, &before, page);
             fetch::changed(stores, &manifest, &before);
             if !before.site.is_empty() && before.site != manifest.site {
                 newer.set(true);

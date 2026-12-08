@@ -4,6 +4,7 @@
 mod commits;
 mod dates;
 mod failures;
+mod flash;
 mod junit;
 mod manifest;
 mod oncall;
@@ -13,6 +14,7 @@ mod tally;
 pub use commits::*;
 pub use dates::*;
 pub use failures::*;
+pub use flash::*;
 pub use junit::*;
 pub use manifest::*;
 pub use oncall::*;

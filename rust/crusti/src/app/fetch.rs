@@ -5,14 +5,14 @@
 //! What there is none of, or could not be read, is not fetched again. What could not be fetched
 //! at all is, the next time a page is gone to, as that may have been the network.
 
-use super::{this_year, today, window};
+use super::{flash, this_year, today, window};
 use crate::config::{Config, Where};
 use crate::model::{self, Badge, Data, Manifest, Report, Rotation, Tasks, TestMonth};
 use crate::route;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::de::DeserializeOwned;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -181,9 +181,40 @@ fn load<T: DeserializeOwned + Send + Sync + 'static>(store: Store<T>, key: &str,
     store.update_untracked(|s| {
         s.insert(key.to_string(), entry.clone());
     });
+    // A file first listed by a live update is new data, though the page did not have it before.
+    let listed = LISTED.with_borrow_mut(|listed| listed.remove(&url));
     spawn_local(async move {
-        entry.set(get::<T>(&url).await);
+        let state = get::<T>(&url).await;
+        if listed && matches!(state, Fetched::Loaded(_) | Fetched::Missing) {
+            flash::arrived();
+        }
+        entry.set(state);
     });
+}
+
+/// Notes the files a live update newly listed, so that, if the page then fetches them for the
+/// first time, what they show flashes.
+pub fn newly_listed(manifest: &Manifest, before: &Manifest, page: u64) {
+    // Not if the page was left while the manifest was fetched, as what the next page fetches
+    // is then not new data.
+    if page != PAGE.get() {
+        return;
+    }
+    let urls = manifest.listed_since(before).into_iter().map(|path| data(&route::encode(path, false))).collect();
+    LISTED.set(urls);
+}
+
+/// Forgets which files a live update newly listed, as the page is left, so that what is fetched
+/// for the next is not taken as new data.
+pub fn forget_listed() {
+    LISTED.with_borrow_mut(BTreeSet::clear);
+    PAGE.set(PAGE.get().wrapping_add(1));
+}
+
+/// Which page this is, of those gone to, as a live update's manifest is fetched, to tell
+/// whether it is still on it once it has been.
+pub fn page() -> u64 {
+    PAGE.get()
 }
 
 /// A file which changed, until it is fetched again.
@@ -220,10 +251,16 @@ where
         let state = get::<T>(&url).await;
         let done = matches!(state, Fetched::Loaded(_) | Fetched::Missing);
         if done {
+            flash::arrived();
             entry.set(state);
         }
         // That what is had of it is as it was, not as it is, until it is had again.
         if unrefreshed.with_untracked(|u| u.contains(&path)) == done {
+            // Failing to fetch it brings no new data, so what that changes, as what is said of
+            // how much is known, does not flash.
+            if !done {
+                flash::quiet();
+            }
             unrefreshed.update(|u| {
                 if done {
                     u.remove(&path);
@@ -478,6 +515,11 @@ thread_local! {
     /// The files under the data which changed, and which the page may have, until they are
     /// fetched again.
     static STALE: RefCell<BTreeMap<String, Stale>> = const { RefCell::new(BTreeMap::new()) };
+    /// The URLs of the files the last live update newly listed, until they are fetched, or the
+    /// page is left.
+    static LISTED: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+    /// How many times a page has been left.
+    static PAGE: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Whether there is a report of a month, which is assumed if which there are is not known.

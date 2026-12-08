@@ -2,6 +2,7 @@
 //! failed, what the tests said, and what is kept of them in the bucket.
 
 use super::fetch;
+use super::flash::{self, flash};
 use super::tests::test_failures;
 use super::ui::{self, PAGE};
 use crate::model::{self, Commit, Failure, GitHub, TestFailure, TestRun, when};
@@ -155,6 +156,8 @@ fn not_green(github: &GitHub, commit: &Commit, workflows: &[String], failures: &
 pub fn runs_table(github: &GitHub, history: &[Commit], failures: &[Failure], month: &str, day: Option<&str>, branch: &str) -> AnyView {
     let commits = model::commits_on(history, day);
     if commits.is_empty() {
+        // Noted even when there are none, so the first to come flashes.
+        flash::rows(&flash::on_page("commits"), std::iter::empty::<(&str, u64)>());
         return view! { <p class="note">"There were no commits."</p> }.into_any();
     }
     let workflows = Arc::new(model::workflows_of(&commits));
@@ -207,6 +210,11 @@ pub fn runs_table(github: &GitHub, history: &[Commit], failures: &[Failure], mon
 
     let github = github.clone();
     let listed = move || {
+        // Whether each row changed with new data, of all the commits, whichever are shown, and
+        // once the tests have loaded.
+        let tested = fetch::tested(&test_months);
+        let runs = tested.as_ref().map(|tested| tested.runs().collect::<Vec<_>>());
+        let changed = model::commit_rows(&commits, &failures, runs.as_deref(), &branch).map(|rows| flash::rows(&flash::on_page("commits"), rows));
         let matching: Vec<&Commit> = commits.iter().filter(|c| filter.matches(c)).collect();
         let count = matching.len();
         // The workflows shown for each commit: the one chosen, or all of them.
@@ -237,7 +245,7 @@ pub fn runs_table(github: &GitHub, history: &[Commit], failures: &[Failure], mon
                         .collect_view()
                 };
                 view! {
-                    <tr>
+                    <tr use:flash=changed.as_ref().is_some_and(|changed| changed.contains(&commit.sha))>
                         <td class="muted">{when(&commit.date)}</td>
                         <td>{ui::sha_link(github.commit(&commit.sha), &short)}</td>
                         <td class="title" title=commit.title.clone()>{commit.title.clone()}</td>

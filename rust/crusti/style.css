@@ -9,6 +9,8 @@
   --link: light-dark(#0b5cad, #73b3f3);
   --visited: light-dark(#7d6aa8, #a99bd0);
   --active: light-dark(#b5653a, #e09a6c);
+  /* What changed when the data was updated, briefly: neither the green of passing nor the red of failing. */
+  --flash: light-dark(#c4d9f6, #2e4c78);
   /* The scale of the reports: all passed, from 90%, from 80%, and below. */
   --rate-100: light-dark(#d8f0dc, #1f4a2a);
   --rate-90: light-dark(#fbf1c7, #4d4417);
@@ -466,3 +468,11 @@ footer .crusti .i { color: light-dark(#b3443c, #d0473f); }
 footer .crusti:hover { opacity: 0.8; }
 /* When the data was last updated, and how often it is. */
 footer .updated { margin: 0; color: var(--muted); font-size: 0.9em; }
+/* What changed when the data was updated, tinted, then fading back to how it is. Only the
+   background, so nothing moves, and nothing at all for those who prefer less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .flash { animation: flash 1.5s ease-out; }
+}
+@keyframes flash {
+  from { background-color: var(--flash); }
+}
