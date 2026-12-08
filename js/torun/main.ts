@@ -21,7 +21,9 @@ function globMatchPaths(paths: string[], globs: string[]): boolean {
 const run = async (): Promise<void> => {
   try {
     const config: CheckConfigList = JSON.parse(core.getInput('config'))
-    const paths = JSON.parse(core.getInput('paths'))
+    // Nothing changed, as when a PR's changes are already in its base, is no paths, rather than
+    // nothing to parse.
+    const paths: string[] = JSON.parse(core.getInput('paths') || '[]')
     const event = core.getInput('event')
     const checks: BooleanMap = {}
 
