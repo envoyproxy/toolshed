@@ -133,5 +133,10 @@ fn app() -> impl IntoView {
                 Route::Month { month, day, branch, runs } => month::month_page(month, day, branch, runs),
             }}}
         </main>
+        <footer>
+            <a class="crusti" href="https://github.com/envoyproxy/toolshed/tree/main/rust/ci-site" title="crusti, in the toolshed">
+                <span class="c">"c"</span><span class="rust">"rust"</span><span class="i">"i"</span>
+            </a>
+        </footer>
     }
 }
