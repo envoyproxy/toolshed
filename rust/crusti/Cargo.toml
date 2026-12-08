@@ -1,14 +1,11 @@
 [package]
-name = "toolshed-ci-site"
+name = "crusti"
 version = "0.4.0"
 edition = "2024"
 publish = false
 
 # Built for the web with trunk, and not with the rest of the workspace.
 [workspace]
-
-[lib]
-name = "ci_site"
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }

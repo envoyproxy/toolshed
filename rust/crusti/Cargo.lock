@@ -240,6 +240,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "crusti"
+version = "0.4.0"
+dependencies = [
+ "console_error_panic_hook",
+ "gloo-net 0.8.0",
+ "js-sys",
+ "leptos",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "crypto-common"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1545,22 +1561,6 @@ name = "toml_writer"
 version = "1.2.0+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
-
-[[package]]
-name = "toolshed-ci-site"
-version = "0.4.0"
-dependencies = [
- "console_error_panic_hook",
- "gloo-net 0.8.0",
- "js-sys",
- "leptos",
- "serde",
- "serde_json",
- "serde_yaml",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
-]
 
 [[package]]
 name = "typed-builder"

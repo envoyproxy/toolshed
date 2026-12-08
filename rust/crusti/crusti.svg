@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 64" width="200" height="64" role="img" aria-label="crusti">
+  <title>crusti</title>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, "Liberation Sans", "DejaVu Sans", sans-serif; font-weight: 700; font-size: 48px; letter-spacing: 0.5px; }
+    .c { fill: #2f7d40; }
+    .rust { fill: #8a5222; }
+    .i { fill: #b3443c; }
+    @media (prefers-color-scheme: dark) {
+      .c { fill: #4f9a5e; }
+      .rust { fill: #a8672e; }
+      .i { fill: #d0473f; }
+    }
+  </style>
+  <text x="100" y="47" text-anchor="middle"><tspan class="c">c</tspan><tspan class="rust">rust</tspan><tspan class="i">i</tspan></text>
+</svg>

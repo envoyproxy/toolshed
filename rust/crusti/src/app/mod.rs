@@ -151,7 +151,7 @@ fn app() -> impl IntoView {
         </main>
         <footer>
             {live::updated_line(seen)}
-            <a class="crusti" href="https://github.com/envoyproxy/toolshed/tree/main/rust/ci-site" title="crusti, in the toolshed">
+            <a class="crusti" href="https://github.com/envoyproxy/toolshed/tree/main/rust/crusti" title="crusti, in the toolshed">
                 <span class="c">"c"</span><span class="rust">"rust"</span><span class="i">"i"</span>
             </a>
         </footer>
