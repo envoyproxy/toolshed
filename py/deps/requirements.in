@@ -10,7 +10,7 @@ aiofiles
 aiohttp>=3.14.5
 colorama
 coloredlogs
-docutils~=0.21
+docutils~=0.22
 envoy.base.utils>=0.6.13
 envoy.docker.utils>=0.1.1
 envoy.github.release>=0.1.1
@@ -52,7 +52,7 @@ yapf
 zstandard
 
 types-aiofiles
-types-docutils==0.21.0.20250715
+types-docutils==0.23.0.20261122
 types-frozendict
 types-protobuf
 types-pygments
