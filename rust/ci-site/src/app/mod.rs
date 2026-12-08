@@ -62,6 +62,15 @@ impl Day {
     }
 }
 
+/// Shows the icon, as SVG, in place of the one the page has.
+fn show_icon(svg: &str) {
+    let href = format!("data:image/svg+xml,{}", js_sys::encode_uri_component(svg));
+    let link = window().document().and_then(|document| document.query_selector(r#"link[rel~="icon"]"#).ok().flatten());
+    if let Some(link) = link {
+        let _ = link.set_attribute("href", &href);
+    }
+}
+
 /// Today, to those who are told when it is another day.
 fn day() -> String {
     expect_context::<Day>().0.get()
@@ -87,6 +96,11 @@ fn app() -> impl IntoView {
     let in_view = Memo::new(move |_| match route.get() {
         Route::Branch { branch, .. } | Route::Month { branch, .. } if !branch.is_empty() => branch,
         _ => "main".to_string(),
+    });
+    // The icon says whether the branch in view is passing.
+    Effect::new(move |_| {
+        let status = fetch::badge(&in_view.get(), "status");
+        show_icon(&crate::favicon::icon(status.loaded().map(|badge| badge.message.as_str())));
     });
     let on_change = Closure::<dyn Fn()>::new(move || {
         stores.forget_failed();
