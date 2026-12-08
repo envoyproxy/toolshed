@@ -117,9 +117,94 @@ pub fn of_reports_at(reports: &[&crate::model::Report], now: &str, known: Known)
     }
 }
 
+/// What is known of the test results what failed is worked out from: those of the months of the
+/// last hours, as they were `lately` had, say what failed; and those of the months of the last
+/// days, as they were had, `ran`, say when the latest runs were made, so whether what failed twice
+/// in a row is failing still, if anything did, `repeated`, as without them it is not taken to be.
+pub fn of_failing_tests(lately: Had, ran: Had, repeated: bool) -> Known {
+    let bad = |had: Had| match had {
+        Had::Failed | Had::Unreadable => 3,
+        Had::Missing => 2,
+        Had::Loading | Had::Partial => 1,
+        Had::Empty | Had::Loaded => 0,
+    };
+    let had = if repeated && bad(ran) > bad(lately) { ran } else { lately };
+    known(Source::TestResults, had, true)
+}
+
+/// What is known of the reports what failed is worked out from, as of `now`: `fetched`, each of
+/// a month, if it was had, of which those of `problems` could not be, and those `unrefreshed` are
+/// as they were, as they could not be had again; and whether the site lists a month as having one,
+/// `listed`. Only those of the `hours` before `now` say what failed lately: if any of them is not
+/// had, or is old, it is not known. Those of before are only more of what ran before, so that
+/// whether what failed lately failed before is known, so them not being had, or being old, as the
+/// last report of a month may be, says nothing of what failed lately.
+pub fn of_failing_reports(
+    fetched: &[(&str, Option<&crate::model::Report>)],
+    problems: &[String],
+    now: &str,
+    hours: u32,
+    unrefreshed: impl Fn(&str) -> bool,
+    listed: impl Fn(&str) -> bool,
+) -> Known {
+    let lately = crate::model::months_back(now, hours);
+    let problem = lately.iter().any(|month| problems.contains(month) || unrefreshed(month));
+    let had = |month: &str| fetched.iter().any(|(of, report)| *of == month && report.is_some()) || problems.iter().any(|of| of == month);
+    let missing = !crate::model::months_missing(&lately, now, had, listed).is_empty();
+    let had = match (problem, missing) {
+        (true, _) => Had::Failed,
+        (false, true) => Had::Missing,
+        (false, false) => Had::Loaded,
+    };
+    let reports: Vec<&crate::model::Report> = fetched.iter().filter(|(month, _)| lately.iter().any(|of| of == month)).filter_map(|(_, report)| *report).collect();
+    of_reports_at(&reports, now, known(Source::Report, had, true))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_test_results_of_the_last_days_count_only_if_anything_failed_twice_in_a_row() {
+        assert_eq!(of_failing_tests(Had::Loaded, Had::Loaded, true), Known::Complete);
+        assert_eq!(of_failing_tests(Had::Loaded, Had::Failed, false), Known::Complete);
+        assert_eq!(of_failing_tests(Had::Loaded, Had::Failed, true), known(Source::TestResults, Had::Failed, true));
+        assert_eq!(of_failing_tests(Had::Loaded, Had::Missing, true), known(Source::TestResults, Had::Missing, true));
+        assert!(!of_failing_tests(Had::Loaded, Had::Missing, true).may_be_clear());
+        assert_eq!(of_failing_tests(Had::Failed, Had::Missing, true), known(Source::TestResults, Had::Failed, true));
+        assert_eq!(of_failing_tests(Had::Missing, Had::Loaded, true), known(Source::TestResults, Had::Missing, true));
+    }
+
+    #[test]
+    fn only_the_reports_of_the_last_hours_say_what_failed_lately() {
+        let report = |complete: bool, generated: &str| crate::model::Report { complete, generated: generated.into(), ..Default::default() };
+        let now = "2026-12-08T12:00:00Z";
+        let (current, last) = (report(false, "2026-12-08T11:00:00Z"), report(false, "2026-12-01T00:10:00Z"));
+        let none = |_: &str| false;
+        let all = |_: &str| true;
+        let of = |fetched: &[(&str, Option<&crate::model::Report>)], problems: &[&str], listed: &dyn Fn(&str) -> bool| {
+            let problems: Vec<String> = problems.iter().map(|p| p.to_string()).collect();
+            of_failing_reports(fetched, &problems, now, 24, none, listed)
+        };
+        // Last month's, though its last report is not of all of it, and is old.
+        assert_eq!(of(&[("2026-11", Some(&last)), ("2026-12", Some(&current))], &[], &all), Known::Complete);
+        // Nor if it could not be had, or is not there, though the site lists it, or which there
+        // are is not known, as then every month is taken to have one.
+        assert_eq!(of(&[("2026-11", None), ("2026-12", Some(&current))], &["2026-11"], &all), Known::Complete);
+        assert_eq!(of(&[("2026-11", None), ("2026-12", Some(&current))], &[], &all), Known::Complete);
+        // But this month's is.
+        let stale = report(false, "2026-12-08T05:59:59Z");
+        assert!(matches!(of(&[("2026-11", Some(&last)), ("2026-12", Some(&stale))], &[], &all), Known::Unavailable(_)));
+        assert!(matches!(of(&[("2026-11", Some(&last)), ("2026-12", None)], &["2026-12"], &all), Known::Unavailable(_)));
+        assert!(matches!(of(&[("2026-11", Some(&last)), ("2026-12", None)], &[], &none), Known::Unavailable(_)));
+        assert!(matches!(of_failing_reports(&[("2026-12", Some(&current))], &[], now, 24, |month| month == "2026-12", all), Known::Unavailable(_)));
+        // And last month's, in the first hours of this one, as what failed lately is in it.
+        let early = "2026-12-01T06:00:00Z";
+        let at = |fetched: &[(&str, Option<&crate::model::Report>)]| of_failing_reports(fetched, &[], early, 24, none, all);
+        assert_eq!(at(&[("2026-11", Some(&report(true, "2026-12-01T00:10:00Z"))), ("2026-12", Some(&report(false, "2026-12-01T05:00:00Z")))]), Known::Complete);
+        assert!(matches!(at(&[("2026-11", Some(&report(false, "2026-11-30T20:00:00Z"))), ("2026-12", Some(&report(false, "2026-12-01T05:00:00Z")))]), Known::Unavailable(_)));
+        assert!(matches!(at(&[("2026-11", None), ("2026-12", Some(&report(false, "2026-12-01T05:00:00Z")))]), Known::Unavailable(_)));
+    }
 
     #[test]
     fn nothing_not_had_is_shown_as_clear() {

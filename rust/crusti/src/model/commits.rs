@@ -1,6 +1,15 @@
 //! Commits, and how the runs of their workflows went.
 
-use super::{Commit, Failure, Report, day_of, failure_of, seconds_of, time_of};
+use super::{Commit, Failure, Report, day_of, failure_of, month_step, seconds_of, time_of};
+
+/// What a run concluded as, of those which say that it failed: it failed, timed out, or could not
+/// start, all of which are failures, as the run did not pass.
+pub const FAILED: [&str; 3] = ["failure", "timed_out", "startup_failure"];
+
+/// Whether a run concluded as one which failed, as `FAILED` has them.
+pub fn is_failed(outcome: &str) -> bool {
+    FAILED.contains(&outcome)
+}
 
 /// How a workflow went for a commit: how its latest run concluded, which run that was, if it is
 /// known, and how many times it ran.
@@ -32,7 +41,7 @@ impl Commit {
             .iter()
             .filter(|(name, _)| workflow.is_none_or(|w| w == name.as_str()))
             .flat_map(|(_, outcomes)| outcomes)
-            .any(|outcome| outcome == "failure" || outcome == "cancelled")
+            .any(|outcome| is_failed(outcome) || outcome == "cancelled")
     }
 
     /// Whether all the latest runs of the workflow, or of all, passed.
@@ -46,11 +55,11 @@ impl Commit {
         latest.peek().is_some() && latest.all(|outcome| outcome == Some("success")) && !self.not_green(workflow)
     }
 
-    /// How a workflow which was not green was not: `failure` if any run of it failed, else
-    /// `cancelled`, and whether a later run then passed.
+    /// How a workflow which was not green was not: `failure` if any run of it failed, as `FAILED`
+    /// has them, else `cancelled`, and whether a later run then passed.
     pub fn worst(&self, workflow: &str) -> Option<(&'static str, bool)> {
         let outcomes = self.checks.get(workflow)?;
-        let worst = if outcomes.iter().any(|o| o == "failure") {
+        let worst = if outcomes.iter().any(|o| is_failed(o)) {
             "failure"
         } else if outcomes.iter().any(|o| o == "cancelled") {
             "cancelled"
@@ -73,7 +82,7 @@ impl Commit {
     pub fn run_of(&self, workflow: &str, failures: &[Failure]) -> Option<String> {
         let latest = self.latest(workflow)?;
         latest.run_id.or_else(|| {
-            (latest.outcome == "failure")
+            is_failed(&latest.outcome)
                 .then(|| failure_of(failures, &self.sha, workflow).map(|f| f.run_id.clone()).filter(|id| !id.is_empty()))?
         })
     }
@@ -83,7 +92,8 @@ impl Commit {
         let (worst, _) = self.worst(workflow)?;
         let outcomes = self.checks.get(workflow)?;
         let ids = self.runs.get(workflow).filter(|ids| ids.len() == outcomes.len())?;
-        outcomes.iter().zip(ids).rev().find(|(o, id)| *o == worst && !id.is_empty()).map(|(_, id)| id.clone())
+        let went = |o: &str| if worst == "failure" { is_failed(o) } else { o == worst };
+        outcomes.iter().zip(ids).rev().find(|(o, id)| went(o) && !id.is_empty()).map(|(_, id)| id.clone())
     }
 
     /// Its first seven characters, as some runs only have that much of it.
@@ -157,6 +167,14 @@ pub fn months_back(now: &str, hours: u32) -> Vec<String> {
     months
 }
 
+/// The months whose reports what is failing on a branch is worked out from, as of `now`
+/// (`YYYY-MM-DDTHH:MM:SSZ`, or the day): its own, and always the one before, as the runs before
+/// those of the last hours, which say whether what failed lately failed before, may be in it.
+pub fn failing_months(now: &str) -> Vec<String> {
+    let Some(month) = day_of(now).map(|day| day[..7].to_string()) else { return Vec::new() };
+    vec![month_step(&month, -1), month]
+}
+
 /// Of `months`, those whose reports were not `had`, as they should be: those which are `listed`,
 /// and that of `now`, whether it is or not, as what failed lately is in it; though not one which
 /// could not be had, `failed`, as that is said otherwise.
@@ -165,23 +183,31 @@ pub fn months_missing<'a>(months: &'a [String], now: &str, had: impl Fn(&str) ->
     months.iter().map(String::as_str).filter(|month| !had(month) && (listed(month) || current.as_deref() == Some(*month))).collect()
 }
 
-/// The commits of a branch which were not green, as the reports count them, of the `hours`
-/// before `now` (`YYYY-MM-DDTHH:MM:SSZ`), the newest first, each with the report it is in.
-pub fn not_green_since<'a>(reports: &[&'a Report], branch: &str, now: &str, hours: u32) -> Vec<(&'a Report, &'a Commit)> {
-    let Some(since) = seconds_of(now).map(|now| now - i64::from(hours) * 3_600) else { return Vec::new() };
+/// The commits of a branch in the reports, the newest first, each once, with the report it is
+/// in, of those whose dates are times.
+pub fn history_of<'a>(reports: &[&'a Report], branch: &str) -> Vec<(&'a Report, &'a Commit)> {
     let mut found: Vec<(&Report, &Commit)> = reports
         .iter()
         .filter_map(|report| Some((*report, report.branches.get(branch)?)))
         .flat_map(|(report, branch)| branch.history.iter().map(move |commit| (report, commit)))
-        .filter(|(_, commit)| seconds_of(&commit.date).is_some_and(|date| date >= since))
+        .filter(|(_, commit)| seconds_of(&commit.date).is_some())
         .collect();
     // As a commit may be in the reports of two months, if they overlap, of which the one made
-    // last is kept, as it has the most of what ran of it; and only then whether it was green, so
-    // that it was not, in an older report, is not kept if it was in the newer.
+    // last is kept, as it has the most of what ran of it.
     found.sort_by(|(r, a), (s, b)| b.date.cmp(&a.date).then_with(|| s.generated.cmp(&r.generated)));
     let mut seen = std::collections::BTreeSet::new();
     found.retain(|(_, commit)| seen.insert(commit.sha.clone()));
-    found.retain(|(_, commit)| commit.not_green(None));
+    found
+}
+
+/// The commits of a branch which were not green, as the reports count them, of the `hours`
+/// before `now` (`YYYY-MM-DDTHH:MM:SSZ`), the newest first, each with the report it is in: of
+/// `history_of` them, so that one which was not green, in an older report, is not kept if it
+/// was in the newer.
+pub fn not_green_since<'a>(reports: &[&'a Report], branch: &str, now: &str, hours: u32) -> Vec<(&'a Report, &'a Commit)> {
+    let Some(since) = seconds_of(now).map(|now| now - i64::from(hours) * 3_600) else { return Vec::new() };
+    let mut found = history_of(reports, branch);
+    found.retain(|(_, commit)| seconds_of(&commit.date).is_some_and(|date| date >= since) && commit.not_green(None));
     found
 }
 
@@ -232,6 +258,9 @@ mod tests {
         assert_eq!(months_back(now, 24), vec!["2026-11", "2026-12"]);
         assert_eq!(months_back("2026-12-02T12:00:00Z", 24), vec!["2026-12"]);
         assert!(months_back("now", 24).is_empty());
+        assert_eq!(failing_months("2026-12-31T12:00:00Z"), vec!["2026-11", "2026-12"]);
+        assert_eq!(failing_months("2027-01-01"), vec!["2026-12", "2027-01"]);
+        assert!(failing_months("now").is_empty());
         let found = not_green_since(&[&november, &december], "main", now, 24);
         assert_eq!(found.iter().map(|(_, c)| c.sha.as_str()).collect::<Vec<_>>(), vec!["new", "late"]);
         assert_eq!(found[0].0.github().commit("new"), "https://github.com/envoyproxy/envoy/commit/new");
@@ -344,5 +373,13 @@ mod tests {
         };
         assert_eq!(cancelled.worst_run("B"), Some("5".to_string()));
         assert_eq!(retried.short(), "abc1234");
+        // A run which timed out, or could not start, failed.
+        let timed_out = Commit {
+            runs: [("A".to_string(), vec!["5".to_string(), "6".to_string()])].into_iter().collect(),
+            ..commit(&[("A", &["timed_out", "startup_failure"])])
+        };
+        assert!(timed_out.not_green(None));
+        assert_eq!((timed_out.worst("A"), timed_out.worst_run("A")), (Some(("failure", false)), Some("6".to_string())));
+        assert_eq!(outcome(&timed_out), "1 failed");
     }
 }
