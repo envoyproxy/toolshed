@@ -3,6 +3,7 @@
 //! reports.
 
 use super::fetch;
+use super::flash::{self, flash};
 use super::ui;
 use crate::model::{self, Columns, Had, Item, Known, List, Report, Source, VIEWED_KEY, Viewed, chosen, known};
 use crate::route::{self, Route};
@@ -158,16 +159,19 @@ impl Looked {
 fn chip(list: &List, current: bool) -> impl IntoView + use<> {
     let href = route::with_query(&Route::Oncall.href(), &[("view", "tasks".into()), ("list", list.key.into())]);
     let class = format!("tab {}{}", list.status.class(), if current { " current" } else { "" });
+    // Only the count flashes, as the chip's colour says how the list is going.
+    let count = list.count();
+    let changed = flash::value(&flash::on_page(&format!("tasks {}", list.key)), &count);
     // How it is going is said, not only by its colour, to those who do not see it.
     view! {
         <a class=class href=href title=format!("{}: {}", list.name, list.why) aria-current=current.then_some("page")>
-            {format!("{} ({})", list.short, list.count())}
+            {list.short.clone()} " (" <span use:flash=changed>{count}</span> ")"
             <span class="visually-hidden">{format!(": {}", list.why)}</span>
         </a>
     }
 }
 
-fn row(item: &Item, columns: Columns, now: &str, looked: &Looked) -> impl IntoView + use<> {
+fn row(item: &Item, columns: Columns, now: &str, looked: &Looked, changed: bool) -> impl IntoView + use<> {
     // A commit as it is elsewhere, linked to it with GitHub's mark, then its title, or else the
     // title, linked to what it is, marked as what it is: a pull request, or an issue; then its
     // changes, if they are linked to apart from it. Following that, in this tab or another, is
@@ -271,7 +275,7 @@ fn row(item: &Item, columns: Columns, now: &str, looked: &Looked) -> impl IntoVi
     // Cut short, if it is long, so it is all here.
     let full = item.title.clone();
     view! {
-        <tr>
+        <tr use:flash=changed>
             <th scope="row" class="title" title=full>{title}</th>
             {author}
             {assignees}
@@ -309,13 +313,18 @@ fn failed_tests(job: &model::Note, opened: Option<(RwSignal<BTreeSet<String>>, S
 }
 
 fn table(list: &List, shown: RwSignal<usize>, now: &str, looked: &Looked) -> AnyView {
+    // Noted even when empty, so the first to come flashes. An item holds only what does not
+    // change as the clock moves on, as its age is worked out as it is drawn.
+    let keys: Vec<String> = list.items.iter().map(Item::key).collect();
+    let rows = keys.iter().zip(&list.items).map(|(key, item)| (key.as_str(), model::fingerprint(item)));
+    let changed = flash::rows(&flash::on_page(&format!("tasks {}", list.key)), rows);
     let count = list.items.len();
     if count == 0 {
         return view! { <p class="note">{list.empty()}</p> }.into_any();
     }
     let columns = list.columns();
     let head = |shown: bool, class: &'static str, name: &'static str| shown.then(|| view! { <th scope="col" class=class>{name}</th> });
-    let rows = list.items.iter().take(shown.get()).map(|item| row(item, columns, now, looked)).collect_view();
+    let rows = list.items.iter().zip(&keys).take(shown.get()).map(|(item, key)| row(item, columns, now, looked, changed.contains(key))).collect_view();
     view! {
         <div class="tasks-scroll">
         <table class=format!("list tasks {}", list.key)>

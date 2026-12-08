@@ -151,6 +151,8 @@ pub struct Item {
     pub sha: Option<String>,
     /// Whether it is an issue, rather than a pull request, as its link is marked.
     pub issue: bool,
+    /// The number of the pull request or issue it is, if it is one.
+    pub number: Option<u64>,
     /// Of a commit which failed, how, as the chip of its list says, and as it is said.
     pub failed: Option<(Status, &'static str)>,
     /// Where its changes are, if they are linked to apart from it, as a pull request's are, whose
@@ -175,6 +177,16 @@ pub struct Item {
 }
 
 impl Item {
+    /// What it is known by in its list, which stays the same as it changes: the commit it is,
+    /// or else the number of the pull request or issue it is, or else its title.
+    pub fn key(&self) -> String {
+        match (&self.sha, self.number) {
+            (Some(sha), _) => sha.clone(),
+            (None, Some(number)) => format!("#{number}"),
+            (None, None) => self.title.clone(),
+        }
+    }
+
     /// How long ago it was since, as of `now`.
     pub fn age(&self, now: &str) -> String {
         age_since(&self.since, now)
@@ -518,6 +530,7 @@ impl Tasks {
     pub fn lists(&self, now: &str) -> Vec<List> {
         let pull = |pull: &Pull| Item {
             href: self.href(&format!("pull/{}", pull.number)),
+            number: Some(pull.number),
             title: titled(&pull.title, format!("#{}", pull.number)),
             author: pull.author.clone(),
             assignees: pull.assignees.clone(),
@@ -528,6 +541,7 @@ impl Tasks {
         };
         let issue = |issue: &Issue| Item {
             href: self.href(&format!("issues/{}", issue.number)),
+            number: Some(issue.number),
             title: titled(&issue.title, format!("#{}", issue.number)),
             author: issue.author.clone(),
             since: issue.created.clone(),
@@ -542,6 +556,7 @@ impl Tasks {
         let deploy = |deploy: &Deploy| Item {
             href: self.href(&format!("pull/{}", deploy.number)),
             changes: self.href(&pinned(deploy).unwrap_or_else(|| format!("pull/{}/files", deploy.number))),
+            number: Some(deploy.number),
             look_first: Some(pinned(deploy).map_or(Look::Unknown, |_| Look::At(viewed_key(deploy.number, &deploy.sha)))),
             title: titled(&deploy.title, format!("#{}", deploy.number)),
             author: deploy.author.clone(),
@@ -610,6 +625,26 @@ mod tests {
                             {"number": 9, "title": "Old", "author": "eve", "run": 12, "created": "2026-12-06T09:00:00Z"}]}"#,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn items_are_known_by_commit_then_number_then_title() {
+        let titled = Item { title: "Flaky".into(), ..Item::default() };
+        assert_eq!(titled.key(), "Flaky");
+        let numbered = Item { number: Some(3), ..titled.clone() };
+        assert_eq!(numbered.key(), "#3");
+        assert_eq!(Item { sha: Some("abc".into()), ..numbered }.key(), "abc");
+        // A run waiting to be approved is known by its pull request, whichever commit it is of.
+        let deploys = |sha: &str| {
+            let tasks: Tasks = serde_json::from_str(&format!(
+                r#"{{"repo": "o/r", "unassigned": [], "stalled": [], "triage": [], "deploys": [{{"number": 8, "title": "Fix", "run": 11, "sha": "{sha}", "base": "main"}}]}}"#
+            ))
+            .unwrap();
+            tasks.lists(NOW).into_iter().find(|list| list.key == "deploys").unwrap().items.remove(0)
+        };
+        let (was, now) = (deploys("abc"), deploys("def"));
+        assert_eq!((was.key(), now.key()), ("#8".to_string(), "#8".to_string()));
+        assert_ne!(crate::model::fingerprint(&was), crate::model::fingerprint(&now));
     }
 
     #[test]

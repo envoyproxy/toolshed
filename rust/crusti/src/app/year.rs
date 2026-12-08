@@ -1,6 +1,7 @@
 //! A year: all the branches by month, and each branch by week.
 
 use super::fetch::{self, has_report};
+use super::flash::{self, flash};
 use super::tests::year_tests;
 use super::ui::{self, svg};
 use super::today;
@@ -24,6 +25,9 @@ pub fn year_page(year: i32) -> AnyView {
             Ok(found) => found,
             Err(fetching) => return fetching,
         };
+        // A branch new to the year flashes as a whole, as its cells were not drawn before, and noted
+        // even when there are none, so the first to come flashes.
+        let new = flash::rows(&flash::on_page("branches"), rows.iter().map(|row| (row.branch.as_str(), 0)));
         if rows.is_empty() {
             return view! {
                 {ui::problems("reports", &reports.problems)}
@@ -42,28 +46,40 @@ pub fn year_page(year: i32) -> AnyView {
         let body = rows
             .iter()
             .map(|row| {
+                // A new row flashes in each of its cells, as each has a background of its own.
+                let is_new = new.contains(&row.branch);
                 let cells = row
                     .months
                     .iter()
                     .zip(keys.iter())
                     .map(|(tally, key)| match tally {
-                        Some(tally) => view! {
-                            <td class=format!("cell {}", rate_class(tally.rate()))>
-                                <a href=month_href(key, None, &row.branch) title=tally.title()>{rate_text(tally.rate())}</a>
-                            </td>
+                        Some(tally) => {
+                            let rate = rate_text(tally.rate());
+                            let changed = flash::value(&flash::on_page(&format!("{} {key}", row.branch)), &rate) || is_new;
+                            view! {
+                                <td class=format!("cell {}", rate_class(tally.rate())) use:flash=changed>
+                                    <a href=month_href(key, None, &row.branch) title=tally.title()>{rate}</a>
+                                </td>
+                            }
+                            .into_any()
                         }
-                        .into_any(),
-                        None => view! { <td class="cell rate-none">"–"</td> }.into_any(),
+                        // Noted too, so a branch's first result in a month flashes.
+                        None => {
+                            let changed = flash::value(&flash::on_page(&format!("{} {key}", row.branch)), "–") || is_new;
+                            view! { <td class="cell rate-none" use:flash=changed>"–"</td> }.into_any()
+                        }
                     })
                     .collect_view();
+                let total = rate_text(row.total.rate());
+                let changed = flash::value(&flash::on_page(&format!("{} {year}", row.branch)), &total) || is_new;
                 view! {
-                    <tr>
+                    <tr use:flash=is_new>
                         <th class="branch">
                             <a href=Route::Branch { year, branch: row.branch.clone() }.href()>{row.branch.clone()}</a>
                         </th>
                         {cells}
-                        <td class=format!("cell total {}", rate_class(row.total.rate())) title=row.total.title()>
-                            {rate_text(row.total.rate())}
+                        <td class=format!("cell total {}", rate_class(row.total.rate())) title=row.total.title() use:flash=changed>
+                            {total}
                         </td>
                     </tr>
                 }
@@ -104,6 +120,7 @@ pub fn branch_year_page(year: i32, branch: String) -> AnyView {
         };
         let tabs = ui::year_tabs(year, &rows, Some(&branch));
         let Some(row) = rows.iter().find(|row| row.branch == branch) else {
+            ui::no_headline();
             return view! {
                 {tabs}
                 {ui::problems("reports", &reports.problems)}
@@ -237,14 +254,16 @@ fn month_strip(keys: &[String], row: &model::YearRow) -> impl IntoView + use<> {
         .map(|(key, tally)| {
             let rate = tally.and_then(|t| t.rate());
             let title = model::Tally::describe(*tally, key);
+            // As its title says, as it shows the month, and its rate only by its colour.
+            let changed = flash::value(&flash::on_page(&format!("strip {key}")), &title);
             match tally {
                 Some(_) => view! {
-                    <a class=format!("day month {}", rate_class(rate)) href=month_href(key, None, &row.branch) title=title>
+                    <a class=format!("day month {}", rate_class(rate)) href=month_href(key, None, &row.branch) title=title use:flash=changed>
                         {month_name(key)}
                     </a>
                 }
                 .into_any(),
-                None => view! { <span class="day month rate-none" title=title>{month_name(key)}</span> }.into_any(),
+                None => view! { <span class="day month rate-none" title=title use:flash=changed>{month_name(key)}</span> }.into_any(),
             }
         })
         .collect_view()

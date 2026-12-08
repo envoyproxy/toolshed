@@ -3,6 +3,7 @@
 
 use super::failures::{Filter, failure_table, most_failed_jobs};
 use super::fetch::{self, Fetched};
+use super::flash::{self, flash};
 use super::runs::runs_table;
 use super::tests::tests_summary;
 use super::ui::{self, Link, Tab};
@@ -16,11 +17,14 @@ pub fn month_page(month: String, day: Option<String>, branch: String, runs: bool
     (move || match fetch::report(&month) {
         Fetched::Loading => ui::fetching(format!("the report of {month}")),
         Fetched::Loaded(report) => branch_page(&report, &month, day.as_deref(), &branch, runs),
-        fetched => view! {
+        fetched => {
+            ui::no_headline();
+            view! {
             {ui::month_steps(period_name(&month, day.as_deref()), &month, day.as_deref(), &branch, link)}
             {ui::not_had(&fetched, &month)}
+            }
+            .into_any()
         }
-        .into_any(),
     })
     .into_any()
 }
@@ -67,6 +71,7 @@ fn branch_page(report: &Report, month: &str, day: Option<&str>, branch: &str, ru
         return view! { {header} {all_branches(report, month, day, link)} }.into_any();
     }
     let Some(data) = report.branches.get(branch) else {
+        ui::no_headline();
         return view! { {header} {nothing(branch, None)} }.into_any();
     };
     let tally = report.tally(Some(branch), day);
@@ -76,7 +81,7 @@ fn branch_page(report: &Report, month: &str, day: Option<&str>, branch: &str, ru
     if runs {
         return view! {
             {header}
-            {(tally.with_ci > 0).then(|| ui::headline(tally, false))}
+            {if tally.with_ci > 0 { Some(ui::headline(tally, false)) } else { ui::no_headline(); None }}
             {days}
             {runs_table(&github, &data.history, &data.failures, month, day, branch)}
         }
@@ -85,6 +90,7 @@ fn branch_page(report: &Report, month: &str, day: Option<&str>, branch: &str, ru
     // A day or month CI did not run on has nothing else to summarise, but the tests of reruns
     // of earlier commits which failed on it.
     if tally.with_ci == 0 {
+        ui::no_headline();
         return view! { {header} {days} {nothing(branch, day)} {tests_summary(month, day, branch)} }.into_any();
     }
 
@@ -187,7 +193,12 @@ fn all_branches(report: &Report, month: &str, day: Option<&str>, link: Link) -> 
     let tally_of = |date: &str| report.tally(None, Some(date));
     let tally = report.tally(None, day);
     let days = ui::day_strip(month, day, "", link, &tally_of);
+    // A branch new to the month flashes as a whole, as its cells were not drawn before, and
+    // noted even when CI did not run, so the first to come flashes.
+    let names = report.branch_names();
+    let new = flash::rows(&flash::on_page("branches"), names.iter().map(|name| (name.as_str(), 0)));
     if tally.with_ci == 0 {
+        ui::no_headline();
         return view! { {days} {nothing("any branch", day)} {tests_summary(month, day, "")} }.into_any();
     }
     let dates = model::days_of(month);
@@ -198,33 +209,39 @@ fn all_branches(report: &Report, month: &str, day: Option<&str>, link: Link) -> 
             view! { <th class=class>{date[8..].to_string()}</th> }
         })
         .collect_view();
-    let rows = report
-        .branch_names()
+    let rows = names
         .into_iter()
         .map(|name| {
+            // A new row flashes in each of its cells, as each has a background of its own.
+            let is_new = new.contains(&name);
             let cells = dates
                 .iter()
                 .map(|date| {
                     let t = Some(report.tally(Some(&name), Some(date))).filter(|t| t.with_ci > 0);
                     let selected = if day == Some(date.as_str()) { " selected" } else { "" };
+                    let title = Tally::describe(t, &format!("{name}, {date}"));
+                    // As its title says, with how many commits, as the dot has no text.
+                    let changed = flash::value(&flash::on_page(&format!("{name} {date}")), &title) || is_new;
                     match t {
                         Some(t) => view! {
-                            <td class=format!("cell dot {}{selected}", rate_class(t.rate()))>
-                                <a href=link(month, Some(date), &name) title=Tally::describe(Some(t), &format!("{name}, {date}"))>" "</a>
+                            <td class=format!("cell dot {}{selected}", rate_class(t.rate())) use:flash=changed>
+                                <a href=link(month, Some(date), &name) title=title>" "</a>
                             </td>
                         }
                         .into_any(),
-                        None => view! { <td class=format!("cell dot rate-none{selected}")></td> }.into_any(),
+                        None => view! { <td class=format!("cell dot rate-none{selected}") use:flash=changed></td> }.into_any(),
                     }
                 })
                 .collect_view();
             let total = report.tally(Some(&name), day);
+            let rate = rate_text(total.rate());
+            let changed = flash::value(&flash::on_page(&format!("{name} total")), &rate) || is_new;
             view! {
-                <tr>
+                <tr use:flash=is_new>
                     <th class="branch"><a href=link(month, day, &name)>{name.clone()}</a></th>
                     {cells}
-                    <td class=format!("cell total {}", rate_class(total.rate())) title=total.title()>
-                        {rate_text(total.rate())}
+                    <td class=format!("cell total {}", rate_class(total.rate())) title=total.title() use:flash=changed>
+                        {rate}
                     </td>
                 </tr>
             }

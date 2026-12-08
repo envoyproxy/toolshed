@@ -97,6 +97,11 @@ impl Manifest {
         serde_json::from_str(text).ok()
     }
 
+    /// The files which are new since the manifest before, as they were not listed in it.
+    pub fn listed_since<'a>(&'a self, before: &Manifest) -> Vec<&'a str> {
+        self.files.keys().filter(|path| !before.files.contains_key(*path)).map(String::as_str).collect()
+    }
+
     /// The files which are new, or other, or gone, since the manifest before.
     pub fn changed<'a>(&'a self, before: &'a Manifest) -> Vec<&'a str> {
         let mut changed: Vec<&str> = self
@@ -168,6 +173,7 @@ mod tests {
         let after = manifest(&[("a.json", "1"), ("b.json", "9"), ("d.json", "4")]);
         assert_eq!(after.changed(&before), vec!["b.json", "d.json", "c.json"]);
         assert!(before.changed(&before).is_empty());
+        assert_eq!(after.listed_since(&before), vec!["d.json"]);
         let parsed = Manifest::parse(r#"{"updated": "x", "every": 900, "files": {"a.json": "1"}, "more": 1}"#).unwrap();
         assert_eq!(parsed.files.len(), 1);
         assert_eq!(parsed.site, "");

@@ -2,6 +2,7 @@
 
 mod failures;
 mod fetch;
+mod flash;
 mod live;
 mod month;
 mod oncall;
@@ -62,6 +63,8 @@ impl Day {
             let now = today();
             for (signal, now) in [(day, &now[..10]), (minute, &now[..16])] {
                 if signal.get_untracked() != now {
+                    // The clock moving on redraws the page without new data.
+                    flash::quiet();
                     signal.set(now.to_string());
                 }
             }
@@ -119,6 +122,9 @@ fn app() -> impl IntoView {
         show_icon(&crate::favicon::icon(status.loaded().map(|badge| badge.message.as_str())));
     });
     let on_change = Closure::<dyn Fn()>::new(move || {
+        // As does going to another page, or another view of one, which is drawn afresh.
+        flash::left_page();
+        fetch::forget_listed();
         stores.forget_failed();
         route.set(current_route());
     });
