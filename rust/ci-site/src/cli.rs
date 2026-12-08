@@ -29,11 +29,12 @@ Usage: oncall <command> ...
         [--now <YYYY-MM-DDTHH:MM:SSZ>]
       Write tasks.json, which the site reads, of what is to be done: the pull requests no
       maintainer is assigned, those whose review is stalled, the issues to triage, and the runs
-      waiting to be approved. Each <json> is as `gh api --paginate` gives it: the open pull
-      requests, the issues to triage, and the runs waiting to be approved. The maintainers are
-      a login a line. The reviews, if they are given, are as `gh api graphql --paginate` gives
-      the number, reviewDecision, comments and reviewThreads (totalCount of each), and
-      latestOpinionatedReviews (state and author's login) of the open pull requests.
+      waiting to be approved, but for those of drafts. Each <json> is as `gh api --paginate`
+      gives it: the open pull requests, the issues to triage, and the runs waiting to be
+      approved. The maintainers are a login a line. The reviews, if they are given, are as
+      `gh api graphql --paginate` gives the number, reviewDecision, comments and reviewThreads
+      (totalCount of each), and latestOpinionatedReviews (state and author's login) of the
+      open pull requests.
       Of each, only numbers, logins, times and titles are kept. The rules are:
         --skip-author <login>            Whose pull requests are not waiting, such as bots'.
                                          It may be given more than once.
