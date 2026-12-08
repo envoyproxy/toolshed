@@ -72,13 +72,13 @@
 //     "python-gnupg==0.5.7",
 //     "pyyaml==6.0.4",
 //     "requests==2.33.0",
-//     "roman-numerals-py==3.1.0",
+//     "roman-numerals==4.1.0",
 //     "setuptools==84.2.1",
 //     "snowballstemmer==3.0.1",
 //     "sphinx-copybutton==0.5.2",
 //     "sphinx-rtd-theme==3.1.0",
 //     "sphinx-tabs==3.5.0",
-//     "sphinx==8.2.3",
+//     "sphinx==9.1.1",
 //     "sphinxcontrib-applehelp==2.0.0",
 //     "sphinxcontrib-devhelp==2.0.0",
 //     "sphinxcontrib-htmlhelp==2.1.0",
@@ -4989,24 +4989,19 @@
           "artifacts": [
             {
               "algorithm": "sha256",
-              "hash": "9da2ad2fb670bcf24e81070ceb3be72f6c11c440d73bd579fbeca1e9f330954c",
-              "url": "https://files.pythonhosted.org/packages/53/97/d2cbbaa10c9b826af0e10fdf836e1bf344d9f0abb873ebc34d1f49642d3f/roman_numerals_py-3.1.0-py3-none-any.whl"
+              "hash": "647ba99caddc2cc1e55a51e4360689115551bf4476d90e8162cf8c345fe233c7",
+              "url": "https://files.pythonhosted.org/packages/04/54/6f679c435d28e0a568d8e8a7c0a93a09010818634c3c3907fc98d8983770/roman_numerals-4.1.0-py3-none-any.whl"
             },
             {
               "algorithm": "sha256",
-              "hash": "be4bf804f083a4ce001b5eb7e3c0862479d10f94c936f6c4e5f250aa5ff5bd2d",
-              "url": "https://files.pythonhosted.org/packages/30/76/48fd56d17c5bdbdf65609abbc67288728a98ed4c02919428d4f52d23b24b/roman_numerals_py-3.1.0.tar.gz"
+              "hash": "1af8b147eb1405d5839e78aeb93131690495fe9da5c91856cb33ad55a7f1e5b2",
+              "url": "https://files.pythonhosted.org/packages/ae/f9/41dc953bbeb056c17d5f7a519f50fdf010bd0553be2d630bc69d1e022703/roman_numerals-4.1.0.tar.gz"
             }
           ],
-          "project_name": "roman-numerals-py",
-          "requires_dists": [
-            "mypy==1.15.0; extra == \"lint\"",
-            "pyright==1.1.394; extra == \"lint\"",
-            "pytest>=8; extra == \"test\"",
-            "ruff==0.9.7; extra == \"lint\""
-          ],
-          "requires_python": ">=3.9",
-          "version": "3.1.0"
+          "project_name": "roman-numerals",
+          "requires_dists": [],
+          "requires_python": ">=3.10",
+          "version": "4.1.0"
         },
         {
           "artifacts": [
@@ -5099,13 +5094,13 @@
           "artifacts": [
             {
               "algorithm": "sha256",
-              "hash": "4405915165f13521d875a8c29c8970800a0141c14cc5416a38feca4ea5d9b9c3",
-              "url": "https://files.pythonhosted.org/packages/31/53/136e9eca6e0b9dc0e1962e2c908fbea2e5ac000c2a2fbd9a35797958c48b/sphinx-8.2.3-py3-none-any.whl"
+              "hash": "f8b60013ce25017be41a509e5c2d265bc1918410061315c36b809c7f335646c0",
+              "url": "https://files.pythonhosted.org/packages/47/18/3c66ea76da7de47e716b181c35bdbfafbd5e9af0bb247b14578e9de348e9/sphinx-9.1.1-py3-none-any.whl"
             },
             {
               "algorithm": "sha256",
-              "hash": "398ad29dee7f63a75888314e9424d40f52ce5a6a87ae88e7071e80af296ec348",
-              "url": "https://files.pythonhosted.org/packages/38/ad/4360e50ed56cb483667b8e6dadf2d3fda62359593faabbe749a27c4eaca6/sphinx-8.2.3.tar.gz"
+              "hash": "48b627f02908f22c601b3ba9c7b17265b4f315dd05c8bc64cd4da41183f44fbc",
+              "url": "https://files.pythonhosted.org/packages/fc/73/567727fc8c8d85bc3adc88a246e12937cfda8d565cf1d80e85bceaa61fe5/sphinx-9.1.1.tar.gz"
             }
           ],
           "project_name": "sphinx",
@@ -5114,43 +5109,23 @@
             "Pygments>=2.17",
             "alabaster>=0.7.14",
             "babel>=2.13",
-            "betterproto==2.0.0b6; extra == \"lint\"",
             "colorama>=0.4.6; sys_platform == \"win32\"",
-            "cython>=3.0; extra == \"test\"",
             "defusedxml>=0.7.1; extra == \"test\"",
-            "docutils<0.22,>=0.20",
+            "docutils<0.23,>=0.21",
             "imagesize>=1.3",
-            "mypy==1.15.0; extra == \"lint\"",
             "packaging>=23.0",
-            "pypi-attestations==0.0.21; extra == \"lint\"",
-            "pyright==1.1.395; extra == \"lint\"",
-            "pytest-xdist[psutil]>=3.4; extra == \"test\"",
-            "pytest>=8.0; extra == \"lint\"",
-            "pytest>=8.0; extra == \"test\"",
             "requests>=2.30.0",
-            "roman-numerals-py>=1.0.0",
-            "ruff==0.9.9; extra == \"lint\"",
-            "setuptools>=70.0; extra == \"test\"",
+            "roman-numerals>=1.0.0",
             "snowballstemmer>=2.2",
-            "sphinx-lint>=0.9; extra == \"lint\"",
             "sphinxcontrib-applehelp>=1.0.7",
             "sphinxcontrib-devhelp>=1.0.6",
             "sphinxcontrib-htmlhelp>=2.0.6",
             "sphinxcontrib-jsmath>=1.0.1",
             "sphinxcontrib-qthelp>=1.0.6",
-            "sphinxcontrib-serializinghtml>=1.1.9",
-            "sphinxcontrib-websupport; extra == \"docs\"",
-            "types-Pillow==10.2.0.20240822; extra == \"lint\"",
-            "types-Pygments==2.19.0.20250219; extra == \"lint\"",
-            "types-colorama==0.4.15.20240311; extra == \"lint\"",
-            "types-defusedxml==0.7.0.20240218; extra == \"lint\"",
-            "types-docutils==0.21.0.20241128; extra == \"lint\"",
-            "types-requests==2.32.0.20241016; extra == \"lint\"",
-            "types-urllib3==1.26.25.14; extra == \"lint\"",
-            "typing_extensions>=4.9; extra == \"test\""
+            "sphinxcontrib-serializinghtml>=1.1.9"
           ],
-          "requires_python": ">=3.11",
-          "version": "8.2.3"
+          "requires_python": ">=3.12",
+          "version": "9.1.1"
         },
         {
           "artifacts": [
@@ -6682,13 +6657,13 @@
     "python-gnupg==0.5.7",
     "pyyaml==6.0.4",
     "requests==2.33.0",
-    "roman-numerals-py==3.1.0",
+    "roman-numerals==4.1.0",
     "setuptools==84.2.1",
     "snowballstemmer==3.0.1",
     "sphinx-copybutton==0.5.2",
     "sphinx-rtd-theme==3.1.0",
     "sphinx-tabs==3.5.0",
-    "sphinx==8.2.3",
+    "sphinx==9.1.1",
     "sphinxcontrib-applehelp==2.0.0",
     "sphinxcontrib-devhelp==2.0.0",
     "sphinxcontrib-htmlhelp==2.1.0",
