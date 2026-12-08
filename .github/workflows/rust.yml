@@ -385,14 +385,14 @@ jobs:
       with:
         toolchain: stable
         target: wasm32-unknown-unknown
-        cache-workspaces: rust/ci-site -> target
+        cache-workspaces: rust/crusti -> target
     - name: Test
       run: cargo test --locked
-      working-directory: rust/ci-site
+      working-directory: rust/crusti
     # Who is on-call, from the command line, which is not for the web.
     - name: Build oncall
       run: cargo build --release --locked --bin oncall
-      working-directory: rust/ci-site
+      working-directory: rust/crusti
     - name: Install trunk
       run: |
         curl -sSfL -o "${RUNNER_TEMP}/trunk.tar.gz" \
@@ -406,46 +406,46 @@ jobs:
         TRUNK_SHA256: 26fca8a9952e46cd7d8b8b9a2e2c1786c090fc14b8e10b6678ab4d0f9f1a385f
     - name: Build
       run: trunk build --release --locked --public-url ./ --dist "${RUNNER_TEMP}/site/ci"
-      working-directory: rust/ci-site
+      working-directory: rust/crusti
     # As it is in the bucket, so that it can be looked at with `python3 -m http.server` in the
     # preview artifact and `/ci/index.html`, as it cannot fetch the reports from another site.
     - name: Add the reports there are now
       run: ./reports.sh envoy-cncf-postsubmit "${RUNNER_TEMP}/site"
-      working-directory: rust/ci-site
+      working-directory: rust/crusti
     # Only to be looked at: it is not in what is released.
     - name: Add an example rotation, if there is none
       run: ./example.sh "${RUNNER_TEMP}/site" target/release/oncall
-      working-directory: rust/ci-site
+      working-directory: rust/crusti
     # Each kind of page, as a browser shows it, from the reports there are now. As those change,
     # what is looked for in them may not be there any more, which fails pull requests, to be
     # looked at, but not what is pushed, so that it is still released.
     - name: Look at it
       continue-on-error: ${{ github.event_name != 'pull_request' }}
       run: ./look.sh "${RUNNER_TEMP}/site" "${RUNNER_TEMP}/pages" pages.yaml
-      working-directory: rust/ci-site
+      working-directory: rust/crusti
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       if: always()
       with:
-        name: ci-site-pages
+        name: crusti-pages
         path: ${{ runner.temp }}/pages
         retention-days: 7
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
-        name: ci-site-preview
+        name: crusti-preview
         path: ${{ runner.temp }}/site
         retention-days: 7
     # Released with the bins, without the reports, to be uploaded beside them.
     - name: Package the site
-      id: site-version
+      id: crusti-version
       run: |
         VERSION=$(cargo metadata --no-deps --format-version=1 | jq -r '.packages[0].version')
-        tar czf "${GITHUB_WORKSPACE}/ci-site-${VERSION}.tar.gz" --exclude=.trunk-lock -C "${RUNNER_TEMP}/site" ci
+        tar czf "${GITHUB_WORKSPACE}/crusti-${VERSION}.tar.gz" --exclude=.trunk-lock -C "${RUNNER_TEMP}/site" ci
         echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-      working-directory: rust/ci-site
+      working-directory: rust/crusti
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
-        name: rust-artifacts-ci-site-${{ steps.site-version.outputs.version }}
-        path: ci-site-${{ steps.site-version.outputs.version }}.tar.gz
+        name: rust-artifacts-crusti-${{ steps.crusti-version.outputs.version }}
+        path: crusti-${{ steps.crusti-version.outputs.version }}.tar.gz
         retention-days: 30
     # Released with the bins as well, to publish the rotation which the site reads.
     - name: Package oncall
@@ -453,12 +453,12 @@ jobs:
         strip target/release/oncall
         cp target/release/oncall "${GITHUB_WORKSPACE}/oncall-${VERSION}-amd64"
       env:
-        VERSION: ${{ steps.site-version.outputs.version }}
-      working-directory: rust/ci-site
+        VERSION: ${{ steps.crusti-version.outputs.version }}
+      working-directory: rust/crusti
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:
-        name: rust-artifacts-oncall-${{ steps.site-version.outputs.version }}-amd64
-        path: oncall-${{ steps.site-version.outputs.version }}-amd64
+        name: rust-artifacts-oncall-${{ steps.crusti-version.outputs.version }}-amd64
+        path: oncall-${{ steps.crusti-version.outputs.version }}-amd64
         retention-days: 30
 
   status:

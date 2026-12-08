@@ -13,7 +13,7 @@ updates:
 - package-ecosystem: cargo
   directories:
   - /rust
-  - /rust/ci-site
+  - /rust/crusti
   schedule:
     interval: daily
   groups:

@@ -1,11 +1,11 @@
 //! `oncall`: who is on-call from a rotation, what the site and calendars read of it, changing
-//! who is in it, and what whoever is has to do. See `ci_site::cli`.
+//! who is in it, and what whoever is has to do. See `crusti::cli`.
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
-    match ci_site::cli::run(&args, &ci_site::model::time_of(now as i64)) {
+    match crusti::cli::run(&args, &crusti::model::time_of(now as i64)) {
         Ok(said) => {
             print!("{said}");
             std::process::ExitCode::SUCCESS
