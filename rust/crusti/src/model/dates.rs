@@ -106,6 +106,13 @@ pub fn month_and_next(month: &str, today: &str) -> Vec<String> {
     if today.get(..7).is_some_and(|now| next.as_str() <= now) { vec![month.to_string(), next] } else { vec![month.to_string()] }
 }
 
+/// Some months, in order, and the one after the last if that has begun by `today`, as the runs
+/// of their commits may be then.
+pub fn months_and_next(months: &[String], today: &str) -> Vec<String> {
+    let Some((last, before)) = months.split_last() else { return Vec::new() };
+    before.iter().cloned().chain(month_and_next(last, today)).collect()
+}
+
 /// Labels of months, at the first of these days (`YYYY-MM-DD`) that is in each.
 pub fn month_labels<'a>(days: impl IntoIterator<Item = &'a str>) -> Vec<(usize, String)> {
     let mut last = "";
@@ -332,6 +339,10 @@ mod tests {
         assert_eq!(month_and_next("2026-11", "2026-12-01"), vec!["2026-11", "2026-12"]);
         assert_eq!(month_and_next("2026-11", "2026-11-30"), vec!["2026-11"]);
         assert_eq!(month_and_next("2026-12", "2027-01-01"), vec!["2026-12", "2027-01"]);
+        let months = ["2026-01".to_string(), "2026-02".into(), "2026-03".into()];
+        assert_eq!(months_and_next(&months, "2026-03-05"), months);
+        assert_eq!(months_and_next(&months, "2026-04-01"), ["2026-01", "2026-02", "2026-03", "2026-04"]);
+        assert!(months_and_next(&[], "2026-04-01").is_empty());
         let starts = week_starts(2026, "2026-02-20");
         assert_eq!(month_labels(starts.iter().map(String::as_str)), vec![(0, "Jan".to_string()), (5, "Feb".to_string())]);
     }

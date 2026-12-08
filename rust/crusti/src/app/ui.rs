@@ -6,7 +6,7 @@ use super::flash::{self, flash};
 use super::{day, this_year, today, window};
 use crate::chart::{self, Point};
 use crate::model::{self, Tally, month_name, period_name, rate_class, rate_text};
-use crate::route::{self, Route, month_href, runs_href};
+use crate::route::{self, Route, Window, month_href, runs_href};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
@@ -196,14 +196,20 @@ pub fn headline(tally: Tally, any_branch: bool) -> impl IntoView {
 /// The days of a month, each coloured by how it went and linked to it, or to the month from the
 /// day which is chosen.
 pub fn day_strip(month: &str, day: Option<&str>, branch: &str, link: Link, tally_of: &dyn Fn(&str) -> Tally) -> impl IntoView + use<> {
-    let days = model::days_of(month)
-        .into_iter()
+    days_strip(&model::days_of(month), day, &|date, selected| link(month, (!selected).then_some(date), branch), tally_of)
+}
+
+/// Some days, each coloured by how it went and linked to `href` of it and whether it is the one
+/// chosen.
+pub fn days_strip(dates: &[String], day: Option<&str>, href: &dyn Fn(&str, bool) -> String, tally_of: &dyn Fn(&str) -> Tally) -> impl IntoView + use<> {
+    let days = dates
+        .iter()
         .map(|date| {
-            let on = Some(tally_of(&date)).filter(|t| t.with_ci > 0);
+            let on = Some(tally_of(date)).filter(|t| t.with_ci > 0);
             let selected = day == Some(date.as_str());
             let class = format!("day {}{}", rate_class(on.and_then(|t| t.rate())), if selected { " selected" } else { "" });
-            let href = link(month, (!selected).then_some(date.as_str()), branch);
-            let title = Tally::describe(on, &date);
+            let href = href(date, selected);
+            let title = Tally::describe(on, date);
             // As its title says, as it shows the day, and how it went only by its colour.
             let changed = flash::value(&flash::on_page(&format!("day-strip {date}")), &title);
             view! { <a class=class href=href title=title use:flash=changed>{date[8..].to_string()}</a> }
@@ -364,6 +370,13 @@ pub fn crumbs(route: &Route) -> AnyView {
                 steps.push(("commits and runs".into(), None));
             }
         }
+        Route::Days { window, end, branch } => {
+            let (month, year) = (&end[..7], end[..4].parse().unwrap_or_else(|_| this_year()));
+            steps.push((year.to_string(), Some(Route::Year(Some(year)).href())));
+            steps.push((branch.clone(), Some(Route::Branch { year, branch: branch.clone() }.href())));
+            steps.push((month_name(month).to_string(), Some(month_href(month, None, branch))));
+            steps.push((window.to(end), None));
+        }
         Route::Search { .. } => steps.push(("commits found".into(), None)),
         Route::Oncall => steps.push(("on-call".into(), None)),
         Route::Test { target } => {
@@ -412,7 +425,6 @@ pub fn search_box(route: RwSignal<Route>) -> impl IntoView {
 /// badges the badges workflow writes. Those there are not are left out.
 pub fn badges(branch: String) -> impl IntoView {
     let shown = move || {
-        let month = today()[..7].to_string();
         ["status", "week", "month"]
             .into_iter()
             .filter_map(|name| {
@@ -429,13 +441,18 @@ pub fn badges(branch: String) -> impl IntoView {
                     "status" => (
                         format!("CI ({}) {}", branch.trim_start_matches("release/"), badge.message),
                         if badge.message == "passing" { "rate-100" } else { "rate-0" },
-                        runs_href(&month, None, &branch),
+                        route::this_month_runs_href(&branch),
                     ),
-                    "week" => (format!("last week {}", badge.message), rate_class(badge.rate()), month_href(&month, None, &branch)),
+                    // Of the 7 and 30 days to today, as the badges are, and as the date changes.
+                    "week" => (
+                        format!("last week {}", badge.message),
+                        rate_class(badge.rate()),
+                        Window::Week.today_href(&branch),
+                    ),
                     _ => (
                         format!("last month {}", badge.message),
                         rate_class(badge.rate()),
-                        Route::Branch { year: this_year(), branch: branch.clone() }.href(),
+                        Window::Days30.today_href(&branch),
                     ),
                 };
                 let changed = flash::value(&at, &text);

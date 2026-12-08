@@ -153,7 +153,8 @@ fn not_green(github: &GitHub, commit: &Commit, workflows: &[String], failures: &
         .collect_view()
 }
 
-pub fn runs_table(github: &GitHub, history: &[Commit], failures: &[Failure], month: &str, day: Option<&str>, branch: &str) -> AnyView {
+/// The commits, of `months`, whose tests are looked for in those and the month after.
+pub fn runs_table(github: &GitHub, history: &[Commit], failures: &[Failure], months: &[String], day: Option<&str>, branch: &str) -> AnyView {
     let commits = model::commits_on(history, day);
     if commits.is_empty() {
         // Noted even when there are none, so the first to come flashes.
@@ -165,7 +166,7 @@ pub fn runs_table(github: &GitHub, history: &[Commit], failures: &[Failure], mon
     let failures: Arc<Vec<Failure>> = Arc::new(failures.to_vec());
     let filter = CommitFilter::from_url();
     let known_runs = commits.iter().any(|c| !c.runs.is_empty());
-    let test_months = model::month_and_next(month, &super::today());
+    let test_months = model::months_and_next(months, &super::today());
     let branch = branch.to_string();
 
     let workflow_options = ui::named(&workflows, &filter.workflow.get_untracked().unwrap_or_default());

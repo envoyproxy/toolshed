@@ -9,6 +9,7 @@ mod junit;
 mod manifest;
 mod oncall;
 mod search;
+mod span;
 mod tally;
 
 pub use commits::*;
@@ -19,6 +20,7 @@ pub use junit::*;
 pub use manifest::*;
 pub use oncall::*;
 pub use search::*;
+pub use span::*;
 pub use tally::*;
 
 use serde::{Deserialize, Deserializer};
