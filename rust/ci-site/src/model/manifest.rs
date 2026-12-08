@@ -74,6 +74,18 @@ impl Data {
 }
 
 impl Manifest {
+    /// How often it is updated, as it is said: `every 10 minutes`, `every hour`, `every 2 hours`.
+    pub fn cadence(&self) -> Option<String> {
+        let minutes = self.every.div_ceil(60);
+        Some(match minutes {
+            0 => return None,
+            1 => "every minute".to_string(),
+            60 => "every hour".to_string(),
+            m if m % 60 == 0 => format!("every {} hours", m / 60),
+            m => format!("every {m} minutes"),
+        })
+    }
+
     pub fn parse(text: &str) -> Option<Manifest> {
         serde_json::from_str(text).ok()
     }
@@ -106,6 +118,27 @@ impl Manifest {
             Some(_) => (SOONER_MS * 2f64.powi(missed.min(16) as i32)).min(LONGEST_MS),
             None => LONGEST_MS,
         }
+    }
+}
+
+#[cfg(test)]
+mod cadence {
+    use super::Manifest;
+
+    fn every(every: u64) -> Option<String> {
+        Manifest { every, ..Manifest::default() }.cadence()
+    }
+
+    #[test]
+    fn it_says_how_often() {
+        assert_eq!(every(0), None);
+        assert_eq!(every(60).as_deref(), Some("every minute"));
+        assert_eq!(every(600).as_deref(), Some("every 10 minutes"));
+        assert_eq!(every(900).as_deref(), Some("every 15 minutes"));
+        assert_eq!(every(3600).as_deref(), Some("every hour"));
+        assert_eq!(every(7200).as_deref(), Some("every 2 hours"));
+        // Rounded up, to the minute.
+        assert_eq!(every(90).as_deref(), Some("every 2 minutes"));
     }
 }
 
