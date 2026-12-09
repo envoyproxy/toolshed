@@ -7,7 +7,7 @@
 //! ```
 //!
 //! - `updated`: when it was last updated.
-//! - `every`: how often it is, in seconds, so that the page looks again when it is next due.
+//! - `every`: how often it is, in seconds, as the page says.
 //! - `site`: the release of the site, so that a page can say that there is a newer one.
 //! - `files`: a hash of each file under the data, by its path there, as any which change it.
 //!   All of those the page reads, as what is not there is taken to be gone.
@@ -16,13 +16,6 @@
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
-
-/// How long after an update is due it is looked for, as it takes a while.
-const GRACE_MS: f64 = 60_000.0;
-/// How long it is until it is looked for again, if it is not there yet, which doubles each time
-/// it is still not there, up to the longest, as whatever updates it may have stopped.
-const SOONER_MS: f64 = 30_000.0;
-const LONGEST_MS: f64 = 300_000.0;
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -113,24 +106,6 @@ impl Manifest {
         changed.extend(before.files.keys().filter(|path| !self.files.contains_key(*path)).map(String::as_str));
         changed
     }
-
-    /// When the next update is due to be done, in milliseconds, from when it was `updated` (in
-    /// milliseconds, as parsed), and how often it is, and a while for it to be done, if that is
-    /// known.
-    pub fn due(&self, updated: Option<f64>) -> Option<f64> {
-        updated.filter(|_| self.every > 0).map(|updated| updated + self.every as f64 * 1000.0 + GRACE_MS)
-    }
-
-    /// How long until it is looked for again, in milliseconds: until the next update is due, or,
-    /// if that has passed, sooner the fewer times it has been `missed` since, or, if when it is
-    /// due is not known, the longest.
-    pub fn next_look(&self, updated: Option<f64>, now: f64, missed: u32) -> f64 {
-        match self.due(updated) {
-            Some(due) if due > now => due - now,
-            Some(_) => (SOONER_MS * 2f64.powi(missed.min(16) as i32)).min(LONGEST_MS),
-            None => LONGEST_MS,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -193,23 +168,5 @@ mod tests {
         for path in ["stats/month/2026-12.json", "junit/months/2026-12.json", "stats/badge/release/v1.40/week.json", "oncall/rotation.json", "oncall/tasks.json"] {
             assert_eq!(Data::of(path).unwrap().path(), path);
         }
-    }
-
-    #[test]
-    fn it_is_looked_for_when_it_is_due_then_sooner() {
-        let m = manifest(&[]);
-        let updated = 1_000_000.0;
-        let due = updated + 900_000.0 + GRACE_MS;
-        // Before it is due, until it is.
-        assert_eq!(m.next_look(Some(updated), updated + 1000.0, 0), due - updated - 1000.0);
-        // Once it is, and is not there, sooner, then less so, up to the longest.
-        assert_eq!(m.next_look(Some(updated), due + 1.0, 0), SOONER_MS);
-        assert_eq!(m.next_look(Some(updated), due + 1.0, 1), SOONER_MS * 2.0);
-        assert_eq!(m.next_look(Some(updated), due + 1.0, 30), LONGEST_MS);
-        // When it is not known when it is next, the longest.
-        assert_eq!(m.next_look(None, 0.0, 0), LONGEST_MS);
-        assert_eq!(Manifest { every: 0, ..m.clone() }.next_look(Some(updated), 0.0, 0), LONGEST_MS);
-        assert_eq!(m.due(Some(updated)), Some(due));
-        assert_eq!(m.due(None), None);
     }
 }
