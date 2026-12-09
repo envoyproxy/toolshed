@@ -55,6 +55,26 @@ allday:
 titled:
   route: 'runs/2026-03/main'
   has: '<h1>March 2026 (Commits and runs)</h1>'
+# Of today, as linked to by its badges from where the date cannot be written. By the crumbs,
+# which are drawn whatever data there is yet, and only of the page it is meant to be.
+thismonthruns:
+  route: 'runs/this-month/main'
+  has: '<span class="crumb">commits and runs</span>'
+thismonth:
+  route: 'this-month/main'
+  has: '<span class="crumb">[A-Z][a-z][a-z]</span>'
+thisyear:
+  route: 'this-year/main'
+  has: '<span class="crumb">main</span>'
+week:
+  route: 'week/2026-11-05/main'
+  has: '<table class="list commits">'
+thisweek:
+  route: 'this-week/main'
+  has: '<span class="crumb">7 days to [A-Z][a-z][a-z] [0-9][0-9]* [A-Z][a-z][a-z]</span>'
+last30days:
+  route: 'last-30-days/main'
+  has: '<span class="crumb">30 days to [A-Z][a-z][a-z] [0-9][0-9]* [A-Z][a-z][a-z]</span>'
 oneworkflow:
   route: 'runs/2026-11/main?workflow=Envoy%2FmacOS'
   has: '<td class="dots"><a class="[^"]*" href="[^"]*" title="Envoy/macOS: [a-z_][a-z_]*"><!----></a><!----></td>'
@@ -84,13 +104,13 @@ yearbyweek:
   has: 'Commits which fully passed, by week'
 badges:
   route: '2026/release/v1.40'
-  has: 'class="badge rate-[0-9][0-9]*" href="#/runs/[0-9-]*/release/v1.40"'
+  has: 'class="badge rate-[0-9][0-9]*" href="#/runs/this-month/release/v1.40"'
 quietday:
   route: '2026-11-27/main'
   has: '<section class="no-failures">'
 monthbadges:
   route: '2026-11/main'
-  has: '<div class="badges"><a class="badge rate-[0-9][0-9]*" href="#/runs/[0-9-]*/main"[^>]*>CI [(]main[)] '
+  has: '<div class="badges"><a class="badge rate-[0-9][0-9]*" href="#/runs/this-month/main"[^>]*>CI [(]main[)] '
 # Who is on-call, from the rotation in the bucket, or an example of one if it has none.
 oncall:
   route: 'oncall?view=shifts'

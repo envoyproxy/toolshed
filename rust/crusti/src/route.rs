@@ -7,12 +7,20 @@
 //! - `#/runs/2026-11/main` and `#/runs/2026-11-05/main` are the commits of a branch, with their
 //!   runs, over a month or on a day.
 //! - `#/2026-11/main` is a branch in a month, and `#/2026-11-05/release/v1.40` a branch on a day.
+//! - `#/week/2026-11-05/main` and `#/30-days/2026-11-05/main` are a branch over the 7 or 30
+//!   days to a day, it included, with the commits and their runs.
 //! - `#/search?q=abc1234` is the commits found by the start of their sha, or words of their title.
 //! - `#/oncall` is who is on-call, and what they have to do, `#/oncall?view=calendar` the
 //!   rotation as a calendar of this month, `#/oncall?month=2027-01` of another, and
 //!   `#/oncall?view=shifts` as a list of shifts.
 //! - `#/2026-11` and `#/2026-11-05` are all the branches in a month or on a day, which is a
 //!   branch whose name is empty.
+//! - `this-month` and `this-year`, in place of the month or year a route starts with (after
+//!   `runs/`, of a month), are the one it is today, so that `#/runs/this-month/main`,
+//!   `#/this-month/main` and `#/this-year/main` can be linked to from where the date cannot be
+//!   written, and stay of the time they are looked at. `#/this-week/main` and
+//!   `#/last-30-days/main` are likewise the 7 and 30 days to today, which are what the "last
+//!   week" and "last month" badges of a branch are of.
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Route {
@@ -28,6 +36,44 @@ pub enum Route {
     Oncall,
     /// A branch, over a month or on one of its days.
     Month { month: String, day: Option<String>, branch: String, runs: bool },
+    /// A branch over some days to a day (`YYYY-MM-DD`), it included.
+    Days { window: Window, end: String, branch: String },
+}
+
+/// How many days to a day a page of a branch is over, as its badges are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Window {
+    Week,
+    Days30,
+}
+
+impl Window {
+    const ALL: [Window; 2] = [Window::Week, Window::Days30];
+
+    pub fn days(self) -> i64 {
+        match self {
+            Window::Week => 7,
+            Window::Days30 => 30,
+        }
+    }
+
+    /// What it is in a route, to a day, and to today.
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Window::Week => ("week", "this-week"),
+            Window::Days30 => ("30-days", "last-30-days"),
+        }
+    }
+
+    /// The link to a branch over it to today, which stays of today as the date changes.
+    pub fn today_href(self, branch: &str) -> String {
+        format!("#/{}/{}", self.names().1, encode(branch, false))
+    }
+
+    /// What it is to a day, as it is shown: `7 days to Tue 1 Dec`.
+    pub fn to(self, end: &str) -> String {
+        format!("{} days to {}", self.days(), crate::model::short_day(end))
+    }
 }
 
 use crate::model::{is_day, is_month};
@@ -37,10 +83,17 @@ fn is_date(text: &str, len: usize) -> bool {
 }
 
 impl Route {
-    pub fn parse(hash: &str) -> Route {
+    /// Where a fragment is, `today` (`YYYY-MM-DD`) being what `this-week`, `last-30-days`,
+    /// `this-month` and `this-year` are of.
+    pub fn parse(hash: &str, today: &str) -> Route {
         let path = hash.trim_start_matches('#');
         let path = path.split_once('?').map_or(path, |(path, _)| path).trim_matches('/');
         let (first, rest) = path.split_once('/').unwrap_or((path, ""));
+        let first = match first {
+            "this-month" => today.get(..7).unwrap_or(first),
+            "this-year" => today.get(..4).unwrap_or(first),
+            _ => first,
+        };
         if first == "search" && rest.is_empty() {
             let query = query(hash).into_iter().find(|(name, _)| name == "q").map(|(_, v)| v).unwrap_or_default();
             return Route::Search { query };
@@ -62,8 +115,22 @@ impl Route {
         if first == "test" {
             return Route::Test { target: format!("//{rest}") };
         }
+        for window in Window::ALL {
+            let (dated, of_today) = window.names();
+            let (end, branch) = if first == dated {
+                rest.split_once('/').unwrap_or((rest, ""))
+            } else if first == of_today {
+                (today.get(..10).unwrap_or_default(), rest)
+            } else {
+                continue;
+            };
+            if !is_day(end) || branch.is_empty() {
+                return Route::Year(None);
+            }
+            return Route::Days { window, end: end.into(), branch: decode(branch, false) };
+        }
         if first == "runs" {
-            return match Route::parse(rest) {
+            return match Route::parse(rest, today) {
                 Route::Month { month, day, branch, .. } => Route::Month { month, day, branch, runs: true },
                 _ => Route::Year(None),
             };
@@ -88,6 +155,7 @@ impl Route {
             Route::Test { target } => format!("#/test/{}", target.trim_start_matches('/')),
             Route::Search { query } => with_query("#/search", &[("q", query.clone())]),
             Route::Oncall => "#/oncall".into(),
+            Route::Days { window, end, branch } => format!("#/{}/{end}/{}", window.names().0, encode(branch, false)),
             Route::Month { month, day, branch, runs } => format!(
                 "#/{}{}{}{}",
                 if *runs { "runs/" } else { "" },
@@ -166,6 +234,12 @@ pub fn month_href(month: &str, day: Option<&str>, branch: &str) -> String {
     Route::Month { month: month.into(), day: day.map(Into::into), branch: branch.into(), runs: false }.href()
 }
 
+/// The link to the commits of a branch, with their runs, this month, which stays of this month
+/// as the date changes.
+pub fn this_month_runs_href(branch: &str) -> String {
+    format!("#/runs/this-month/{}", encode(branch, false))
+}
+
 /// The link to the commits of a branch, with their runs, over a month or on a day.
 pub fn runs_href(month: &str, day: Option<&str>, branch: &str) -> String {
     Route::Month { month: month.into(), day: day.map(Into::into), branch: branch.into(), runs: true }.href()
@@ -175,8 +249,18 @@ pub fn runs_href(month: &str, day: Option<&str>, branch: &str) -> String {
 mod tests {
     use super::*;
 
+    const TODAY: &str = "2026-12-08";
+
     fn month(month: &str, day: Option<&str>, branch: &str) -> Route {
         Route::Month { month: month.into(), day: day.map(Into::into), branch: branch.into(), runs: false }
+    }
+
+    fn week(end: &str, branch: &str) -> Route {
+        Route::Days { window: Window::Week, end: end.into(), branch: branch.into() }
+    }
+
+    fn days30(end: &str, branch: &str) -> Route {
+        Route::Days { window: Window::Days30, end: end.into(), branch: branch.into() }
     }
 
     fn runs(month: &str, day: Option<&str>, branch: &str) -> Route {
@@ -185,7 +269,7 @@ mod tests {
 
     #[test]
     fn searches() {
-        let route = Route::parse("#/search?q=upstream+fix");
+        let route = Route::parse("#/search?q=upstream+fix", TODAY);
         assert_eq!(route, Route::Search { query: "upstream fix".into() });
         assert_eq!(route.href(), "#/search?q=upstream+fix");
     }
@@ -193,7 +277,7 @@ mod tests {
     #[test]
     fn all_branches_of_a_month_or_day() {
         for hash in ["#/2026-11", "#/2026-11-05", "#/runs/2026-11", "#/runs/2026-11-05"] {
-            let route = Route::parse(hash);
+            let route = Route::parse(hash, TODAY);
             assert!(matches!(&route, Route::Month { branch, .. } if branch.is_empty()), "{hash}");
             assert_eq!(route.href(), hash);
         }
@@ -214,28 +298,30 @@ mod tests {
             Route::Test { target: "//test/integration:multiplexed_upstream_integration_test".into() },
             Route::Test { target: "//contrib/postgres_proxy/filters/network/test:postgres_integration_test".into() },
             runs("2026-11", Some("2026-11-05"), "release/v1.40"),
+            week("2026-11-05", "release/v1.40"),
+            days30("2026-11-05", "release/v1.40"),
         ] {
-            assert_eq!(Route::parse(&route.href()), route);
+            assert_eq!(Route::parse(&route.href(), TODAY), route);
         }
     }
 
     #[test]
     fn anything_else_is_this_year() {
-        assert_eq!(Route::parse(""), Route::Year(None));
-        assert_eq!(Route::parse("#"), Route::Year(None));
-        assert_eq!(Route::parse("#/2026/"), Route::Year(Some(2026)));
-        assert_eq!(Route::parse("#/nonsense"), Route::Year(None));
-        assert_eq!(Route::parse("#/26-11/main"), Route::Year(None));
-        assert_eq!(Route::parse("#/2026-1x/main"), Route::Year(None));
-        assert_eq!(Route::parse("#/runs/2026/main"), Route::Year(None));
-        assert_eq!(Route::parse("#/runs"), Route::Year(None));
-        assert_eq!(Route::parse("#/oncall/main"), Route::Year(None));
+        assert_eq!(Route::parse("", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#/2026/", TODAY), Route::Year(Some(2026)));
+        assert_eq!(Route::parse("#/nonsense", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#/26-11/main", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#/2026-1x/main", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#/runs/2026/main", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#/runs", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#/oncall/main", TODAY), Route::Year(None));
     }
 
     #[test]
     fn filters_are_not_where_a_page_is() {
         let hash = "#/2026-11/main?workflow=Envoy%2FPublish+and+verify&job=GCC+(test)&allowed=with";
-        assert_eq!(Route::parse(hash), month("2026-11", None, "main"));
+        assert_eq!(Route::parse(hash, TODAY), month("2026-11", None, "main"));
         assert_eq!(
             query(hash),
             vec![
@@ -263,10 +349,13 @@ mod tests {
         for branch in ["release/v1.40", "a+b", "a b", "a?b", "a#b", "a&b", "a%b", "ünï"] {
             for runs in [false, true] {
                 let route = Route::Month { month: "2026-11".into(), day: None, branch: branch.into(), runs };
-                assert_eq!(Route::parse(&route.href()), route, "{branch}");
+                assert_eq!(Route::parse(&route.href(), TODAY), route, "{branch}");
             }
             let route = Route::Branch { year: 2026, branch: branch.into() };
-            assert_eq!(Route::parse(&route.href()), route, "{branch}");
+            assert_eq!(Route::parse(&route.href(), TODAY), route, "{branch}");
+            for route in [week("2026-11-05", branch), days30("2026-11-05", branch)] {
+                assert_eq!(Route::parse(&route.href(), TODAY), route, "{branch}");
+            }
         }
         assert_eq!(month_href("2026-11", None, "release/v1.40"), "#/2026-11/release/v1.40");
         assert_eq!(month_href("2026-11", None, "a?b"), "#/2026-11/a%3Fb");
@@ -274,18 +363,84 @@ mod tests {
 
     #[test]
     fn only_dates_there_are() {
-        assert_eq!(Route::parse("#/2026-13/main"), Route::Year(None));
-        assert_eq!(Route::parse("#/2026-00"), Route::Year(None));
-        assert_eq!(Route::parse("#/2026-02-30/main"), Route::Year(None));
-        assert_eq!(Route::parse("#/runs//main"), Route::Year(None));
+        assert_eq!(Route::parse("#/2026-13/main", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#/2026-00", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#/2026-02-30/main", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#/runs//main", TODAY), Route::Year(None));
     }
 
     #[test]
     fn days_are_of_their_month() {
-        assert_eq!(Route::parse("#/2026-11-05/main"), month("2026-11", Some("2026-11-05"), "main"));
+        assert_eq!(Route::parse("#/2026-11-05/main", TODAY), month("2026-11", Some("2026-11-05"), "main"));
         assert_eq!(month_href("2026-11", Some("2026-11-05"), "main"), "#/2026-11-05/main");
         assert_eq!(month_href("2026-11", None, "release/v1.40"), "#/2026-11/release/v1.40");
         assert_eq!(runs_href("2026-11", Some("2026-11-05"), "main"), "#/runs/2026-11-05/main");
-        assert_eq!(Route::parse("#/runs/2026-11/main?status=bad"), runs("2026-11", None, "main"));
+        assert_eq!(Route::parse("#/runs/2026-11/main?status=bad", TODAY), runs("2026-11", None, "main"));
+    }
+
+    #[test]
+    fn this_month_and_year_are_of_today() {
+        assert_eq!(Route::parse("#/runs/this-month/main", TODAY), runs("2026-12", None, "main"));
+        assert_eq!(Route::parse("#/this-month/release/v1.40", TODAY), month("2026-12", None, "release/v1.40"));
+        assert_eq!(Route::parse("#/runs/this-month/release/v1.40/", TODAY), runs("2026-12", None, "release/v1.40"));
+        assert_eq!(Route::parse("#/this-year/release/v1.40", TODAY), Route::Branch { year: 2026, branch: "release/v1.40".into() });
+        assert_eq!(Route::parse("#/this-month", TODAY), month("2026-12", None, ""));
+        assert_eq!(Route::parse("#/runs/this-month", TODAY), runs("2026-12", None, ""));
+        assert_eq!(Route::parse("#/this-year", TODAY), Route::Year(Some(2026)));
+        assert_eq!(Route::parse("#/this-month/main?workflow=x", TODAY), month("2026-12", None, "main"));
+        assert_eq!(Route::parse("#/this-month/main", "2027-01-01"), month("2027-01", None, "main"));
+        // As they are only of today, they are linked to by their dates.
+        assert_eq!(Route::parse("#/runs/this-month/main", TODAY).href(), "#/runs/2026-12/main");
+    }
+
+    #[test]
+    fn this_month_and_year_are_not_anything_else() {
+        assert_eq!(Route::parse("#/runs/this-year/main", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#/this-day/main", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#/2026/this-month", TODAY), Route::Branch { year: 2026, branch: "this-month".into() });
+        assert_eq!(Route::parse("#/this-month/main", ""), Route::Year(None));
+        assert_eq!(Route::parse("#/this-year", "soon"), Route::Year(None));
+    }
+
+    #[test]
+    fn a_week_is_to_a_day_or_today() {
+        assert_eq!(Route::parse("#/week/2026-12-08/main", TODAY), week("2026-12-08", "main"));
+        assert_eq!(Route::parse("#/week/2027-01-03/release/v1.40?status=bad", TODAY), week("2027-01-03", "release/v1.40"));
+        assert_eq!(Route::parse("#/this-week/release/v1.40", TODAY), week("2026-12-08", "release/v1.40"));
+        assert_eq!(Route::parse("#/this-week/main/", "2027-01-01"), week("2027-01-01", "main"));
+        assert_eq!(Route::parse("#/this-week/main", TODAY).href(), "#/week/2026-12-08/main");
+        // Only of a branch, and a day there is.
+        for hash in ["#/this-week", "#/week", "#/week/2026-12-08", "#/week/2026-12/main", "#/week/2026-02-30/main", "#/runs/this-week/main"] {
+            assert_eq!(Route::parse(hash, TODAY), Route::Year(None), "{hash}");
+        }
+        assert_eq!(Route::parse("#/this-week/main", ""), Route::Year(None));
+    }
+
+    #[test]
+    fn thirty_days_are_to_a_day_or_today() {
+        assert_eq!(Route::parse("#/30-days/2026-12-01/release/v1.40", TODAY), days30("2026-12-01", "release/v1.40"));
+        assert_eq!(Route::parse("#/last-30-days/release/v1.40", TODAY), days30("2026-12-08", "release/v1.40"));
+        assert_eq!(Route::parse("#/last-30-days/main", TODAY).href(), "#/30-days/2026-12-08/main");
+        for hash in ["#/last-30-days", "#/30-days/2026-12-08", "#/30-days/soon/main", "#/runs/last-30-days/main"] {
+            assert_eq!(Route::parse(hash, TODAY), Route::Year(None), "{hash}");
+        }
+    }
+
+    #[test]
+    fn links_of_today_stay_of_today() {
+        for branch in ["main", "release/v1.40", "a?b"] {
+            assert_eq!(Route::parse(&Window::Week.today_href(branch), TODAY), week(TODAY, branch));
+            assert_eq!(Route::parse(&Window::Days30.today_href(branch), TODAY), days30(TODAY, branch));
+            assert_eq!(Route::parse(&this_month_runs_href(branch), TODAY), runs("2026-12", None, branch));
+        }
+        assert_eq!(Window::Week.today_href("release/v1.40"), "#/this-week/release/v1.40");
+        assert_eq!(Window::Days30.today_href("main"), "#/last-30-days/main");
+        assert_eq!(this_month_runs_href("main"), "#/runs/this-month/main");
+    }
+
+    #[test]
+    fn windows_are_shown_with_their_last_day() {
+        assert_eq!(Window::Week.to("2026-12-01"), "7 days to Tue 1 Dec");
+        assert_eq!(Window::Days30.to("2026-12-08"), "30 days to Tue 8 Dec");
     }
 }

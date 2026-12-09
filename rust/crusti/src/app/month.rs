@@ -83,7 +83,7 @@ fn branch_page(report: &Report, month: &str, day: Option<&str>, branch: &str, ru
             {header}
             {if tally.with_ci > 0 { Some(ui::headline(tally, false)) } else { ui::no_headline(); None }}
             {days}
-            {runs_table(&github, &data.history, &data.failures, month, day, branch)}
+            {runs_table(&github, &data.history, &data.failures, &[month.to_string()], day, branch)}
         }
         .into_any();
     }

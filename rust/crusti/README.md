@@ -14,9 +14,14 @@ Routes are in the URL fragment (`src/route.rs`), as the site is served as files.
 | `#/2026-11/main`, `#/2026-11-05/main` | A branch in a month or on a day: the failed runs, filterable by workflow and job, and the failed tests (junit). |
 | `#/2026-11`, `#/2026-11-05` | All branches in a month or on a day. |
 | `#/runs/2026-11/main`, `#/runs/2026-11-05/main` | The commits of a branch, with their runs and tests. |
+| `#/week/2026-11-05/main`, `#/30-days/2026-11-05/main` | A branch over the 7 or 30 days to a day: its pass rate, each day, and the commits with their runs and tests. |
+| `#/this-year/main`, `#/this-month/main`, `#/runs/this-month/main`, `#/this-week/main`, `#/last-30-days/main` | As those of the year, the month, or the 7 or 30 days it is today, which they stay as the date changes: to link to from where the date cannot be written. Also without the branch, but for `this-week` and `last-30-days`. |
 | `#/test/<package>:<target>` | A test target: when it failed, by week. |
 | `#/search?q=<sha or words>` | Commits by the start of their sha, or words of their title. |
 | `#/oncall` | Who is on-call, and what is to be done (`?list=<list>`); the rotation as a calendar (`?view=calendar`, or `?month=2027-01`), or the shifts (`?view=shifts`). |
+
+A branch's badges link to what they are of: CI to `#/runs/this-month/<branch>`, last week to
+`#/this-week/<branch>`, and last month, which is the last 30 days, to `#/last-30-days/<branch>`.
 
 The footer says when the data was last updated, and the page says when there is a newer
 release of the site.

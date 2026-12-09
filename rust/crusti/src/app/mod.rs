@@ -1,5 +1,6 @@
 //! The site, in the browser: its header, and which page is shown, from the URL.
 
+mod days;
 mod failures;
 mod fetch;
 mod flash;
@@ -35,8 +36,10 @@ fn window() -> web_sys::Window {
     web_sys::window().expect("a window")
 }
 
+/// Where the page is, of today if it is of `this-week`, `last-30-days`, `this-month` or
+/// `this-year`, which are left in the URL so that it stays of the time it is looked at.
 fn current_route() -> Route {
-    Route::parse(&window().location().hash().unwrap_or_default())
+    Route::parse(&window().location().hash().unwrap_or_default(), &today()[..10])
 }
 
 /// Now, in UTC, as the reports are.
@@ -114,7 +117,7 @@ fn app() -> impl IntoView {
     });
     // The branch whose badges are shown: the one in view, or main.
     let in_view = Memo::new(move |_| match route.get() {
-        Route::Branch { branch, .. } | Route::Month { branch, .. } if !branch.is_empty() => branch,
+        Route::Branch { branch, .. } | Route::Month { branch, .. } | Route::Days { branch, .. } if !branch.is_empty() => branch,
         _ => "main".to_string(),
     });
     // The icon says whether the branch in view is passing.
@@ -122,12 +125,21 @@ fn app() -> impl IntoView {
         let status = fetch::badge(&in_view.get(), "status");
         show_icon(&crate::favicon::icon(status.loaded().map(|badge| badge.message.as_str())));
     });
-    let on_change = Closure::<dyn Fn()>::new(move || {
+    let go = move || {
         // As does going to another page, or another view of one, which is drawn afresh.
         flash::left_page();
         fetch::forget_listed();
         stores.forget_failed();
         route.set(current_route());
+    };
+    let on_change = Closure::<dyn Fn()>::new(go);
+    // A page of `this-week`, `last-30-days`, `this-month` or `this-year` is of the next as the
+    // day is, as though gone to.
+    Effect::new(move |_| {
+        day();
+        if current_route() != route.get_untracked() {
+            go();
+        }
     });
     window().set_onhashchange(Some(on_change.as_ref().unchecked_ref()));
     on_change.forget();
@@ -154,6 +166,7 @@ fn app() -> impl IntoView {
                 Route::Search { query } => search::search_page(query),
                 Route::Oncall => oncall::oncall_page(),
                 Route::Month { month, day, branch, runs } => month::month_page(month, day, branch, runs),
+                Route::Days { window, end, branch } => days::days_page(window, end, branch),
             }}}
         </main>
         <footer>
