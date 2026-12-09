@@ -105,7 +105,7 @@ fn failed(now: &str, repeats: Vec<model::Repeat>) -> Option<Failed> {
     let untested = model::untested(&commits, now, &had)?;
     let earlier = before.iter().filter(|(month, _)| !recent.contains(month)).filter_map(|(_, tested)| tested.as_ref());
     let runs: Vec<&model::TestRun> = runs.into_iter().chain(earlier.flat_map(|tested| tested.runs())).collect();
-    let mut list = List::failing(&commits, BRANCH, FAILING_HOURS, Some(&runs), all, &repeats);
+    let mut list = List::failing(&commits, BRANCH, FAILING_HOURS, now, Some(&runs), all, &repeats);
     list.untested(&untested);
     Some(Failed { list, known: all, said })
 }

@@ -24,6 +24,8 @@ pub const FAILING: &str = "failing";
 /// runs of its workflow, and else orange.
 pub const FAILING_LATEST: &str = "Failing on the latest runs";
 pub const FAILED_EARLIER: &str = "Failed, but not on the latest runs";
+pub const CANCELLED_UNPASSED: &str = "Cancelled, and not run again to a pass";
+pub const UNSTARTED: &str = "Didn't start, and not run again";
 
 /// What is said of each job which failed, as it is marked: red if it failed in two runs of its
 /// workflow in a row, whenever that was, or tests failed in it, even once; and else orange, as
@@ -32,6 +34,7 @@ pub const REPEATED: &str = "Failed on consecutive runs";
 pub const TESTS_FAILED: &str = "Tests failed";
 pub const ONCE: &str = "Failed once, with no failed tests";
 pub const CANCELLED: &str = "Cancelled";
+pub const DID_NOT_START: &str = "Didn't start";
 
 /// What is said of a commit whose test results could not be had.
 pub const UNTESTED: &str = "Its test results couldn't be fetched, so failed tests may not be named.";
@@ -391,11 +394,13 @@ impl List {
     /// as `repeated` finds them, and orange if it failed once, otherwise than of its tests:
     /// `runs` are the test results there are, if they are fetched. The list is red only if a
     /// job failed in the latest two runs of its workflow, whatever else is in it, and else
-    /// orange if anything failed, as what was only cancelled is listed, but not counted. What is
+    /// orange if anything failed, or was cancelled and not run again on its commit to a pass, as
+    /// it has not passed either, or, as of `now`, is still queued so long after it was queued that
+    /// it did not start. What is
     /// `known` is as the reports, and test results, were had: if not all of them were, what
     /// failed may be more, or other, than they have, so the list is not red, nor clear, and why
     /// is said.
-    pub fn failing(commits: &[(&Report, &Commit)], branch: &str, hours: u32, runs: Option<&[&TestRun]>, known: Known, repeats: &[Repeat]) -> List {
+    pub fn failing(commits: &[(&Report, &Commit)], branch: &str, hours: u32, now: &str, runs: Option<&[&TestRun]>, known: Known, repeats: &[Repeat]) -> List {
         // The tests which failed of each commit, and how many of the commits each failed of.
         let failed: Vec<Vec<FailedTest>> = commits.iter().map(|(_, commit)| failed_tests(runs, branch, commit)).collect();
         let mut of_commits: BTreeMap<&str, usize> = BTreeMap::new();
@@ -410,6 +415,10 @@ impl List {
             Some(said) => (Status::Soon, said),
             None if known.may_be_clear() && repeats.iter().any(|repeat| repeat.latest) => (Status::Overdue, FAILING_LATEST),
             None if commits.iter().any(|(_, commit)| commit.not_green_workflows().iter().any(|(_, worst, _)| *worst == "failure")) => (Status::Soon, FAILED_EARLIER),
+            None if commits.iter().any(|(_, commit)| commit.not_green_workflows().iter().any(|(_, worst, passed)| *worst == "cancelled" && !passed)) => {
+                (Status::Soon, CANCELLED_UNPASSED)
+            }
+            None if commits.iter().any(|(report, commit)| !stuck(report, commit, now).is_empty()) => (Status::Soon, UNSTARTED),
             None => (Status::Clear, "Nothing failing"),
         };
         // How a job, or a workflow whose jobs are not known, `job`, failed in a run of it, `run`,
@@ -430,10 +439,13 @@ impl List {
             // tests of any other run, or job, each under a heading of its own, linked to its run.
             let mut notes: Vec<Note> = Vec::new();
             let mut placed: Vec<&FailedTest> = Vec::new();
-            for (workflow, worst, passed) in commit.not_green_workflows() {
+            // And each still queued so long that it did not start, as it is to be run again.
+            let stuck = stuck(report, commit, now).into_iter().map(|workflow| (workflow, "stuck", false));
+            for (workflow, worst, passed) in commit.not_green_workflows().into_iter().chain(stuck) {
                 let aside = match (worst, passed) {
                     ("cancelled", true) => Some("cancelled, then passed"),
                     ("cancelled", false) => Some("cancelled"),
+                    ("stuck", _) => Some("still queued"),
                     (_, true) => Some("then passed"),
                     _ => None,
                 };
@@ -444,6 +456,7 @@ impl List {
                 let jobs = failure.map(job_labels).unwrap_or_default();
                 let run_id = match failure {
                     Some(failure) if !jobs.is_empty() => Some(failure.run_id.clone()),
+                    _ if worst == "stuck" => commit.latest(workflow).and_then(|latest| latest.run_id),
                     _ => commit.worst_run(workflow).or_else(|| failure.map(|f| f.run_id.clone())),
                 };
                 let href = run_id.as_deref().and_then(|id| github.run(id));
@@ -453,7 +466,11 @@ impl List {
                     let text = label.map_or_else(|| workflow.to_string(), |label| format!("{workflow}: {label}"));
                     let under: Vec<&FailedTest> = failed.iter().filter(of_run).filter(|test| label.is_none_or(|label| &test.job == label)).collect();
                     let (tests, more) = named(&under, &of_commits);
-                    let failed = if worst == "cancelled" { (Status::Soon, CANCELLED) } else { how(workflow, label.map(String::as_str), run_id.as_deref(), &commit.sha) };
+                    let failed = match worst {
+                        "cancelled" => (Status::Soon, CANCELLED),
+                        "stuck" => (Status::Soon, DID_NOT_START),
+                        _ => how(workflow, label.map(String::as_str), run_id.as_deref(), &commit.sha),
+                    };
                     let aside = aside.filter(|_| n == 0).map(String::from);
                     notes.push(Note { text, href: href.clone(), aside, tests, more, failed: Some(failed), ..Note::default() });
                     placed.extend(under);
@@ -509,7 +526,7 @@ impl List {
             key: FAILING,
             short: format!("Failing on {branch}"),
             name: format!("Failing on {branch}"),
-            about: format!("Commits from the last {hours} hours with a failed or cancelled workflow, and those of any job failing on the latest runs."),
+            about: format!("Commits from the last {hours} hours with a failed or cancelled workflow, or one that didn't start, and those of any job failing on the latest runs."),
             heed: None,
             each: "Commit",
             notes: "What failed",
@@ -718,9 +735,17 @@ pub fn untested(listed: &[(&Report, &Commit)], now: &str, had: &[(String, Option
 /// `repeats`, whenever they were, so that what is failing is listed until it passes.
 pub fn failing_commits<'a>(history: &[(&'a Report, &'a Commit)], now: &str, hours: u32, repeats: &[Repeat]) -> Vec<(&'a Report, &'a Commit)> {
     let since = seconds_of(now).map(|now| now - i64::from(hours) * 3_600);
-    let lately = |commit: &Commit| since.is_some_and(|since| seconds_of(&commit.date).is_some_and(|date| date >= since)) && commit.not_green(None);
+    let unpassed = |report: &Report, commit: &Commit| commit.not_green(None) || !stuck(report, commit, now).is_empty();
+    let lately = |report, commit: &Commit| since.is_some_and(|since| seconds_of(&commit.date).is_some_and(|date| date >= since)) && unpassed(report, commit);
     let failing = |commit: &Commit| repeats.iter().filter(|repeat| repeat.latest).any(|repeat| repeat.runs.iter().any(|(sha, _)| *sha == commit.sha));
-    history.iter().filter(|(_, commit)| lately(commit) || failing(commit)).copied().collect()
+    history.iter().filter(|(report, commit)| lately(report, commit) || failing(commit)).copied().collect()
+}
+
+/// The workflows of a commit which did not start, as `Commit::stuck_workflows` has them, as of
+/// when its report was made, if that is before `now`, as it is queued only as of then.
+fn stuck<'a>(report: &Report, commit: &'a Commit, now: &str) -> Vec<&'a str> {
+    let at = if report.generated.is_empty() { now } else { now.min(report.generated.as_str()) };
+    commit.stuck_workflows(at)
 }
 
 /// A test which failed, of the workflow and job, as it is labelled, it failed in, and the run.
@@ -1152,7 +1177,7 @@ mod tests {
               "failures": [{"sha": "0123456789", "workflow": "Build", "run_id": 5, "jobs": ["compile"]}]}}}"#,
         );
         let commits = not_green_since(&[&main], "main", NOW, 24);
-        let list = List::failing(&commits, "main", 24, None, Known::Complete, &[]);
+        let list = List::failing(&commits, "main", 24, NOW, None, Known::Complete, &[]);
         assert_eq!((list.key, list.short.as_str()), ("failing", "Failing on main"));
         let item = &list.items[0];
         assert_eq!(item.href.as_deref(), Some("https://github.com/envoyproxy/envoy/commit/abcdef0123"));
@@ -1192,18 +1217,18 @@ mod tests {
             latest,
         };
         let red = (Status::Overdue, REPEATED);
-        let twice = List::failing(&commits, "main", 24, None, Known::Complete, &[build("compile", [("0123456789", Some("5")), ("older", None)], false)]);
+        let twice = List::failing(&commits, "main", 24, NOW, None, Known::Complete, &[build("compile", [("0123456789", Some("5")), ("older", None)], false)]);
         assert_eq!(((twice.status, twice.why), twice.items[0].failed, twice.items[1].failed), (earlier, Some(once), Some(red)));
         assert_eq!(twice.items[1].notes[0].failed, Some(red));
-        let latest = List::failing(&commits, "main", 24, None, Known::Complete, &[build("compile", [("0123456789", None), ("older", None)], true)]);
+        let latest = List::failing(&commits, "main", 24, NOW, None, Known::Complete, &[build("compile", [("0123456789", None), ("older", None)], true)]);
         assert_eq!((latest.status, latest.why), (Status::Overdue, FAILING_LATEST));
-        assert_eq!(List::failing(&[], "main", 24, None, Known::Complete, &[build("", [("a", None), ("b", None)], true)]).status, Status::Overdue);
+        assert_eq!(List::failing(&[], "main", 24, NOW, None, Known::Complete, &[build("", [("a", None), ("b", None)], true)]).status, Status::Overdue);
         // Not of another run, nor job.
-        let other = List::failing(&commits, "main", 24, None, Known::Complete, &[build("compile", [("0123456789", Some("4")), ("older", None)], false)]);
-        let lint = List::failing(&commits, "main", 24, None, Known::Complete, &[build("lint", [("0123456789", None), ("older", None)], false)]);
+        let other = List::failing(&commits, "main", 24, NOW, None, Known::Complete, &[build("compile", [("0123456789", Some("4")), ("older", None)], false)]);
+        let lint = List::failing(&commits, "main", 24, NOW, None, Known::Complete, &[build("lint", [("0123456789", None), ("older", None)], false)]);
         assert_eq!((other.items[1].failed, lint.items[1].failed), (Some(once), Some(once)));
         // Of the workflow, as one job, if which jobs failed is not known, of either.
-        let both = List::failing(&commits, "main", 24, None, Known::Complete, &[build("", [("abcdef0123", Some("7")), ("0123456789", None)], true)]);
+        let both = List::failing(&commits, "main", 24, NOW, None, Known::Complete, &[build("", [("abcdef0123", Some("7")), ("0123456789", None)], true)]);
         assert_eq!((both.items[0].failed, both.items[1].failed), (Some(red), Some(red)));
         // The tests which failed are named under the workflows, and jobs, they failed in, linked
         // to their pages, with how many other commits each failed on, up to so many.
@@ -1219,7 +1244,7 @@ mod tests {
         let many: Vec<String> = (1..=7).map(|n| format!("//test:t{n}")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         let (first, second) = (run(7, "abcdef0", compile, &many), run(5, "0123456", compile, &["//test:t1"]));
-        let named = List::failing(&commits, "main", 24, Some(&[&first, &second]), Known::Complete, &[]);
+        let named = List::failing(&commits, "main", 24, NOW, Some(&[&first, &second]), Known::Complete, &[]);
         let said = |notes: &[Note]| -> Vec<String> {
             let said = |n: &Note| format!("{}{}", n.text, n.aside.as_ref().map(|a| format!(" ({a})")).unwrap_or_default());
             let heading = |n: &Note| -> Vec<String> {
@@ -1261,26 +1286,26 @@ mod tests {
         // which is not the one which failed last, or of the same job, or of a workflow whose
         // jobs are not known, are under a heading of their own, linked to their own run.
         let earlier = run(1, "0123456", "lint", &["//test:t8"]);
-        let named = List::failing(&commits, "main", 24, Some(&[&second, &earlier]), Known::Complete, &[]);
+        let named = List::failing(&commits, "main", 24, NOW, Some(&[&second, &earlier]), Known::Complete, &[]);
         let notes = &named.items[1].notes;
         assert_eq!(said(notes), vec!["Build: compile", "  //test:t1", "Build: lint", "  //test:t8"]);
         assert_eq!(runs(notes), at(&[5, 1]));
         let (now, before) = (run(5, "0123456", compile, &["//test:a"]), run(4, "0123456", compile, &["//test:b"]));
-        let notes = &List::failing(&commits, "main", 24, Some(&[&now, &before]), Known::Complete, &[]).items[1].notes;
+        let notes = &List::failing(&commits, "main", 24, NOW, Some(&[&now, &before]), Known::Complete, &[]).items[1].notes;
         assert_eq!(said(notes), vec!["Build: compile", "  //test:a", "Build: compile", "  //test:b"]);
         assert_eq!(runs(notes), at(&[5, 4]));
         let (now, before) = (run(7, "abcdef0", compile, &["//test:a"]), run(6, "abcdef0", compile, &["//test:b"]));
-        let notes = &List::failing(&commits, "main", 24, Some(&[&now, &before]), Known::Complete, &[]).items[0].notes;
+        let notes = &List::failing(&commits, "main", 24, NOW, Some(&[&now, &before]), Known::Complete, &[]).items[0].notes;
         assert_eq!(said(notes), vec!["Build", "  //test:a", "Docs (cancelled, then passed)", "Build: compile", "  //test:b"]);
         assert_eq!(runs(notes), at(&[7, 8, 6]));
         // Each of those of a run, as runs of the same job may have failed of different tests.
         let (lint, relint) = (run(3, "0123456", "lint", &["//test:a"]), run(4, "0123456", "lint", &["//test:b"]));
-        let notes = &List::failing(&commits, "main", 24, Some(&[&second, &lint, &relint]), Known::Complete, &[]).items[1].notes;
+        let notes = &List::failing(&commits, "main", 24, NOW, Some(&[&second, &lint, &relint]), Known::Complete, &[]).items[1].notes;
         assert_eq!(said(notes), vec!["Build: compile", "  //test:t1", "Build: lint", "  //test:a", "Build: lint", "  //test:b"]);
         assert_eq!(runs(notes), at(&[5, 3, 4]));
         // A test which failed in more than one job is under each it failed in, of its run.
         let (again, rerun) = (run(5, "0123456", "lint", &["//test:t1"]), run(3, "0123456", "format", &["//test:t1"]));
-        let notes = &List::failing(&commits, "main", 24, Some(&[&first, &second, &again, &rerun]), Known::Complete, &[]).items[1].notes;
+        let notes = &List::failing(&commits, "main", 24, NOW, Some(&[&first, &second, &again, &rerun]), Known::Complete, &[]).items[1].notes;
         let t1 = "  //test:t1 (also failed on 1 other commit)";
         assert_eq!(said(notes), vec!["Build: compile", t1, "Build: format", t1, "Build: lint", t1]);
         assert_eq!(runs(notes), at(&[5, 3, 5]));
@@ -1294,13 +1319,13 @@ mod tests {
             );
             serde_json::from_str(&json).unwrap()
         };
-        let notes = &List::failing(&commits, "main", 24, Some(&[&capped(5, compile, 250, 200)]), Known::Complete, &[]).items[1].notes;
+        let notes = &List::failing(&commits, "main", 24, NOW, Some(&[&capped(5, compile, 250, 200)]), Known::Complete, &[]).items[1].notes;
         assert_eq!(notes.len(), 1);
         assert_eq!((notes[0].failed().as_deref(), notes[0].more().as_deref()), (Some("250 tests failed"), Some("and 245 more")));
         // Not under a job, if the run has more than one, as which they failed in is not known.
         let two = capped(5, "lint", 250, 200);
         let two = TestRun { failed: [capped(5, compile, 0, 100).failed, two.failed[100..].to_vec()].concat(), ..two };
-        let notes = &List::failing(&commits, "main", 24, Some(&[&two]), Known::Complete, &[]).items[1].notes;
+        let notes = &List::failing(&commits, "main", 24, NOW, Some(&[&two]), Known::Complete, &[]).items[1].notes;
         let said: Vec<(String, Option<String>)> = notes.iter().map(|n| (n.text.clone(), n.failed())).collect();
         assert_eq!(
             said,
@@ -1314,7 +1339,7 @@ mod tests {
         // Nor more than are, if a test failed in more than one job, as each is counted.
         let both = capped(5, "lint", 2, 1);
         let both = TestRun { failed: [capped(5, compile, 0, 1).failed, both.failed].concat(), ..both };
-        let notes = &List::failing(&commits, "main", 24, Some(&[&both]), Known::Complete, &[]).items[1].notes;
+        let notes = &List::failing(&commits, "main", 24, NOW, Some(&[&both]), Known::Complete, &[]).items[1].notes;
         let said: Vec<(String, Option<String>)> = notes.iter().map(|n| (n.text.clone(), n.failed())).collect();
         let one = Some("1 test failed".to_string());
         assert_eq!(said, vec![("Build: compile".to_string(), one.clone()), ("Build: lint".to_string(), one)]);
@@ -1322,14 +1347,14 @@ mod tests {
         let three = r#"{"run_id": 5, "sha": "0123456", "workflow": "Build", "branch": "main", "tests": {"targets": 900, "failed": 3}, "failed": [
             {"target": "//test:abi", "job": "Envoy CI / compile / compile"}, {"target": "//test:abi", "job": "lint"}, {"target": "//test:abi", "job": "format"}]}"#;
         let three: TestRun = serde_json::from_str(three).unwrap();
-        let notes = &List::failing(&commits, "main", 24, Some(&[&three]), Known::Complete, &[]).items[1].notes;
+        let notes = &List::failing(&commits, "main", 24, NOW, Some(&[&three]), Known::Complete, &[]).items[1].notes;
         let texts: Vec<&str> = notes.iter().map(|n| n.text.as_str()).collect();
         assert_eq!(texts, vec!["Build: compile", "Build: format", "Build: lint"]);
         assert!(notes.iter().all(|n| n.failed().as_deref() == Some("1 test failed") && n.more == 0));
         // Nor fewer than an older run's summary has, as a newer run failed of the same test.
         let older = capped(4, compile, 2, 2);
         let newer = capped(5, compile, 1, 1);
-        let notes = &List::failing(&commits, "main", 24, Some(&[&newer, &older]), Known::Complete, &[]).items[1].notes;
+        let notes = &List::failing(&commits, "main", 24, NOW, Some(&[&newer, &older]), Known::Complete, &[]).items[1].notes;
         let said: Vec<(String, Option<String>, usize)> = notes.iter().map(|n| (n.text.clone(), n.failed(), n.more)).collect();
         assert_eq!(
             said,
@@ -1340,14 +1365,14 @@ mod tests {
         );
         assert_eq!(runs(notes), at(&[5, 4]));
         // Nor more than are listed, if all are.
-        let notes = &List::failing(&commits, "main", 24, Some(&[&capped(5, compile, 3, 3)]), Known::Complete, &[]).items[1].notes;
+        let notes = &List::failing(&commits, "main", 24, NOW, Some(&[&capped(5, compile, 3, 3)]), Known::Complete, &[]).items[1].notes;
         assert_eq!((notes.len(), notes[0].failed().as_deref(), notes[0].more()), (1, Some("3 tests failed"), None));
-        let none = List::failing(&[], "main", 24, Some(&[]), Known::Complete, &[]);
+        let none = List::failing(&[], "main", 24, NOW, Some(&[]), Known::Complete, &[]);
         assert_eq!((none.status, none.why), (Status::Clear, "Nothing failing"));
         // Unless some of the reports could not be had, when it is not known: orange, not red, as
         // red is only of what is known to be failing.
         let missing = crate::model::known(crate::model::Source::Report, crate::model::Had::Missing, true);
-        let unknown = List::failing(&[], "main", 24, Some(&[]), missing, &[]);
+        let unknown = List::failing(&[], "main", 24, NOW, Some(&[]), missing, &[]);
         let not_known = (Status::Soon, "Some reports couldn't be fetched, so tests may have failed that aren't shown.");
         assert_eq!((unknown.status, unknown.why), not_known);
         // And what is said in place of it is that, not that there is nothing to do.
@@ -1355,7 +1380,7 @@ mod tests {
         // As it is though a job failed in its latest runs, as what else failed, or passed, may
         // not be known; though what is known to have failed twice is still marked so.
         let latest = [Repeat { workflow: "Build".into(), job: String::new(), runs: [("abcdef0123".into(), None), ("older".into(), None)], at: String::new(), latest: true }];
-        let unknown = List::failing(&commits[..1], "main", 24, None, missing, &latest);
+        let unknown = List::failing(&commits[..1], "main", 24, NOW, None, missing, &latest);
         assert_eq!(((unknown.status, unknown.why), unknown.items[0].failed), (not_known, Some((Status::Overdue, REPEATED))));
     }
 
@@ -1507,10 +1532,12 @@ mod tests {
         assert_eq!(tried(&["failure", "failure"]), vec![compile(of((0, 6), (1, 5)), true)]);
         assert!(tried(&["failure", "success"]).is_empty());
         assert!(tried(&["success", "failure"]).is_empty());
-        // Timed out, or could not start, is failed.
+        // Timed out is failed; but one which could not start did not fail, as that is GitHub's
+        // doing, so is not in a row with one which did.
         let timed_out = |id| Run { tries: &["timed_out"], ..failed(id, &[]) };
         let unstarted = |id| Run { tries: &["startup_failure"], ..failed(id, &[]) };
-        assert_eq!(repeats(&[&[timed_out(6)], &[unstarted(5)]]), vec![("Build: ".to_string(), of((0, 6), (1, 5)), true)]);
+        assert_eq!(repeats(&[&[timed_out(6)], &[timed_out(5)]]), vec![("Build: ".to_string(), of((0, 6), (1, 5)), true)]);
+        assert!(repeats(&[&[timed_out(6)], &[unstarted(5)]]).is_empty());
         // A run whose id is not known is not left out: where it is among the rest is not known,
         // so those on either side of it are not in a row, nor are those before it the latest.
         let unknown = |tries| Run { tries, ..failed(0, &[]) };
@@ -1624,12 +1651,23 @@ mod tests {
     fn failing_is_red_only_if_failing_on_the_latest_runs() {
         // How the list goes, and each commit, and each job of each, of a branch whose commits
         // had these runs, as of `now`.
+        // Of a report made at `generated`, and whose first commit's Build is still queued.
+        let listed_queued = |commits: &[&[Run]], known: Known, now: &str, generated: &str| {
+            let (mut main, runs) = branch(commits);
+            main.generated = generated.to_string();
+            main.branches.get_mut("main").unwrap().history.iter_mut().filter(|c| c.sha == "c0").for_each(|c| c.queued = vec!["Build".into()]);
+            let runs: Vec<&TestRun> = runs.iter().collect();
+            let history = crate::model::history_of(&[&main], "main");
+            let list = List::failing(&crate::model::failing_commits(&history, now, 24, &[]), "main", 24, now, Some(&runs), known, &[]);
+            let items = list.items.iter().map(|item| (item.title.clone(), item.failed, item.notes.iter().map(|note| note.failed).collect::<Vec<_>>())).collect::<Vec<_>>();
+            (list.status, list.why, items)
+        };
         let listed = |commits: &[&[Run]], known: Known, now: &str| {
             let (main, runs) = branch(commits);
             let runs: Vec<&TestRun> = runs.iter().collect();
             let history = crate::model::history_of(&[&main], "main");
             let repeats = as_of(repeated(&history, "main", &[], &runs), now, &runs);
-            let list = List::failing(&crate::model::failing_commits(&history, now, 24, &repeats), "main", 24, Some(&runs), known, &repeats);
+            let list = List::failing(&crate::model::failing_commits(&history, now, 24, &repeats), "main", 24, now, Some(&runs), known, &repeats);
             let items = list.items.iter().map(|item| (item.title.clone(), item.failed, item.notes.iter().map(|note| note.failed).collect::<Vec<_>>())).collect::<Vec<_>>();
             (list.status, list.why, items)
         };
@@ -1652,9 +1690,30 @@ mod tests {
         // A run which timed out is listed, and said, as one which failed.
         let timed_out = listed(&[&[Run { tries: &["timed_out"], ..failed(2, &["build"]) }], &[passed(1)]], Known::Complete, NOW);
         assert_eq!(timed_out, (Status::Soon, FAILED_EARLIER, vec![item("c0", once)]));
-        // What was only cancelled is listed, but the list is not orange of it.
+        // What was only cancelled has not passed either, so the list is orange of it, until it is
+        // run again on its commit and passes.
         let cancelled = listed(&[&[Run { tries: &["cancelled"], ..passed(2) }], &[passed(1)]], Known::Complete, NOW);
-        assert_eq!(cancelled, (Status::Clear, "Nothing failing", vec![item("c0", (Status::Soon, CANCELLED))]));
+        assert_eq!(cancelled, (Status::Soon, CANCELLED_UNPASSED, vec![item("c0", (Status::Soon, CANCELLED))]));
+        let passed_since = listed(&[&[Run { tries: &["cancelled", "success"], ..passed(2) }], &[passed(1)]], Known::Complete, NOW);
+        assert_eq!((passed_since.0, passed_since.1), (Status::Clear, "Nothing failing"));
+        // What is still queued, six hours after its commit, as of when the report was made, did
+        // not start, so is orange until it is run again; but not before then, nor if it is going,
+        // nor if something was cancelled, which is said first.
+        let (at, later) = ("2026-12-07T17:00:00Z", "2026-12-08T00:00:00Z");
+        let pending = [Run { tries: &["pending"], ..passed(2) }];
+        let stuck = listed_queued(&[&pending, &[passed(1)]], Known::Complete, later, at);
+        assert_eq!(stuck, (Status::Soon, UNSTARTED, vec![item("c0", (Status::Soon, DID_NOT_START))]));
+        let made_before = listed_queued(&[&pending, &[passed(1)]], Known::Complete, later, "2026-12-07T16:59:59Z");
+        assert_eq!((made_before.0, made_before.1), (Status::Clear, "Nothing failing"));
+        let not_yet = listed_queued(&[&pending, &[passed(1)]], Known::Complete, "2026-12-07T16:59:59Z", later);
+        assert_eq!((not_yet.0, not_yet.1), (Status::Clear, "Nothing failing"));
+        let going = listed(&[&pending, &[passed(1)]], Known::Complete, later);
+        assert_eq!((going.0, going.1), (Status::Clear, "Nothing failing"));
+        let both = listed_queued(&[&pending, &[Run { tries: &["cancelled"], ..passed(1) }]], Known::Complete, later, at);
+        assert_eq!((both.0, both.1), (Status::Soon, CANCELLED_UNPASSED));
+        // What failed is said before what was cancelled.
+        let both = listed(&[&[Run { tries: &["cancelled"], ..passed(3) }], &[failed(2, &["build"])], &[passed(1)]], Known::Complete, NOW);
+        assert_eq!((both.0, both.1), (Status::Soon, FAILED_EARLIER));
         // Of each job on its own.
         let jobs = listed(&[&[failed(3, &["compile", "lint"])], &[failed(2, &["compile"])]], Known::Complete, NOW);
         assert_eq!(jobs.2[0], ("c0".to_string(), Some(red), vec![Some(red), Some(once)]));
@@ -1688,7 +1747,7 @@ mod tests {
         // Of which the test results are those of the months of the days before.
         assert_eq!(ran_months("2026-12-03T12:00:00Z"), vec!["2026-11", "2026-12"]);
         assert_eq!(ran_months("2026-12-20T12:00:00Z"), vec!["2026-12"]);
-        let rows = List::failing(&history, "main", 24, None, Known::Complete, &repeats);
+        let rows = List::failing(&history, "main", 24, NOW, None, Known::Complete, &repeats);
         assert_eq!((rows.status, rows.items[0].failed), (Status::Soon, Some(red)));
         // Each commit listed whose test results could not all be had says so.
         let mut some = rows.clone();

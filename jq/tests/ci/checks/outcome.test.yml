@@ -1,4 +1,4 @@
-name: ci/checks outcome is the conclusion of a finished check
+name: ci/checks outcome is the conclusion of a finished check, failed if it timed out, skipped if cancelled before it ran
 imports:
 - ci/checks
 input:
@@ -7,12 +7,26 @@ input:
 - status: COMPLETED
   conclusion: TIMED_OUT
 - status: COMPLETED
+  conclusion: STARTUP_FAILURE
+- status: COMPLETED
+  conclusion: NEUTRAL
+- status: COMPLETED
   conclusion: SKIPPED
 - status: IN_PROGRESS
   conclusion: null
+- status: COMPLETED
+  conclusion: CANCELLED
+  title: Envoy/macOS (cancelled)
+- status: COMPLETED
+  conclusion: CANCELLED
+  title: Envoy/Verify (completed)
 expression: map(checks::outcome)
 expected:
 - success
+- failure
+- other
 - other
 - skipped
 - pending
+- cancelled
+- skipped

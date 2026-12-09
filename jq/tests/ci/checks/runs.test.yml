@@ -2,7 +2,7 @@ name: ci/checks runs is the runs which failed or had an allowed failure, or ever
 imports:
 - ci/checks
 input:
-  schema: 6
+  schema: 7
   repo: envoyproxy/envoy
   period: week
   frame: '2026-11-15'

@@ -22,6 +22,14 @@ input:
   status: QUEUED
   conclusion: null
   run_id: null
+  text: |-
+    ## Check run pending
+
+    ## Request ([postsubmit/main@abc1234](https://github.com/envoyproxy/envoy/actions/runs/1))
+- name: a
+  status: QUEUED
+  conclusion: null
+  run_id: null
   text: null
 expression: map(checks::context)
 expected:
@@ -29,4 +37,6 @@ expected:
   ref: main
 - kind: pr
   ref: 49230/release/v1.37
+- kind: postsubmit
+  ref: main
 - null

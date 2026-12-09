@@ -2,7 +2,7 @@ name: ci/checks summary of a week has a cell per commit
 imports:
 - ci/checks
 input:
-  schema: 6
+  schema: 7
   repo: envoyproxy/envoy
   period: week
   frame: '2026-11-15'

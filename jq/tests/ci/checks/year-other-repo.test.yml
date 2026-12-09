@@ -2,7 +2,7 @@ name: ci/checks year refuses the reports of another repository
 imports:
 - ci/checks
 input:
-  schema: 6
+  schema: 7
   repo: envoyproxy/envoy
   period: month
   frame: 2026-11
