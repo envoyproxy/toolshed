@@ -12,7 +12,7 @@ mod reviews;
 mod tasks;
 mod viewed;
 
-pub use known::{Had, Known, Source, known, of_failing, of_reports_at};
+pub use known::{Had, Known, Source, known, of_failing, of_failing_reports, of_failing_tests, of_reports_at};
 pub use lists::*;
 pub use reviews::{Decision, Review};
 pub use tasks::*;

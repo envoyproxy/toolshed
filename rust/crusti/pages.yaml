@@ -108,7 +108,7 @@ tasks:
   has: '<a class="tab rate-[0-9][0-9]* current" href="#/oncall?list=unassigned"'
 oncalled:
   route: '2026'
-  has: '<div class="badges oncall">\(<!---->\)*<a class="badge rate-none" href="#/oncall"'
+  has: '<a class="badge rate-none" href="#/oncall"[^>]*><span class="state[a-z ]*"[^>]*>on-call</span>'
 # A branch which has no badges, whose search is still at the right.
 legacy:
   route: '2026/release/v1.36'

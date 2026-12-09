@@ -311,6 +311,10 @@ a.to-run { white-space: nowrap; }
 .shifts th { width: 1%; white-space: nowrap; padding-right: 1.5em; font-weight: normal; }
 .shifts tr.now td, .shifts tr.now th { font-weight: 700; }
 .badge a.person { color: var(--text); }
+/* How on-call is going, as the word says on its badge: as nothing, until that is known. */
+.badge .state.clear { color: var(--ok-text); }
+.badge .state.soon { color: var(--cancelled-text); }
+.badge .state.overdue { color: var(--bad-text); }
 img.avatar { width: 1.25em; height: 1.25em; border-radius: 50%; vertical-align: -0.25em; margin-right: 0.35em; background: var(--rate-none); }
 /* A month of it: each week its dates, and under them whose days they are, as wide as they are. */
 /* A sheet, of weeks which are as tall as each other whether anybody has them or not, whose
@@ -424,8 +428,8 @@ table.list.tasks.failing:has(th.notes) { --notes: 33em; }
    nothing draws a line down the row. */
 .tasks .list.failing td.notes > div { padding-left: 0.85em; }
 .tasks .mark { display: inline-block; width: 0.5em; height: 0.5em; margin: 0 0.35em 0 -0.85em; border-radius: 50%; vertical-align: 0.1em; background: var(--failed); }
-.tasks .mark.tests { --failed: var(--bad); }
-.tasks .mark.other { --failed: var(--cancelled); }
+.tasks .mark.overdue { --failed: var(--bad); }
+.tasks .mark.soon { --failed: var(--cancelled); }
 /* The tests which failed of a job, folded under how many, small, as they are a step down. */
 .tasks .failed-tests { margin-left: 0.9em; font-size: 0.85em; }
 .tasks .failed-tests summary { color: var(--muted); cursor: pointer; }

@@ -446,8 +446,12 @@ pub fn badges(branch: String) -> impl IntoView {
     view! { <div class="badges">{shown}</div> }
 }
 
-/// Who is on-call today, linked to the rotation, if there is one.
+/// Who is on-call today, linked to the rotation, if there is one; "on-call" coloured by how it is
+/// going, as `model::oncall_status` says, once that is known: green, amber or red, which is
+/// said too, not only by its colour. Only that is drawn again as it changes, so that whoever is
+/// on-call flashing as they change is not undone by what is fetched for it.
 pub fn oncall() -> impl IntoView {
+    let state = Memo::new(move |_| super::tasks::overall());
     let shown = move || {
         let fetched = fetch::rotation();
         if fetched.is_loading() {
@@ -457,9 +461,14 @@ pub fn oncall() -> impl IntoView {
         let who = fetched.loaded().and_then(|rotation| rotation.oncall(&day()).map(String::from));
         let changed = flash::value("on-call", who.as_deref().unwrap_or_default());
         let who = who?;
+        let class = move || state.get().map_or_else(|| "state".to_string(), |status| format!("state {}", status.text_class()));
+        let title = move || state.get().map(|status| format!("On-call: {}", status.oncall_said()));
+        let said = move || state.get().map(|status| format!(": {}", status.oncall_said()));
         Some(view! {
             <a class="badge rate-none" href=Route::Oncall.href() title="Who is on-call, and what is to be done" use:flash=changed>
-                "on-call " {avatar(&who)} {who.clone()}
+                <span class=class title=title>"on-call"</span>
+                <span class="visually-hidden">{said}</span>
+                " " {avatar(&who)} {who.clone()}
             </a>
         })
     };

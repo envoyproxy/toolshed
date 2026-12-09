@@ -21,44 +21,148 @@ fn now() -> String {
     format!("{}:00Z", super::minute())
 }
 
-/// The commits of the default branch which were not green lately, once the reports are fetched,
-/// and that some of the reports, or test results, could not be had.
-fn failing(now: &str) -> Option<(List, AnyView)> {
-    let months = model::months_back(now, FAILING_HOURS);
+/// What failed on the default branch, as a list, worked out once for all that shows it, the
+/// header and the page: of which jobs failed twice in a row, which is worked out of the reports
+/// alone, and the day, as which reports they are; and of the minute, as it lists the last hours.
+#[derive(Clone, Copy)]
+struct Failing {
+    list: Memo<Option<Failed>>,
+}
+
+/// What is failing on the default branch, as a list, how much of what it is of is known, and what
+/// is said of the reports, or test results, which could not be had.
+#[derive(Clone, PartialEq)]
+struct Failed {
+    list: List,
+    known: Known,
+    said: Vec<&'static str>,
+}
+
+pub fn provide_failing() {
+    let repeats = Memo::new(|_| {
+        let day = super::day();
+        let months = model::failing_months(&day);
+        let reports = fetch::reports(&months)?;
+        let found: Vec<&Report> = reports.found().into_iter().map(|(_, report)| report).collect();
+        let history = model::history_of(&found, BRANCH);
+        // Nothing, if nothing failed twice in a row, of the reports alone, as when runs were made
+        // only tells those which did apart; and else as when they were, as their test results say.
+        if model::repeated(&history, BRANCH, &[], &[]).is_empty() {
+            return Some(Vec::new());
+        }
+        let tested = fetch::tested(&model::ran_months(&format!("{day}T23:59:59Z")))?;
+        let runs: Vec<&model::TestRun> = tested.runs().collect();
+        Some(model::repeated(&history, BRANCH, &model::gaps(&found), &runs))
+    });
+    let list = Memo::new(move |_| failed(&now(), repeats.get()?));
+    provide_context(Failing { list });
+}
+
+/// What is failing, once what it is of is fetched, as of `now`, of which jobs failed twice in a
+/// row, `repeats`: the commits of the default branch which were not green lately, and those of
+/// what is failing still, whenever they were.
+fn failed(now: &str, repeats: Vec<model::Repeat>) -> Option<Failed> {
+    let months = model::failing_months(now);
     let reports = fetch::reports(&months)?;
     let found: Vec<&Report> = reports.found().into_iter().map(|(_, report)| report).collect();
-    // What the tests said, once it is fetched, which until it is is not known.
-    let tested = fetch::tested(&months);
-    let runs: Option<Vec<&model::TestRun>> = tested.as_ref().map(|tested| tested.runs().collect());
-    let commits = model::not_green_since(&found, BRANCH, now, FAILING_HOURS);
-    // What is known, as the reports, and the test results, were had: those the site lists which
-    // are not there are as those which could not be had.
+    let fetched: Vec<(&str, Option<&Report>)> = reports.months.iter().map(|(month, report)| (month.as_str(), report.as_deref())).collect();
+    let unrefreshed = |data: fn(String) -> model::Data| move |month: &str| fetch::unrefreshed(data(month.to_string()));
+    let of_reports = model::of_failing_reports(&fetched, &reports.problems, now, FAILING_HOURS, unrefreshed(model::Data::Month), fetch::has_report);
+    // What the tests said, of the months of the last hours, and of the runs of the last days,
+    // once it is fetched, as until it is, what is failing still is not known; and nothing, if
+    // nothing failed, nor is failing.
+    let history = model::history_of(&found, BRANCH);
+    let (lately, recent) = (model::months_back(now, FAILING_HOURS), model::ran_months(now));
+    let any = !model::failing_commits(&history, now, FAILING_HOURS, &repeats).is_empty();
+    let (tested, ran) = if any { (Some(fetch::tested(&lately)?), Some(fetch::tested(&recent)?)) } else { (None, None) };
+    let runs: Vec<&model::TestRun> = ran.iter().flat_map(|ran| ran.runs()).collect();
+    let repeated = repeats.iter().any(|repeat| repeat.latest);
+    // Which is failing still, as when the latest runs were made, which they say.
+    let repeats = model::as_of(repeats, now, &runs);
+    let commits = model::failing_commits(&history, now, FAILING_HOURS, &repeats);
     let had = |problems: bool, missing: bool| match (problems, missing) {
         (true, _) => Had::Failed,
         (false, true) => Had::Missing,
         (false, false) => Had::Loaded,
     };
-    // As are those which changed, but could not be had again, as what is had of them is old.
-    let old = |data: fn(String) -> model::Data| months.iter().any(|month| fetch::unrefreshed(data(month.clone())));
-    // That of now is always expected, listed or not, as what failed lately is in it.
-    let had_report = |month: &str| reports.get(month).is_some() || reports.problems.iter().any(|problem| problem == month);
-    let missing = !model::months_missing(&months, now, had_report, fetch::has_report).is_empty();
-    let of_reports = known(Source::Report, had(!reports.problems.is_empty() || old(model::Data::Month), missing), true);
-    // Nor are those which are old, as they are no longer made.
-    let of_reports = model::of_reports_at(&found, now, of_reports);
-    let of_tests = match &tested {
-        Some(tested) => known(Source::TestResults, had(tested.problems || old(model::Data::Tests), tested.missing), true),
-        None => Known::Waiting,
+    let old = |month: &str| unrefreshed(model::Data::Tests)(month);
+    let of = |tested: &fetch::Tested, months: &[String]| had(tested.problems || months.iter().any(|month| old(month)), tested.missing);
+    let of_tests = match (&tested, &ran) {
+        (Some(tested), Some(ran)) => model::of_failing_tests(of(tested, &lately), of(ran, &recent), repeated),
+        _ => Known::Complete,
     };
-    let (all, said) = model::of_failing(of_reports, of_tests, !commits.is_empty());
-    // Nor until the tests' results are had, if they matter, so that nothing is shown as it may
-    // not be.
-    if all == Known::Waiting {
+    let (all, said) = model::of_failing(of_reports, of_tests, repeated || !commits.is_empty());
+    // And those of the other months of the commits listed, each on its own, as which could not
+    // be had is said of the commits of it; of which those of the last days are had already.
+    let before: Vec<(String, Option<fetch::Tested>)> = model::test_months(&commits, now, &lately)
+        .into_iter()
+        .map(|month| {
+            let tested = fetch::tested(std::slice::from_ref(&month));
+            (month, tested)
+        })
+        .collect();
+    let had: Vec<(String, Option<bool>)> = before.iter().map(|(month, tested)| (month.clone(), tested.as_ref().map(|tested| !tested.problems && !tested.missing && !old(month)))).collect();
+    let untested = model::untested(&commits, now, &had)?;
+    let earlier = before.iter().filter(|(month, _)| !recent.contains(month)).filter_map(|(_, tested)| tested.as_ref());
+    let runs: Vec<&model::TestRun> = runs.into_iter().chain(earlier.flat_map(|tested| tested.runs())).collect();
+    let mut list = List::failing(&commits, BRANCH, FAILING_HOURS, Some(&runs), all, &repeats);
+    list.untested(&untested);
+    Some(Failed { list, known: all, said })
+}
+
+/// What is failing, as it is worked out once, once it is.
+fn failing() -> Option<Failed> {
+    expect_context::<Failing>().list.get()
+}
+
+/// The lists of what is waiting, as what they are of was had, once it is: as they are worked out
+/// when the data is updated, and how much of that is known, and what was had of it, if anything.
+struct Waiting {
+    tasks: Option<std::sync::Arc<model::Tasks>>,
+    of_tasks: Known,
+    lists: Vec<List>,
+}
+
+fn waiting(now: &str) -> Option<Waiting> {
+    let fetched = fetch::tasks();
+    // That the lists of what is waiting could not be had, or are not there, or are not what was
+    // written, rather than that there is nothing in them; and, until they are had, nothing,
+    // rather than only some.
+    let tasks = fetched.loaded().cloned();
+    let had = match tasks.as_ref().map(|tasks| tasks.had()) {
+        // As they were, as they could not be had again, or read, when they changed.
+        Some(model::Had::Loaded) if fetch::unrefreshed(model::Data::Tasks) => model::Had::Partial,
+        Some(had) => had,
+        None => fetched.had(),
+    };
+    let of_tasks = known(Source::Tasks, had, true);
+    if of_tasks == Known::Waiting {
         return None;
     }
-    let list = List::failing(&commits, BRANCH, FAILING_HOURS, runs.as_deref(), all);
-    let problems = said.into_iter().map(|said| view! { <p class="note problem">{said}</p> }).collect_view();
-    Some((list, problems.into_any()))
+    // What is had of them, if anything, as is, or as it was, which none of is shown as clear.
+    let tasks = tasks.filter(|_| matches!(of_tasks, Known::Complete | Known::Partial(_)));
+    // Each list, even if what is in them is not known, as that is said of each.
+    let lists = match (&tasks, of_tasks.said()) {
+        // None empty of which is clear if they are old, as is said above them, with how old.
+        (Some(tasks), _) => model::as_known(tasks.lists(now), tasks.known_at(now, of_tasks)),
+        (None, said) => model::Tasks::unknown(now, said.unwrap_or_default()),
+    };
+    Some(Waiting { tasks, of_tasks, lists })
+}
+
+/// How on-call is going, overall, as the header says, as `model::oncall_status` has it, once the
+/// lists of what is waiting are had, or it is known that they cannot be; and of what is failing
+/// only once it is known.
+pub fn overall() -> Option<model::Status> {
+    let mut lists = waiting(&now())?.lists;
+    let known = match failing() {
+        Some(failed) => {
+            lists.push(failed.list);
+            failed.known
+        }
+        None => Known::Waiting,
+    };
+    Some(model::oncall_status(&lists, known))
 }
 
 /// Which pull requests' changes have been looked at, from here, as they are kept in the browser,
@@ -224,8 +328,7 @@ fn row(item: &Item, columns: Columns, now: &str, looked: &Looked, changed: bool)
         let notes = item
             .notes
             .iter()
-            .enumerate()
-            .map(|(n, note)| {
+            .map(|note| {
                 let text = match (note.href.clone(), note.action) {
                     // Something to do, as a button, which, until what it waits on is done, does
                     // nothing, and says what is to be done first.
@@ -251,10 +354,11 @@ fn row(item: &Item, columns: Columns, now: &str, looked: &Looked, changed: bool)
                     (None, _) => note.text.clone().into_any(),
                 };
                 let aside = note.aside.clone().map(|aside| view! { <span class="muted">" " {aside}</span> });
-                // Marked, before the first, as the chip of its list is, if it failed: red if
-                // tests did, and orange if not, which is said, not only by its colour.
-                let mark = item.failed.filter(|_| n == 0).map(|(status, why)| {
-                    let class = if status == model::Status::Overdue { "mark tests" } else { "mark other" };
+                // Marked, each job which failed, as `List::failing` says: red if tests failed
+                // in it, or it failed twice in a row, and orange if not, which is said, not only
+                // by its colour.
+                let mark = note.failed.map(|(status, why)| {
+                    let class = format!("mark {}", status.text_class());
                     view! { <span class=class title=why></span><span class="visually-hidden">{format!("{why}: ")}</span> }
                 });
                 let opened = item.sha.as_ref().map(|sha| (looked.opened, format!("{sha} {} {}", note.text, note.href.as_deref().unwrap_or_default())));
@@ -351,23 +455,10 @@ fn table(list: &List, shown: RwSignal<usize>, now: &str, looked: &Looked) -> Any
 /// for, or else the first which has anything in it.
 pub fn tasks(asked: Option<String>, shown: RwSignal<usize>, viewed: RwSignal<Viewed>, opened: RwSignal<BTreeSet<String>>) -> AnyView {
     let now = now();
-    let fetched = fetch::tasks();
-    // That the lists of what is waiting could not be had, or are not there, or are not what was
-    // written, rather than that there is nothing in them; and, until they are had, nothing,
-    // rather than only some.
-    let tasks = fetched.loaded().cloned();
-    let had = match tasks.as_ref().map(|tasks| tasks.had()) {
-        // As they were, as they could not be had again, or read, when they changed.
-        Some(model::Had::Loaded) if fetch::unrefreshed(model::Data::Tasks) => model::Had::Partial,
-        Some(had) => had,
-        None => fetched.had(),
-    };
-    let of_tasks = known(Source::Tasks, had, true);
-    if of_tasks == Known::Waiting {
+    // Nor until what failed is known, so that its chip is not left out, as if it were clear.
+    let (Some(Waiting { tasks, of_tasks, mut lists }), Some(Failed { list: failing, said: failing_said, .. })) = (waiting(&now), failing()) else {
         return ui::fetching("tasks".into());
-    }
-    // What is had of them, if anything, as is, or as it was, which none of is shown as clear.
-    let tasks = tasks.filter(|_| matches!(of_tasks, Known::Complete | Known::Partial(_)));
+    };
     let unknown = of_tasks.said().map(|said| view! { <p class="note problem">{said}</p> });
     // And that GitHub did not give all of them, when they were made.
     let partly = tasks.as_ref().map(|tasks| tasks.partly().into_iter().chain(tasks.reviews_said()).collect::<Vec<_>>()).unwrap_or_default();
@@ -379,14 +470,8 @@ pub fn tasks(asked: Option<String>, shown: RwSignal<usize>, viewed: RwSignal<Vie
         view! { <p class="note problem">{format!("The task lists were last updated {age} ago, so some of what they list may already be done.")}</p> }
     });
     let as_of = tasks.as_ref().map(|tasks| tasks.generated.clone()).unwrap_or_default();
-    // Each list, even if what is in them is not known, as that is said of each.
     // What is waiting to be approved is all known only if GitHub gave all of it.
     let all_waiting = tasks.as_ref().is_some_and(|tasks| !tasks.partial.iter().any(|key| key == "deploys"));
-    let mut lists = match (tasks, of_tasks.said()) {
-        // None empty of which is clear if they are old, as is said above them, with how old.
-        (Some(tasks), _) => model::as_known(tasks.lists(&now), tasks.known_at(&now, of_tasks)),
-        (None, said) => model::Tasks::unknown(&now, said.unwrap_or_default()),
-    };
     // What has been looked at is kept of only what is waiting, as it is now, whenever it is had,
     // and never as of lists which could not be, lest all that was looked at be forgotten.
     let deploys = lists.iter().find(|list| list.key == "deploys" && !list.unknown);
@@ -395,10 +480,7 @@ pub fn tasks(asked: Option<String>, shown: RwSignal<usize>, viewed: RwSignal<Vie
     if deploys.is_some() {
         looked.keep(None);
     }
-    // Nor until what failed is known, so that its chip is not left out, as if it were clear.
-    let Some((failing, problems)) = failing(&now) else {
-        return ui::fetching("tasks".into());
-    };
+    let problems = failing_said.into_iter().map(|said| view! { <p class="note problem">{said}</p> }).collect_view();
     lists.push(failing);
     let Some(list) = lists.get(chosen(&lists, asked.as_deref())) else {
         return ui::fetching("tasks".into());

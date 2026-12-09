@@ -58,7 +58,7 @@ impl CommitFilter {
 fn outcome_class(outcome: &str) -> &'static str {
     match outcome {
         "success" => "run ok",
-        "failure" => "run bad",
+        "failure" | "timed_out" | "startup_failure" => "run bad",
         "cancelled" => "run cancelled",
         "pending" => "run pending",
         _ => "run other",

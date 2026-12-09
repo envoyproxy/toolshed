@@ -101,6 +101,7 @@ fn app() -> impl IntoView {
     let stores = fetch::Stores::provide();
     Day::provide();
     tasks::provide_viewed();
+    tasks::provide_failing();
     let route = RwSignal::new(current_route());
     ui::open_elsewhere();
     let newer = RwSignal::new(false);
