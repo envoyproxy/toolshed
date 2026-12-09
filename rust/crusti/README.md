@@ -68,10 +68,14 @@ Under the data:
  "files": {"stats/month/2026-12.json": "<hash>", "stats/badge/main/status.json": "<hash>"}}
 ```
 
-`updated` is when the data was last updated, and `every` how often it is, in seconds, so the
-page looks again when the next update is due. `site` is the release of the site, so a page can
-say there is a newer one. `files` is a hash of each file under the data, by its path; the page
-fetches again only those which changed. Without a manifest, a page does not look again.
+`updated` is when the data was last updated, and `every` how often it is, in seconds, as the
+page says. An open page looks at the manifest every 30 seconds (`LOOK_MS` in
+`src/app/live.rs`), as the data may be updated at any time, shown or not, so its icon keeps up;
+a browser may let a page that is not shown look less often. It looks at once when it is shown
+again, and what was drawn changed while it was not, and has not been drawn again since, flashes
+then. `site` is the release of the site, so a page can say there is a newer one. `files` is a
+hash of each file under the data, by its path; the page fetches again only those which changed.
+Without a manifest, a page does not look again.
 
 Whatever updates the data writes the manifest; crusti does not.
 
