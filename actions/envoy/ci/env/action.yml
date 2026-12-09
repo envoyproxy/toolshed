@@ -52,7 +52,7 @@ runs:
   steps:
 
   # Check current/requested config (currently only build-images can be overridden)
-  - uses: envoyproxy/toolshed/actions/bson@e979edcc86202516f1747852506a6bd2f2ae77c0
+  - uses: envoyproxy/toolshed/actions/bson@223217d6218c68e03ed1b9c172305206a7a35aba
     id: config
     with:
       title: fetch ${{ inputs.branch-name }}:${{ inputs.config-file }}
@@ -70,7 +70,7 @@ runs:
       result-filter: .
 
   - id: build-images
-    uses: envoyproxy/toolshed/actions/jq@e979edcc86202516f1747852506a6bd2f2ae77c0
+    uses: envoyproxy/toolshed/actions/jq@223217d6218c68e03ed1b9c172305206a7a35aba
     with:
       input-format: yaml-path
       input: ${{ inputs.config-file }}
@@ -90,7 +90,7 @@ runs:
         | {$requested}
 
   # Check request version
-  - uses: envoyproxy/toolshed/actions/jq@e979edcc86202516f1747852506a6bd2f2ae77c0
+  - uses: envoyproxy/toolshed/actions/jq@223217d6218c68e03ed1b9c172305206a7a35aba
     name: Validate given version string
     id: version
     with:
@@ -109,7 +109,7 @@ runs:
         | {requested: .}
 
   - id: request
-    uses: envoyproxy/toolshed/actions/jq@e979edcc86202516f1747852506a6bd2f2ae77c0
+    uses: envoyproxy/toolshed/actions/jq@223217d6218c68e03ed1b9c172305206a7a35aba
     with:
       input: |
         actor: ${{ toJSON(github.actor) }}
@@ -142,7 +142,7 @@ runs:
                "build-image": $build_image,
                "build-image-current": $build_images.current}
 
-  - uses: envoyproxy/toolshed/actions/jq@e979edcc86202516f1747852506a6bd2f2ae77c0
+  - uses: envoyproxy/toolshed/actions/jq@223217d6218c68e03ed1b9c172305206a7a35aba
     name: Create data
     id: data
     with:
