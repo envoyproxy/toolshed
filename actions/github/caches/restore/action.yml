@@ -10,7 +10,7 @@ outputs:
 runs:
   using: "composite"
   steps:
-  - uses: envoyproxy/toolshed/actions/foreach@e979edcc86202516f1747852506a6bd2f2ae77c0
+  - uses: envoyproxy/toolshed/actions/foreach@223217d6218c68e03ed1b9c172305206a7a35aba
     id: json_actions
     with:
       items: ${{ inputs.caches }}
@@ -21,7 +21,7 @@ runs:
             key: $KEY
             path: "%{{ fromJSON(inputs.context).items['$KEY'] }}"
 
-  - uses: envoyproxy/toolshed/actions/jq@e979edcc86202516f1747852506a6bd2f2ae77c0
+  - uses: envoyproxy/toolshed/actions/jq@223217d6218c68e03ed1b9c172305206a7a35aba
     id: cached
     with:
       input: ${{ steps.json_actions.outputs.out }}

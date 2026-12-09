@@ -120,7 +120,7 @@ runs:
       ls -la ${{ inputs.oci-tmp-path }}
       echo "::endgroup::"
   - name: Buildah operations
-    uses: envoyproxy/toolshed/actions/jq@e979edcc86202516f1747852506a6bd2f2ae77c0
+    uses: envoyproxy/toolshed/actions/jq@223217d6218c68e03ed1b9c172305206a7a35aba
     id: operations
     with:
       input: |
@@ -157,7 +157,7 @@ runs:
                args: ["push", "--all", $manifest_name, "docker://\($additional_tag)"],
                metadata: {tag: $additional_tag}})]
   - name: Execute buildah operations
-    uses: envoyproxy/toolshed/actions/buildah@e979edcc86202516f1747852506a6bd2f2ae77c0
+    uses: envoyproxy/toolshed/actions/buildah@223217d6218c68e03ed1b9c172305206a7a35aba
     id: buildah
     with:
       operations: ${{ steps.operations.outputs.value }}
