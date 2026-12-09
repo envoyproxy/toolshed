@@ -42,9 +42,9 @@ on:
         default: bazel
 
 env:
-  _TS_0: &ts-appauth envoyproxy/toolshed/actions/appauth@0cb5caaf44027104e4b14026a084609656e5fe97  # actions-v0.4.39
-  _TS_1: &ts-checkout envoyproxy/toolshed/actions/github/checkout@0cb5caaf44027104e4b14026a084609656e5fe97  # actions-v0.4.39
-  _TS_2: &ts-pr envoyproxy/toolshed/actions/github/pr@0cb5caaf44027104e4b14026a084609656e5fe97  # actions-v0.4.39
+  _TS_0: &ts-appauth envoyproxy/toolshed/actions/appauth@52af1ecb24dfa625900b81aa23b03cc4f0ba3beb  # actions-v0.4.43
+  _TS_1: &ts-checkout envoyproxy/toolshed/actions/github/checkout@52af1ecb24dfa625900b81aa23b03cc4f0ba3beb  # actions-v0.4.43
+  _TS_2: &ts-pr envoyproxy/toolshed/actions/github/pr@52af1ecb24dfa625900b81aa23b03cc4f0ba3beb  # actions-v0.4.43
 
 jobs:
   deps:

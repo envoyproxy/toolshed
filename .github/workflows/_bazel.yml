@@ -94,13 +94,13 @@ on:
         default: false
 
 env:
-  _TS_0: &ts-bind-mounts envoyproxy/toolshed/actions/bind-mounts@0cb5caaf44027104e4b14026a084609656e5fe97  # actions-v0.4.39
-  _TS_1: &ts-caches-restore envoyproxy/toolshed/actions/github/caches/restore@0cb5caaf44027104e4b14026a084609656e5fe97  # actions-v0.4.39
-  _TS_2: &ts-caches-save envoyproxy/toolshed/actions/github/caches/save@0cb5caaf44027104e4b14026a084609656e5fe97  # actions-v0.4.39
-  _TS_3: &ts-container-auth envoyproxy/toolshed/actions/github/container/auth@0cb5caaf44027104e4b14026a084609656e5fe97  # actions-v0.4.39
-  _TS_4: &ts-jq envoyproxy/toolshed/actions/jq@0cb5caaf44027104e4b14026a084609656e5fe97  # actions-v0.4.39
-  _TS_5: &ts-resolve envoyproxy/toolshed/actions/bazel/cache/resolve@0cb5caaf44027104e4b14026a084609656e5fe97  # actions-v0.4.39
-  _TS_6: &ts-source envoyproxy/toolshed/actions/source@0cb5caaf44027104e4b14026a084609656e5fe97  # actions-v0.4.39
+  _TS_0: &ts-bind-mounts envoyproxy/toolshed/actions/bind-mounts@52af1ecb24dfa625900b81aa23b03cc4f0ba3beb  # actions-v0.4.43
+  _TS_1: &ts-caches-restore envoyproxy/toolshed/actions/github/caches/restore@52af1ecb24dfa625900b81aa23b03cc4f0ba3beb  # actions-v0.4.43
+  _TS_2: &ts-caches-save envoyproxy/toolshed/actions/github/caches/save@52af1ecb24dfa625900b81aa23b03cc4f0ba3beb  # actions-v0.4.43
+  _TS_3: &ts-container-auth envoyproxy/toolshed/actions/github/container/auth@52af1ecb24dfa625900b81aa23b03cc4f0ba3beb  # actions-v0.4.43
+  _TS_4: &ts-jq envoyproxy/toolshed/actions/jq@52af1ecb24dfa625900b81aa23b03cc4f0ba3beb  # actions-v0.4.43
+  _TS_5: &ts-resolve envoyproxy/toolshed/actions/bazel/cache/resolve@52af1ecb24dfa625900b81aa23b03cc4f0ba3beb  # actions-v0.4.43
+  _TS_6: &ts-source envoyproxy/toolshed/actions/source@52af1ecb24dfa625900b81aa23b03cc4f0ba3beb  # actions-v0.4.43
 
 
 jobs:
