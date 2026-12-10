@@ -17,7 +17,7 @@ outputs:
 runs:
   using: composite
   steps:
-  - uses: envoyproxy/toolshed/actions/jq@223217d6218c68e03ed1b9c172305206a7a35aba
+  - uses: envoyproxy/toolshed/actions/jq@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
     name: Parse command from text
     id: command
     with:

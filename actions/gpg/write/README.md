@@ -4,7 +4,7 @@ Write an encrypted OpenPGP secret key and passphrase to host files for Bazel
 `@envoy_toolshed//pgp` signing, and remove them in a post step.
 
 ```yaml
-- uses: envoyproxy/toolshed/actions/gpg/write@223217d6218c68e03ed1b9c172305206a7a35aba
+- uses: envoyproxy/toolshed/actions/gpg/write@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
   id: signing
   with:
     key: ${{ secrets.GPG_KEY }}

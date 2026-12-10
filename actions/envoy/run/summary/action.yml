@@ -113,12 +113,12 @@ inputs:
 runs:
   using: composite
   steps:
-  - uses: envoyproxy/toolshed/actions/jq@223217d6218c68e03ed1b9c172305206a7a35aba
+  - uses: envoyproxy/toolshed/actions/jq@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
     if: ${{ fromJSON(env.CI_DEBUG || 'false') && true || false }}
     with:
       input: ${{ inputs.context }}
       print-result: true
-  - uses: envoyproxy/toolshed/actions/jq@223217d6218c68e03ed1b9c172305206a7a35aba
+  - uses: envoyproxy/toolshed/actions/jq@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
     name: Runtime information
     id: run-info
     with:
@@ -135,13 +135,13 @@ runs:
          completed: .run.completed,
          "run-time": "\(.run.completed - .run.started | . * 100 | round / 100)s",
          "job-time": "\(.run.completed - .context["job-started"] | . * 100 | round / 100)s"}
-  - uses: envoyproxy/toolshed/actions/json/table@223217d6218c68e03ed1b9c172305206a7a35aba
+  - uses: envoyproxy/toolshed/actions/json/table@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
     name: Run information summary
     id: run-summary
     with:
       json: ${{ steps.run-info.outputs.value }}
       title: Runtime information
-  - uses: envoyproxy/toolshed/actions/jq@223217d6218c68e03ed1b9c172305206a7a35aba
+  - uses: envoyproxy/toolshed/actions/jq@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
     with:
       input: ${{ inputs.context }}
       options: -r

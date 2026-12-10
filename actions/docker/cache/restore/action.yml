@@ -18,7 +18,7 @@ inputs:
 runs:
   using: "composite"
   steps:
-  - uses: envoyproxy/toolshed/actions/cache/restore@223217d6218c68e03ed1b9c172305206a7a35aba
+  - uses: envoyproxy/toolshed/actions/cache/restore@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
     with:
       key: ${{ inputs.image-tag }}${{ inputs.key-suffix }}
       command: |
