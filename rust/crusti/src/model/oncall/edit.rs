@@ -23,14 +23,17 @@ impl Rotation {
         }
     }
 
-    /// Starts the rotation so that the week of `day` is the turn of `login`, who is in it, from
-    /// no later than the week of `by`, which is this one, so that it is known from it.
-    fn start_so_that(&mut self, day: i64, login: &str, by: i64) {
-        let seat = self.rotation.iter().position(|l| l == login).unwrap_or_default() as i64;
-        let cycle = (self.rotation.len() as i64 * 7).max(7);
-        let start = day - seat * 7;
-        // The same turns, a whole number of times round them earlier.
-        self.start_date = day_numbered(start - ((start - by).max(0) + cycle - 1) / cycle * cycle);
+    /// Starts the rotation from `week`, which is this one, so that the week of `day` is the turn
+    /// of `login`, who is in it: the turns are the same, but it reads from whoever's this week
+    /// is, from this week, rather than from when it first started.
+    fn start_so_that(&mut self, day: i64, login: &str, week: i64) {
+        let seats = self.rotation.len() as i64;
+        if seats > 0 {
+            let seat = self.rotation.iter().position(|l| l == login).unwrap_or_default() as i64;
+            let turn = ((day - week) / 7).rem_euclid(seats);
+            self.rotation.rotate_left((seat - turn).rem_euclid(seats) as usize);
+        }
+        self.start_date = day_numbered(week);
     }
 
     /// Whether it has not started yet, on a day.
@@ -64,7 +67,8 @@ impl Rotation {
         }
     }
 
-    /// Adds someone, last: before whose week it is, so that their first is after everyone's next.
+    /// Adds someone, last: their first week is after everyone's next. If nobody is on-call this
+    /// week by it, as it has nobody, or does not say when it starts, it starts with them.
     pub fn add(&mut self, login: &str, today: &str) -> Result<(), String> {
         let today = day_number(today).ok_or_else(|| format!("\"{today}\" is not a day"))?;
         self.not_in(login)?;
@@ -75,9 +79,18 @@ impl Rotation {
             return Ok(());
         }
         let (week, current) = self.this_week(today);
-        let seat = current.as_ref().and_then(|current| self.rotation.iter().position(|l| l == current)).unwrap_or(0);
-        self.rotation.insert(seat, login.to_string());
-        self.start_so_that(week, current.as_deref().unwrap_or(login), week);
+        // From whoever's this week is, with them last; or, if nobody's is, as it has nobody or
+        // does not say when it starts, from whoever is added.
+        match current {
+            Some(current) => {
+                self.start_so_that(week, &current, week);
+                self.rotation.push(login.to_string());
+            }
+            None => {
+                self.rotation.push(login.to_string());
+                self.start_so_that(week, login, week);
+            }
+        }
         self.changed(today);
         Ok(())
     }
@@ -229,7 +242,8 @@ mod tests {
         let mut rotation = rotation("");
         assert_eq!(weeks(&rotation, WEEK, 7), "bob cat ann bob cat ann bob");
         rotation.add("dan", TODAY).unwrap();
-        assert_eq!(rotation.rotation, vec!["ann", "dan", "bob", "cat"]);
+        // It reads from whoever's this week is, from this week, with them last.
+        assert_eq!((rotation.start_date.as_str(), rotation.rotation.clone()), (WEEK, vec!["bob".to_string(), "cat".into(), "ann".into(), "dan".into()]));
         assert_eq!(weeks(&rotation, WEEK, 7), "bob cat ann dan bob cat ann");
         assert_eq!(rotation.updated, TODAY);
         assert!(rotation.problems().is_empty());
@@ -251,6 +265,10 @@ mod tests {
         assert_eq!(weeks(&midweek, "2026-12-09", 4), "bob ann cat bob");
         // Who was on-call before the week it was changed in is not said.
         assert_eq!(midweek.oncall("2026-12-08"), None);
+        // One which does not say when it starts starts from this week, with whoever is added.
+        let mut unstarted = Rotation { rotation: vec!["ann".into(), "bob".into()], ..Default::default() };
+        unstarted.add("cat", TODAY).unwrap();
+        assert_eq!((unstarted.start_date.as_str(), weeks(&unstarted, WEEK, 4).as_str()), (WEEK, "cat ann bob cat"));
     }
 
     #[test]
@@ -277,7 +295,8 @@ mod tests {
         assert_eq!(rotation.clone().remove("ann", Some("ann"), false, TODAY).unwrap_err(), "ann cannot have their own week instead");
         assert_eq!(rotation.clone().remove("eve", None, true, TODAY).unwrap_err(), "eve is not in the rotation");
         rotation.remove("ann", Some("dan"), false, TODAY).unwrap();
-        assert_eq!(rotation.rotation, vec!["bob", "cat"]);
+        // From this week, as it is from when its overrides are over.
+        assert_eq!((rotation.start_date.as_str(), rotation.rotation.clone()), (WEEK, vec!["cat".to_string(), "bob".into()]));
         // As it was, with dan for ann, and then bob and cat in turn.
         assert_eq!(weeks(&rotation, WEEK, 7), "bob cat dan bob cat bob cat");
         let reasons: Vec<_> = rotation.overrides.iter().map(|o| (o.start_date.as_str(), o.oncall.as_str())).collect();
