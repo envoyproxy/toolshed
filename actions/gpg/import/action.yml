@@ -25,7 +25,7 @@ runs:
       gpg_private_key: ${{ inputs.key }}
       passphrase: ${{ inputs.passphrase }}
 
-  - uses: envoyproxy/toolshed/actions/github/script/run@223217d6218c68e03ed1b9c172305206a7a35aba
+  - uses: envoyproxy/toolshed/actions/github/script/run@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
     if: ${{ inputs.passphrase && inputs.passphrase-path }}
     with:
       run: |
