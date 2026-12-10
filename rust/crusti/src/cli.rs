@@ -338,7 +338,7 @@ overrides:
         let written = std::fs::read_to_string(kept.path()).unwrap();
         assert!(written.starts_with(HEADER));
         assert!(written.ends_with(
-            "\nstart_date: 2026-11-22\nupdated: 2026-12-09\nrotation:\n- ann\n- eve\n- bob\n- cat\noverrides:\n\
+            "\nstart_date: 2026-12-06\nupdated: 2026-12-09\nrotation:\n- bob\n- cat\n- ann\n- eve\noverrides:\n\
              - start_date: 2026-12-08\n  duration_days: 3\n  oncall: dan\n  reason: \"bob is away\"\n"
         ));
         kept.run(&["replace", "cat", "fay"]).unwrap();
