@@ -13,6 +13,10 @@ pub const NAMED_TESTS: usize = 5;
 /// How long something may wait before it is overdue, in hours.
 pub const OVERDUE_HOURS: i64 = 24;
 
+/// How long a pull request may have been stalled, since it was last updated, before it is
+/// overdue, in hours: as it is stalled already, it is to be seen to, but not at once.
+pub const STALLED_OVERDUE_HOURS: i64 = 4 * 24;
+
 /// What the list of what is failing on the default branch is called in the URL.
 pub const FAILING: &str = "failing";
 
@@ -181,26 +185,33 @@ impl CiSaid {
 }
 
 /// How long something has waited, as its age is shaded, in the shades of the chips, so that the
-/// two say the same: as a list which can wait, if it is less than a day, and as one which cannot,
-/// if it is more, and more so, in steps, so that each is told from the next, to three days, to
-/// five, and after that. The step is that of `td.waited-<step>`.
+/// two say the same: as a list which can wait, until it is overdue, and as one which cannot,
+/// after, and more so, in steps of two days, so that each is told from the next. The step is
+/// that of `td.waited-<step>`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Waited {
     pub overdue: bool,
     pub step: usize,
-    pub why: &'static str,
+    pub why: String,
 }
 
 impl Waited {
-    /// Up to how many hours old each step is, and what it is said to be, and of the last.
-    const STEPS: [(i64, &'static str); 3] = [(OVERDUE_HOURS, "Waiting less than a day"), (3 * 24, "Waiting 1–3 days"), (5 * 24, "Waiting 3–5 days")];
-    const LONGEST: &'static str = "Waiting 5 days or more";
+    /// How many hours after it is overdue each step after the first is up to, the last going on.
+    const STEPS: [i64; 2] = [2 * 24, 4 * 24];
 
-    pub fn of(since: &str, now: &str) -> Option<Waited> {
+    /// As of `now`, of what may wait `overdue_hours`.
+    pub fn of(since: &str, now: &str, overdue_hours: i64) -> Option<Waited> {
         let seconds = seconds_of(now)? - seconds_of(since)?;
-        let step = Waited::STEPS.iter().position(|(hours, _)| seconds < hours * 3_600).unwrap_or(Waited::STEPS.len());
-        let why = Waited::STEPS.get(step).map_or(Waited::LONGEST, |(_, why)| why);
-        Some(Waited { overdue: seconds >= OVERDUE_HOURS * 3_600, step, why })
+        let ends: Vec<i64> = std::iter::once(overdue_hours).chain(Waited::STEPS.iter().map(|hours| overdue_hours + hours)).collect();
+        let step = ends.iter().position(|hours| seconds < hours * 3_600).unwrap_or(ends.len());
+        let days = |hours: i64| hours / 24;
+        let why = match step {
+            0 if overdue_hours == 24 => "Waiting less than a day".to_string(),
+            0 => format!("Waiting less than {} days", days(overdue_hours)),
+            step if step < ends.len() => format!("Waiting {}–{} days", days(ends[step - 1]), days(ends[step])),
+            _ => format!("Waiting {} days or more", days(ends[ends.len() - 1])),
+        };
+        Some(Waited { overdue: seconds >= overdue_hours * 3_600, step, why })
     }
 
     /// The class of its shade.
@@ -252,6 +263,8 @@ pub struct Item {
     pub notes: Vec<Note>,
     /// When it has been waiting since, or when it was.
     pub since: String,
+    /// How long it may wait before it is overdue, in hours, if not `OVERDUE_HOURS`.
+    pub overdue_hours: Option<i64>,
 }
 
 impl Item {
@@ -273,7 +286,7 @@ impl Item {
     /// How long it has waited, as of `now`, as its age is shaded.
     /// What failed is not waiting, as what is to be done is, so how long ago it was is not.
     pub fn waited(&self, now: &str) -> Option<Waited> {
-        self.failed.is_none().then(|| Waited::of(&self.since, now)).flatten()
+        self.failed.is_none().then(|| Waited::of(&self.since, now, self.overdue_hours.unwrap_or(OVERDUE_HOURS))).flatten()
     }
 
     /// How long ago it was, as it is said, whatever it is, and, if it is waiting, how long it
@@ -790,18 +803,22 @@ pub fn chosen(lists: &[List], asked: Option<&str>) -> usize {
         .unwrap_or(0)
 }
 
-/// How a list of what is waiting is going, as of `now`: overdue if any of it has waited more than
-/// `OVERDUE_HOURS`.
-fn waiting(items: &[Item], now: &str) -> (Status, &'static str) {
-    let overdue = |item: &Item| item.waited(now).is_none_or(|waited| waited.overdue);
+/// How a list of what is waiting is going, as of `now`: overdue if any of it is overdue, as it
+/// is said, `(overdue, not yet)`.
+fn waiting(items: &[Item], now: &str, (overdue, soon): (&'static str, &'static str)) -> (Status, &'static str) {
+    let is_overdue = |item: &Item| item.waited(now).is_none_or(|waited| waited.overdue);
     if items.is_empty() {
         (Status::Clear, "Nothing to do")
-    } else if items.iter().any(overdue) {
-        (Status::Overdue, "Something has waited more than a day")
+    } else if items.iter().any(is_overdue) {
+        (Status::Overdue, overdue)
     } else {
-        (Status::Soon, "Nothing has waited a day yet")
+        (Status::Soon, soon)
     }
 }
+
+/// What a list says of itself, if it is overdue, and if it is not yet.
+const WAITED_A_DAY: (&str, &str) = ("Something has waited more than a day", "Nothing has waited a day yet");
+const STALLED_DAYS: (&str, &str) = ("Something has been stalled 4 days or more", "Nothing has been stalled 4 days yet");
 
 impl Tasks {
     /// The lists there would be, if what is in them were known, as it is not, for why, `said`:
@@ -813,7 +830,7 @@ impl Tasks {
 
     /// What there is to do, in lists of each, as of `now`.
     pub fn lists(&self, now: &str) -> Vec<List> {
-        let pull = |pull: &Pull| Item {
+        let pull = |pull: &Pull, overdue_hours: Option<i64>| Item {
             href: self.href(&format!("pull/{}", pull.number)),
             number: Some(pull.number),
             title: titled(&pull.title, format!("#{}", pull.number)),
@@ -823,6 +840,7 @@ impl Tasks {
             review: ReviewSaid::of(pull),
             ci: CiSaid::of(pull),
             since: pull.updated.clone(),
+            overdue_hours,
             ..Item::default()
         };
         let issue = |issue: &Issue| Item {
@@ -855,7 +873,8 @@ impl Tasks {
         };
         // Of what GitHub did not give all of, none is clear, as it may not be, which is said.
         let list = |key, (short, name, about, heed): (&str, &str, &str, Option<&'static str>), (each, notes), since, items: Vec<Item>| {
-            let (status, why) = match waiting(&items, now) {
+            let said = if key == "stalled" { STALLED_DAYS } else { WAITED_A_DAY };
+            let (status, why) = match waiting(&items, now, said) {
                 (Status::Clear, _) if self.partial.iter().any(|partial| partial == key) => (Status::Overdue, PARTIAL),
                 waited => waited,
             };
@@ -867,14 +886,14 @@ impl Tasks {
                 ("Unassigned", "Unassigned pull requests", "No maintainer assigned.", None),
                 ("Pull request", ""),
                 "Since last update",
-                self.unassigned.iter().map(pull).collect(),
+                self.unassigned.iter().map(|each| pull(each, None)).collect(),
             ),
             list(
                 "stalled",
                 ("Stalled", "Stalled pull requests", "Review overdue.", None),
                 ("Pull request", ""),
                 "Since last update",
-                self.stalled.iter().map(pull).collect(),
+                self.stalled.iter().map(|each| pull(each, Some(STALLED_OVERDUE_HOURS))).collect(),
             ),
             list(
                 "triage",
@@ -1054,6 +1073,16 @@ mod tests {
         assert_eq!((soon[3].status, soon[3].why), (Status::Soon, "Nothing has waited a day yet"));
         assert_eq!(soon[2].status, Status::Soon);
         assert_eq!([Status::Clear, Status::Soon, Status::Overdue].map(Status::class), ["rate-100", "rate-80", "rate-0"]);
+        // A stalled pull request is to be seen to, but is not overdue until it has been stalled 4
+        // days, so neither it nor its age is red until then.
+        let stalled = |updated: &str| {
+            let pull = Pull { number: 5, title: "PR".into(), updated: updated.into(), ..Pull::default() };
+            let lists = Tasks { stalled: vec![pull], ..tasks() }.lists(NOW);
+            let waited = lists[1].items[0].waited(NOW).unwrap();
+            (lists[1].status, lists[1].why, waited.overdue, waited.step)
+        };
+        assert_eq!(stalled("2026-12-04T00:00:00Z"), (Status::Soon, "Nothing has been stalled 4 days yet", false, 0));
+        assert_eq!(stalled("2026-12-03T12:00:00Z"), (Status::Overdue, "Something has been stalled 4 days or more", true, 1));
     }
 
     #[test]
@@ -1077,8 +1106,8 @@ mod tests {
         assert_eq!(ci(Some(Ci::Waiting)), Some(("Waiting", "waiting")));
         assert_eq!(ci(Some(Ci::Passing)), Some(("Passing", "passing")));
         assert_eq!(ci(None), None);
-        let waited = |since: &str| Waited::of(since, NOW).map(|w| (w.overdue, w.class(), w.why));
-        let is = |overdue, step: usize, why| Some((overdue, format!("waited-{step}"), why));
+        let waited = |since: &str| Waited::of(since, NOW, OVERDUE_HOURS).map(|w| (w.overdue, w.class(), w.why));
+        let is = |overdue, step: usize, why: &str| Some((overdue, format!("waited-{step}"), why.to_string()));
         assert_eq!(waited("2026-12-07T00:00:00Z"), is(false, 0, "Waiting less than a day"));
         assert_eq!(waited("2026-12-06T12:00:01Z"), is(false, 0, "Waiting less than a day"));
         assert_eq!(waited("2026-12-06T12:00:00Z"), is(true, 1, "Waiting 1–3 days"));
@@ -1088,6 +1117,12 @@ mod tests {
         assert_eq!(waited("2026-12-02T12:00:00Z"), is(true, 3, "Waiting 5 days or more"));
         assert_eq!(waited("2026-11-01T12:00:00Z"), is(true, 3, "Waiting 5 days or more"));
         assert_eq!(waited("soon"), None);
+        // What may wait longer is shaded as it may, in the same steps after.
+        let stalled = |since: &str| Waited::of(since, NOW, STALLED_OVERDUE_HOURS).map(|w| (w.overdue, w.class(), w.why));
+        assert_eq!(stalled("2026-12-03T12:00:01Z"), is(false, 0, "Waiting less than 4 days"));
+        assert_eq!(stalled("2026-12-03T12:00:00Z"), is(true, 1, "Waiting 4–6 days"));
+        assert_eq!(stalled("2026-12-01T12:00:00Z"), is(true, 2, "Waiting 6–8 days"));
+        assert_eq!(stalled("2026-11-29T12:00:00Z"), is(true, 3, "Waiting 8 days or more"));
     }
 
     #[test]
