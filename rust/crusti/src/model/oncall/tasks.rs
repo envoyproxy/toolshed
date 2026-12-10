@@ -9,7 +9,7 @@
 //! else of what anybody wrote is kept, and nothing is linked to but GitHub, by the repository
 //! and the number.
 
-use super::reviews::{Ci, Decision, Review, reviews};
+use super::reviews::{Ci, CiChecks, Decision, Review, reviews};
 use super::same_login;
 use super::{Had, Known};
 use crate::model::{day_of, is_monday, seconds_of, time_of};
@@ -143,9 +143,8 @@ pub struct Rules {
     pub waiting_prefix: Option<String>,
     /// A label of pull requests that somebody other than a maintainer has.
     pub owned_label: Option<String>,
-    /// The checks which fail while they wait on somebody, such as to approve the CI, so a pull
-    /// request of which only they failed is waiting.
-    pub ci_waiting_checks: Vec<String>,
+    /// The checks which say how the CI of a pull request is going, as `CiChecks` has them.
+    pub ci: CiChecks,
     /// The maintainers, one of whom is to be assigned each pull request.
     pub maintainers: Vec<String>,
     /// How long a review is due in, in hours, and on a Monday, as it is after the weekend.
@@ -161,7 +160,7 @@ impl Default for Rules {
             skip_authors: Vec::new(),
             waiting_prefix: None,
             owned_label: None,
-            ci_waiting_checks: Vec::new(),
+            ci: CiChecks::default(),
             maintainers: Vec::new(),
             slo_hours: 24,
             slo_monday_hours: 72,
@@ -220,7 +219,7 @@ impl Tasks {
         short(&mut partial, warned, before, PULLS);
         let before = warned.len();
         let reviewed = match given.reviews {
-            Some(text) => reviews(text, &rules.ci_waiting_checks, warned)?,
+            Some(text) => reviews(text, &rules.ci, warned)?,
             None => None,
         };
         short(&mut partial, warned, before, &["reviews"]);
