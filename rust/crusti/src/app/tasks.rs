@@ -373,7 +373,7 @@ fn row(item: &Item, columns: Columns, now: &str, looked: &Looked, changed: bool)
         view! { <td class="review">{review}</td> }
     });
     let ci = columns.ci.then(|| {
-        let ci = item.ci.clone().map(|ci| view! { <span class=format!("ci {}", ci.class)>{ci.text}</span> });
+        let ci = item.ci.clone().map(|ci| view! { <span class=format!("ci {}", ci.class) title=ci.why>{ci.text}</span> });
         view! { <td class="ci">{ci}</td> }
     });
     // How long ago it was, always, shaded by how long it has waited, if it is waiting.

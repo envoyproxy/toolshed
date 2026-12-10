@@ -173,19 +173,25 @@ impl ReviewSaid {
 pub struct CiSaid {
     pub text: &'static str,
     pub class: &'static str,
+    /// What it means, and what is to be done of it, if anything, as its tooltip says.
+    pub why: &'static str,
 }
 
 impl CiSaid {
     fn of(pull: &Pull) -> Option<CiSaid> {
-        let (text, class) = match pull.ci? {
-            Ci::Conflicting => ("Conflicting", "conflicting"),
-            Ci::Failing => ("Failing", "failing"),
-            Ci::Waiting => ("Waiting", "waiting"),
-            Ci::NotRun => ("Not run", "not-run"),
-            Ci::Running => ("Running", "running"),
-            Ci::Passing => ("Passing", "passing"),
+        let (text, class, why) = match pull.ci? {
+            Ci::Conflicting => ("Conflicting", "conflicting", "Conflicts with its base branch, so needs a rebase or merge"),
+            Ci::Failing => ("Failing", "failing", "A check on its latest commit failed"),
+            Ci::Waiting => ("Waiting", "waiting", "CI is waiting on someone, e.g. to approve it, or on a status still to be given"),
+            Ci::NotRun => (
+                "Not run",
+                "not-run",
+                "A required check never ran: CI wasn't requested, or failed to start. Ask for its base branch to be merged in, to kick CI",
+            ),
+            Ci::Running => ("Running", "running", "Checks are still running"),
+            Ci::Passing => ("Passing", "passing", "All checks passed"),
         };
-        Some(CiSaid { text, class })
+        Some(CiSaid { text, class, why })
     }
 }
 
@@ -1134,6 +1140,9 @@ mod tests {
         assert_eq!(ci(Some(Ci::NotRun)), Some(("Not run", "not-run")));
         assert_eq!(ci(Some(Ci::Running)), Some(("Running", "running")));
         assert_eq!(ci(Some(Ci::Passing)), Some(("Passing", "passing")));
+        // Each says what it means, and not run what to do about it.
+        let why = CiSaid::of(&Pull { ci: Some(Ci::NotRun), ..Pull::default() }).unwrap().why;
+        assert!(why.contains("base branch to be merged in"), "{why}");
         assert_eq!(ci(None), None);
         let waited = |since: &str| Waited::of(since, NOW, OVERDUE_HOURS).map(|w| (w.overdue, w.class(), w.why));
         let is = |overdue, step: usize, why: &str| Some((overdue, format!("waited-{step}"), why.to_string()));
