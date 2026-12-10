@@ -2,7 +2,7 @@ name: ci/checks year compiles the months there are and lists those missing
 imports:
 - ci/checks
 input:
-  schema: 6
+  schema: 7
   repo: envoyproxy/envoy
   period: month
   frame: 2026-11

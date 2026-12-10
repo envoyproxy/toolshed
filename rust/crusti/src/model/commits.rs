@@ -2,9 +2,13 @@
 
 use super::{Commit, Failure, Report, day_of, failure_of, month_step, seconds_of, time_of};
 
-/// What a run concluded as, of those which say that it failed: it failed, timed out, or could not
-/// start, all of which are failures, as the run did not pass.
-pub const FAILED: [&str; 3] = ["failure", "timed_out", "startup_failure"];
+/// What a run concluded as, of those which say that it failed: it failed, or timed out. One which
+/// could not start did not fail, as that is GitHub's doing, but nor did it pass.
+pub const FAILED: [&str; 2] = ["failure", "timed_out"];
+
+/// How many hours a run may be queued before it is taken not to have started, as GitHub
+/// sometimes does not start one, and then never says so.
+pub const STUCK_HOURS: i64 = 6;
 
 /// Whether a run concluded as one which failed, as `FAILED` has them.
 pub fn is_failed(outcome: &str) -> bool {
@@ -69,6 +73,19 @@ impl Commit {
         Some((worst, outcomes.last().is_some_and(|o| o == "success")))
     }
 
+    /// The workflows still queued, and neither failed nor cancelled, as of `at`, though each
+    /// was last queued more than `STUCK_HOURS` before, or, if when is not known, the commit was,
+    /// so they did not start, and are to be run again. One which is going, as one run again is,
+    /// has started.
+    pub fn stuck_workflows(&self, at: &str) -> Vec<&str> {
+        let old = |workflow: &str| {
+            let since = self.queued_since.get(workflow).unwrap_or(&self.date);
+            seconds_of(at).zip(seconds_of(since)).is_some_and(|(at, since)| at - since >= STUCK_HOURS * 3_600)
+        };
+        let pending = |workflow: &str| self.checks.get(workflow).and_then(|outcomes| outcomes.last()).is_some_and(|o| o == "pending");
+        self.queued.iter().map(String::as_str).filter(|workflow| old(workflow) && self.worst(workflow).is_none() && pending(workflow)).collect()
+    }
+
     /// The workflows which were not green, as how they were and whether they then passed.
     pub fn not_green_workflows(&self) -> Vec<(&str, &'static str, bool)> {
         self.checks
@@ -104,9 +121,9 @@ impl Commit {
 
 /// How many of the workflows of a commit failed, were cancelled, and had not passed otherwise,
 /// as it is said: `2 failed, 1 cancelled`, `1 unfinished`, or `green` if all of them passed, or
-/// that CI did not run.
+/// that CI did not run, as none of it started.
 pub fn outcome(commit: &Commit) -> String {
-    if commit.checks.is_empty() {
+    if commit.checks.keys().all(|workflow| commit.queued.contains(workflow)) {
         return "CI did not run".into();
     }
     if commit.green(None) {
@@ -373,13 +390,47 @@ mod tests {
         };
         assert_eq!(cancelled.worst_run("B"), Some("5".to_string()));
         assert_eq!(retried.short(), "abc1234");
-        // A run which timed out, or could not start, failed.
+        // A run which timed out failed.
         let timed_out = Commit {
             runs: [("A".to_string(), vec!["5".to_string(), "6".to_string()])].into_iter().collect(),
-            ..commit(&[("A", &["timed_out", "startup_failure"])])
+            ..commit(&[("A", &["startup_failure", "timed_out"])])
         };
         assert!(timed_out.not_green(None));
         assert_eq!((timed_out.worst("A"), timed_out.worst_run("A")), (Some(("failure", false)), Some("6".to_string())));
         assert_eq!(outcome(&timed_out), "1 failed");
+        // One which could not start did not fail, nor was it cancelled.
+        let unstarted = commit(&[("A", &["startup_failure"])]);
+        assert!(!unstarted.not_green(None));
+        assert_eq!(outcome(&unstarted), "1 unfinished");
+        // One still queued long after its commit did not start, unless it failed or was
+        // cancelled, as then it is said as that; but one which is going started.
+        let queued = ["A", "B", "C"].map(String::from).to_vec();
+        let checks = commit(&[("A", &["pending"]), ("B", &["cancelled", "pending"]), ("C", &["success"]), ("D", &["pending"])]);
+        let pending = Commit { date: "2026-12-07T00:00:00Z".into(), queued, ..checks };
+        assert_eq!(pending.stuck_workflows("2026-12-07T06:00:00Z"), vec!["A"]);
+        // From when they were queued, if that is known, as a commit may be pushed long after.
+        // and each from when it was, as one may be requested again.
+        let since = [("A", "2026-12-07T05:00:00Z")].map(|(w, at)| (w.to_string(), at.to_string())).into();
+        let late = Commit { queued_since: since, ..pending.clone() };
+        assert!(late.stuck_workflows("2026-12-07T06:00:00Z").is_empty());
+        assert_eq!(late.stuck_workflows("2026-12-07T11:00:00Z"), vec!["A"]);
+        // One whose time is not known is from its commit, whatever the others are.
+        let since = [("A", "2026-12-07T05:00:00Z")].map(|(w, at)| (w.to_string(), at.to_string())).into();
+        let two = Commit {
+            date: "2026-12-07T00:00:00Z".into(),
+            queued: vec!["A".into(), "B".into()],
+            queued_since: since,
+            ..commit(&[("A", &["pending"]), ("B", &["pending"])])
+        };
+        assert_eq!(two.stuck_workflows("2026-12-07T07:00:00Z"), vec!["B"]);
+        assert_eq!(two.stuck_workflows("2026-12-07T11:00:00Z"), vec!["A", "B"]);
+        let read: Commit = serde_json::from_str(r#"{"sha": "a", "date": "d", "title": "t", "checks": {}, "queued_since": {"A": "2026-12-07T05:00:00Z"}}"#).unwrap();
+        assert_eq!(read.queued_since.get("A").map(String::as_str), Some("2026-12-07T05:00:00Z"));
+        // CI did not run of a commit none of whose workflows started.
+        let unstarted = Commit { queued: vec!["A".into()], ..commit(&[("A", &["pending"])]) };
+        assert_eq!(outcome(&unstarted), "CI did not run");
+        assert_eq!(outcome(&Commit { queued: vec!["A".into()], ..commit(&[("A", &["pending"]), ("B", &["pending"])]) }), "2 unfinished");
+        assert!(pending.stuck_workflows("2026-12-07T05:59:59Z").is_empty());
+        assert!(pending.stuck_workflows("not a time").is_empty());
     }
 }

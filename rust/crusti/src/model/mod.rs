@@ -74,6 +74,10 @@ pub struct Commit {
     pub checks: BTreeMap<String, Vec<String>>,
     /// The ids of those runs, in the same order, which older reports do not have.
     pub runs: BTreeMap<String, Vec<String>>,
+    /// The workflows none of whose checks have started, as they are still queued.
+    pub queued: Vec<String>,
+    /// When each of those was last queued, which older reports do not say.
+    pub queued_since: BTreeMap<String, String>,
 }
 
 /// A branch, over the period of a report.
@@ -230,7 +234,7 @@ pub(crate) mod tests {
     #[test]
     fn reads_a_report() {
         let report = report(
-            r#"{"schema": 6, "repo": "envoyproxy/envoy", "period": "month", "frame": "2026-11",
+            r#"{"schema": 7, "repo": "envoyproxy/envoy", "period": "month", "frame": "2026-11",
                 "complete": true, "unknown": [1, 2],
                 "branches": {"main": {
                     "commits": 3, "commits_with_ci": 3, "commits_not_green": 1,

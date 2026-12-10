@@ -2,7 +2,7 @@ name: ci/checks summary of a month to date has a cell per day and rates per week
 imports:
 - ci/checks
 input:
-  schema: 6
+  schema: 7
   repo: envoyproxy/envoy
   period: month
   frame: 2026-11

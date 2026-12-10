@@ -1,8 +1,8 @@
-name: ci/checks report keeps each commit and day
+name: ci/checks report keeps each commit and day, which workflows never started, and no CI if none did
 imports:
 - ci/checks
 input:
-  schema: 6
+  schema: 7
   repo: envoyproxy/envoy
   period: week
   frame: '2026-11-15'
@@ -42,6 +42,31 @@ input:
           ## Check run finished
 
           # [Envoy/Checks (postsubmit/main@ccc3333)](https://github.com/envoyproxy/envoy/actions/runs/1)
+      - name: Envoy/Verify
+        status: QUEUED
+        conclusion: null
+        run_id: ''
+        startedAt: '2026-11-17T10:03:00Z'
+        text: |-
+          ## Check run pending
+
+          ## Request ([postsubmit/main@ccc3333](https://github.com/envoyproxy/envoy/actions/runs/1))
+      - name: Envoy/macOS
+        status: IN_PROGRESS
+        conclusion: null
+        run_id: '106'
+        text: |-
+          ## Check is running
+
+          # [Envoy/macOS (postsubmit/main@ccc3333)](https://github.com/envoyproxy/envoy/actions/runs/1)
+      - name: Envoy/macOS
+        status: QUEUED
+        conclusion: null
+        run_id: ''
+        text: |-
+          ## Check run pending
+
+          ## Request ([postsubmit/main@ccc3333](https://github.com/envoyproxy/envoy/actions/runs/1))
     - sha: bbb2222
       date: '2026-11-16T12:00:00Z'
       title: second
@@ -75,11 +100,27 @@ input:
     - sha: aaa1111
       date: '2026-11-16T09:00:00Z'
       title: first of a push of two
-      checks: []
+      checks:
+      - name: Envoy/Checks
+        status: QUEUED
+        conclusion: null
+        run_id: ''
+        text: |-
+          ## Check run pending
+
+          ## Request ([postsubmit/main@aaa1111](https://github.com/envoyproxy/envoy/actions/runs/1))
     - sha: '0000000'
       date: '2026-11-15T09:00:00Z'
       title: zeroth
       checks:
+      - name: Envoy/Checks
+        status: QUEUED
+        conclusion: null
+        run_id: ''
+        text: |-
+          ## Check run pending
+
+          ## Request ([postsubmit/main@0000000](https://github.com/envoyproxy/envoy/actions/runs/1))
       - name: Envoy/Checks
         status: COMPLETED
         conclusion: SUCCESS
@@ -170,8 +211,14 @@ expected:
   - sha: aaa1111
     date: '2026-11-16T09:00:00Z'
     title: first of a push of two
-    checks: {}
-    runs: {}
+    checks:
+      Envoy/Checks:
+      - pending
+    runs:
+      Envoy/Checks:
+      - ''
+    queued:
+    - Envoy/Checks
   - sha: bbb2222
     date: '2026-11-16T12:00:00Z'
     title: second
@@ -193,15 +240,27 @@ expected:
     date: '2026-11-17T10:00:00Z'
     title: third
     checks:
+      Envoy/Verify:
+      - pending
       Envoy/Checks:
       - failure
       Envoy/Prechecks:
       - success
+      Envoy/macOS:
+      - pending
     runs:
+      Envoy/Verify:
+      - ''
       Envoy/Checks:
       - '103'
       Envoy/Prechecks:
       - '104'
+      Envoy/macOS:
+      - '106'
+    queued:
+    - Envoy/Verify
+    queued_since:
+      Envoy/Verify: '2026-11-17T10:03:00Z'
   days:
     '2026-11-15':
       commits: 1

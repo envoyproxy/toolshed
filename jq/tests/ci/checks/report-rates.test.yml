@@ -2,7 +2,7 @@ name: ci/checks report counts cancelled against the pass rate and allowed failur
 imports:
 - ci/checks
 input:
-  schema: 6
+  schema: 7
   repo: envoyproxy/envoy
   period: week
   frame: '2026-11-15'

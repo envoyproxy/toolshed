@@ -1,8 +1,8 @@
-name: ci/checks with_jobs separates allowed failures and drops the finishing job
+name: ci/checks with_jobs names failed and timed-out jobs, not allowed or finishing ones, or else those cancelled
 imports:
 - ci/checks
 input:
-  schema: 6
+  schema: 7
   repo: envoyproxy/envoy
   period: week
   frame: '2026-11-15'
@@ -42,6 +42,24 @@ input:
           ## Check run finished
 
           # [Envoy/Checks (postsubmit/main@ccc3333)](https://github.com/envoyproxy/envoy/actions/runs/1)
+      - name: Envoy/macOS
+        status: COMPLETED
+        conclusion: TIMED_OUT
+        run_id: '107'
+        text: |-
+          ## Check run finished
+
+          # [Envoy/macOS (postsubmit/main@ccc3333)](https://github.com/envoyproxy/envoy/actions/runs/1)
+      - name: Envoy/Windows
+        status: COMPLETED
+        conclusion: TIMED_OUT
+        run_id: '108'
+        text: |-
+          ## Check run finished
+
+          # [Envoy/Windows (postsubmit/main@ccc3333)](https://github.com/envoyproxy/envoy/actions/runs/1)
+
+          :warning: Allowed-to-fail checks failed: build-openssl
     - sha: bbb2222
       date: '2026-11-16T12:00:00Z'
       title: second
@@ -146,7 +164,21 @@ input:
     - name: Check (postsubmit/main@ccc3333) / OpenSSL (test) / ./ci/do_ci.sh openssl.test
       conclusion: failure
     - name: Check (postsubmit/main@ccc3333) / tsan / ./ci/do_ci.sh tsan
+      conclusion: timed_out
+    - name: Check (postsubmit/main@ccc3333) / msan / ./ci/do_ci.sh msan
+      conclusion: cancelled
+    - name: request / complete
+      conclusion: failure
+    '107':
+    - name: macOS (postsubmit/main@ccc3333) / test / ./ci/mac_ci_steps.sh
+      conclusion: cancelled
+    - name: macOS (postsubmit/main@ccc3333) / build / ./ci/mac_ci_steps.sh
       conclusion: success
+    - name: request / complete
+      conclusion: failure
+    '108':
+    - name: Check (postsubmit/main@ccc3333) / OpenSSL (test) / ./ci/do_ci.sh openssl.test
+      conclusion: cancelled
     - name: request / complete
       conclusion: failure
     '101':
@@ -161,8 +193,19 @@ expected:
   outcome: failure
   failed_jobs:
   - Check / asan / ./ci/do_ci.sh asan
+  - Check / tsan / ./ci/do_ci.sh tsan
   allowed_jobs:
   - Check / OpenSSL (test) / ./ci/do_ci.sh openssl.test
+- run_id: '107'
+  outcome: failure
+  failed_jobs:
+  - macOS / test / ./ci/mac_ci_steps.sh
+  allowed_jobs: []
+- run_id: '108'
+  outcome: failure
+  failed_jobs:
+  - request / complete
+  allowed_jobs: []
 - run_id: '101'
   outcome: success
   failed_jobs: null

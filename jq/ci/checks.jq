@@ -22,7 +22,7 @@
 #
 #   {schema, repo, period, frame, complete, generated, since, until,
 #    branches: {<branch>: [{sha, date, title,
-#                           checks: [{name, status, conclusion, run_id, text}]}]},
+#                           checks: [{name, status, conclusion, run_id, title, text}]}]},
 #    jobs: {<run id>: [{name, conclusion}]}}
 #
 # `status` and `conclusion` are as the GraphQL API gives them for a check run
@@ -30,7 +30,7 @@
 # (`failure`). `period` is `day`, `week`, `month` or `year`, and the times are
 # `%Y-%m-%dT%H:%M:%SZ`.
 
-def SCHEMA: 6;
+def SCHEMA: 7;
 
 def OUTCOMES: ["success", "failure", "cancelled", "pending", "other"];
 
@@ -65,10 +65,11 @@ def RED: "#cf222e";
 # Checks
 
 # What requested a check, from its text: `Envoy/Checks (pr/49230/release/v1.37@08dc2dd)`
-# or `Envoy/Checks (postsubmit/main@1e013e6)`. A check which never started has
-# none.
+# or `Envoy/Checks (postsubmit/main@1e013e6)`, or, of one which has not started,
+# the request it waits on: `Request ([postsubmit/main@1e013e6](...))`. One with
+# no text has none.
 def context:
-  [(.text // "") | match("\\((postsubmit|pr)/([^)\\s]*)@[0-9a-f]+\\)")]
+  [(.text // "") | match("\\(\\[?(postsubmit|pr)/([^)\\]\\s]*)@[0-9a-f]+[)\\]]")]
   | first
   | if . then {kind: .captures[0].string, ref: .captures[1].string} else null end;
 
@@ -79,12 +80,27 @@ def allowed:
   | first
   | if . then [.captures[0].string | scan("[\\w-]+")] else [] end;
 
+# A check which timed out failed. One whose workflow could not start is `other`, as that is
+# GitHub's doing rather than the CI's, and it is to be run again.
+def FAILED: ["failure", "timed_out"];
+
+# A check which was finished as cancelled before it ran, as what its workflow
+# waits on, such as another workflow, did not pass, so ran nothing of its own:
+# the cause is said elsewhere. Its title says it is `completed`, where one
+# which ran says how it concluded.
+def knocked_on:
+  .conclusion == "CANCELLED" and ((.title // "") | endswith(" (completed)"));
+
 def outcome:
   if .status != "COMPLETED" then
     "pending"
+  elif knocked_on then
+    "skipped"
   else
     ((.conclusion // "") | ascii_downcase) as $conclusion
-    | if (OUTCOMES + ["skipped"] | index($conclusion)) then $conclusion else "other" end
+    | if (FAILED | index($conclusion)) then "failure"
+      elif (OUTCOMES + ["skipped"] | index($conclusion)) then $conclusion
+      else "other" end
   end;
 
 def is_digits: test("^[0-9]+$");
@@ -110,7 +126,15 @@ def commit($branch):
       | {workflow: .name,
          outcome: $outcome,
          run_id: ((.run_id // "") | tostring),
-         allowed: allowed}]) as $checks
+         allowed: allowed,
+         queued: (.status == "QUEUED")}
+        # When one still queued was queued, which GitHub gives as when it started.
+        + (if .status == "QUEUED" and .startedAt then {queued_at: .startedAt} else {} end)]
+      # One still queued of a workflow which was requested again, and started,
+      # is of a request which never did, which is left out, as what came of the
+      # workflow is said by the rest.
+      | ([.[] | select(.queued | not) | .workflow] | unique) as $started
+      | map(select((.queued | not) or ((.workflow as $workflow | $started | index($workflow)) | not)))) as $checks
   | (any($known[]; .[1].kind == "postsubmit" and .[1].ref != $branch)) as $elsewhere
   | if $elsewhere and ($checks | length) == 0 then
       # Pushed to another branch, before this one was cut from it.
@@ -140,24 +164,29 @@ def runs: runs(false);
 def job_name: gsub("\\s*\\((?:postsubmit|pr)/[^)]*\\)"; "");
 
 # Add the names of the run's failed jobs to a check, apart from those which
-# were allowed to fail.
+# were allowed to fail; or, if none failed, as when the run timed out, those
+# which were cancelled, as they did not pass either.
 def with_jobs($jobs):
   if $jobs == null then
     .
   else
-    ([$jobs[] | select(.conclusion == "failure") | .name | job_name] | sort) as $failed
+    ([$jobs[] | select(.conclusion as $conclusion | FAILED | index($conclusion)) | .name | job_name] | sort) as $failed
+    | ([$jobs[] | select(.conclusion == "cancelled") | .name | job_name] - [FINISH_JOB] | sort) as $cancelled
     | ([.allowed[]
         | ascii_downcase
         | split("[-_]"; null)[]
         | select(. != "" and (. as $word | GENERIC_WORDS | index($word) | not))]
        | unique) as $words
-    | ([$failed[]
-        | select(ascii_downcase as $job
-                 | any($words[]; . as $word | $job | contains($word)))]) as $allowed
+    | def allowed_of: [.[] | select(ascii_downcase as $job | any($words[]; . as $word | $job | contains($word)))];
+    ($failed | allowed_of) as $allowed
     | .allowed_jobs = $allowed
     | if .outcome == "failure" then
         ($failed - $allowed) as $required
-        | .failed_jobs = (($required - [FINISH_JOB]) | if length > 0 then . else $required end)
+        | ($cancelled - ($cancelled | allowed_of)) as $cancelled
+        | .failed_jobs = (($required - [FINISH_JOB])
+                          | if length > 0 then .
+                            elif ($cancelled | length) > 0 then $cancelled
+                            else $required end)
       else . end
   end;
 
@@ -193,18 +222,38 @@ def most_common:
 
 def by_name(f): group_by(f) | map({key: (.[0] | f), value: .}) | from_entries;
 
+# The order of the checks of a commit, the oldest first, by their runs, and
+# those which have none, as they never started, first.
+def run_order:
+  if (.run_id | is_digits) then (.run_id | tonumber) else 0 end;
+
 # Outcomes per workflow, a list as a commit can be requested more than once.
 def by_workflow:
-  sort_by(if (.run_id | is_digits) then (.run_id | tonumber) else 0 end)
+  sort_by(run_order)
   | reduce .[] as $check ({}; .[$check.workflow] += [$check.outcome]);
 
 # The ids of the runs of each workflow, in the order of their outcomes in `by_workflow`, and
 # `""` for a run whose id is not known.
 def runs_by_workflow:
-  sort_by(if (.run_id | is_digits) then (.run_id | tonumber) else 0 end)
+  sort_by(run_order)
   | reduce .[] as $check ({}; .[$check.workflow] += [$check.run_id]);
 
+# The workflows which have not started: still queued, which a run which is
+# going, as one run again is, is not. A commit has a check still queued only of
+# a workflow none of whose checks started, as `commit` leaves out the rest.
+def queued_by_workflow:
+  [.[] | select(.queued // false) | .workflow] | unique;
+
+# When each workflow still queued was last queued, as it may be requested
+# again, if that is known.
+def queued_since:
+  reduce (.[] | select((.queued // false) and .queued_at)) as $check
+    ({}; .[$check.workflow] |= ([., $check.queued_at] | max));
+
 def not_green: any(.checks[]; .outcome == "failure" or .outcome == "cancelled");
+
+# Whether CI ran for a commit: any of its checks started.
+def ran: any(.checks[]; .queued | not);
 
 def counts(checks; f):
   [checks]
@@ -219,7 +268,7 @@ def jobs_of(checks):
 # A branch's commits, with their checks, as its pass rates.
 def aggregate:
   . as $commits
-  | ([$commits[] | select(.checks | length > 0)] | length) as $with_ci
+  | ([$commits[] | select(ran)] | length) as $with_ci
   | ([$commits[] | select(not_green)] | length) as $not_green
   | ([$commits[]
       | . as $commit
@@ -255,11 +304,15 @@ def aggregate:
      allowed_failed_jobs: jobs_of($allowed[]),
      history: ($commits
                | sort_by(.date)
-               | map({sha, date, title, checks: (.checks | by_workflow), runs: (.checks | runs_by_workflow)})),
+               | map({sha, date, title, checks: (.checks | by_workflow), runs: (.checks | runs_by_workflow)}
+                     + ((.checks | queued_by_workflow) as $queued
+                        | if ($queued | length) > 0 then {queued: $queued} else {} end)
+                     + ((.checks | queued_since) as $since
+                        | if ($since | length) > 0 then {queued_since: $since} else {} end))),
      days: ($commits
             | by_name(.date[:10])
             | map_values(
-                ([.[] | select(.checks | length > 0)] | length) as $day_with_ci
+                ([.[] | select(ran)] | length) as $day_with_ci
                 | ([.[] | select(not_green)] | length) as $day_not_green
                 | {commits: length,
                    commits_with_ci: $day_with_ci,
@@ -281,7 +334,7 @@ def report($jobs):
             | .value |= (commits($branch) | map(.checks |= map(with_jobs($jobs[.run_id]))))
             # A release branch has the history of `main` from before it was cut,
             # so having commits in the period does not mean it existed.
-            | select($branch == "main" or any(.value[]; .checks | length > 0))
+            | select($branch == "main" or any(.value[]; ran))
             | .value |= aggregate)
       | from_entries);
 
@@ -512,7 +565,7 @@ def COMMITS_QUERY:
    "                nodes {",
    "                  checkRuns(first: 100, filterBy: {checkType: ALL}) {",
    "                    pageInfo { hasNextPage }",
-   "                    nodes { name status conclusion externalId text }",
+   "                    nodes { name status conclusion externalId title text startedAt }",
    "                  }",
    "                }",
    "              }",
@@ -649,7 +702,7 @@ def fetched_commit:
      date: .committedDate,
      title: .messageHeadline,
      checks: [.checkSuites.nodes[].checkRuns.nodes[]
-              | {name, status, conclusion, run_id: .externalId, text}]}
+              | {name, status, conclusion, run_id: .externalId, title, text, startedAt}]}
   end;
 
 # The frame, which is the input, and what was fetched for `commit_requests`,
@@ -718,7 +771,7 @@ def table($first; $heads; $rows):
 def strip:
   noisy as $noisy
   # Only the head commit of a push is tested.
-  | ([.history[] | select(.checks | length > 0)]
+  | ([.history[] | select(((.queued // []) | length) < (.checks | length))]
      | map(. + {day: .date[:10]})
      | grouped(.day)) as $days
   | if ($days | length) == 0 or ($noisy | length) == 0 then

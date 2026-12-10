@@ -28,8 +28,11 @@ release of the site.
 
 On `#/oncall`, each list of what is to be done is green when it is empty, amber when
 something in it can wait, and red when something has waited more than a day (a stalled pull
-request, 4 days since it was last updated), or the lists could not be had or are out of date. Failing on `main` lists the commits of the last 24
-hours with a failed (or timed out, or not started) or cancelled workflow, and those of
+request, 4 days since it was last updated), or the lists could not be had or are out of date.
+Failing on `main` lists the commits of the last 24 hours with a failed (or timed out) or
+cancelled workflow, or one still queued 6 hours after it was queued (or its commit, in older
+reports), as of when its report was made, as GitHub sometimes doesn't start a run and never
+says so, and those of
 anything permafailing, whenever they were. It is red only when a job is permafailing: the
 same job failed in the latest two runs of its workflow on `main`, whatever tests failed in
 each, and the workflow has run in the last 7 days, by when the run was made, as its test
@@ -39,7 +42,8 @@ one tried again passed if any try did, and one whose id is not known breaks the 
 does the end of last month's last report, if it is not of all of it. If which jobs failed is not known of either run, the workflow failing
 in both is enough. It is amber if anything else failed, or if the data of the last 24 hours
 is missing or out of date, or, if a job failed twice in a row, the test results of the last 7
-days are, and green if nothing failed, or was only cancelled. Each job that
+days are, or if a workflow was cancelled and not run again on its commit to a pass, or didn't
+start, and green otherwise. Each job that
 failed is marked red if tests failed in it, or it failed on two runs in a row, at any time,
 and amber if it failed once with no failed tests.
 

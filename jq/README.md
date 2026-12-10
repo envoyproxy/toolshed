@@ -119,7 +119,7 @@ commits which are pushed directly keep an earlier one.
 `raw.json` is the frame of the report and what GitHub returned, unprocessed:
 
 ```json
-{"schema": 6, "repo": "envoyproxy/envoy",
+{"schema": 7, "repo": "envoyproxy/envoy",
  "period": "week", "frame": "2026-11-15", "complete": true,
  "generated": "2026-11-22T02:01:00Z",
  "since": "2026-11-15T00:00:00Z", "until": "2026-11-22T00:00:00Z",
@@ -143,7 +143,11 @@ What is counted:
   a stack merged without being rewritten keeps its commit ids and so its pull
   request's checks, and a new release branch starts with the commits and
   checks of the branch it was cut from.
-- Skipped checks not at all, and cancelled ones against the pass rate.
+- Skipped checks not at all, and cancelled ones against the pass rate, but
+  for those cancelled before they ran as what their workflow waits on did not
+  pass (titled `<name> (completed)`), whose cause is counted elsewhere, which
+  are skipped. Timed-out checks are failures; those whose workflow could not
+  start are `other`.
 - Jobs which are allowed to fail (`Allowed-to-fail checks failed: ...` in the
   check's text) do not fail their check, so are in no rate, and are listed
   apart.
