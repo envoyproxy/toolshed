@@ -34,19 +34,24 @@ Usage: oncall <command> ...
       approved. The maintainers are a login a line. The reviews, if they are given, are as
       `gh api graphql --paginate` gives the number, reviewDecision, comments and reviewThreads
       (totalCount of each), and latestOpinionatedReviews (state and author's login) of the
-      open pull requests; and, if their CI is to be shown, mergeable, and the latest commit's
-      statusCheckRollup (state, and of its contexts, pageInfo's hasNextPage, and the name and
-      conclusion, or context and state, of each).
+      open pull requests; and, if their CI is to be shown, mergeable, baseRefName, and the
+      latest commit's statusCheckRollup (state, and of its contexts, pageInfo's hasNextPage, and
+      the name, status, conclusion, startedAt and checkSuite's app and workflow databaseId,
+      or context and state, of each).
       Of each, only numbers, logins, times and titles are kept. The rules are:
         --skip-author <login>            Whose pull requests are not waiting, such as bots'.
                                          It may be given more than once.
         --waiting-label-prefix <prefix>  Pull requests with a label starting with it are
                                          waiting on their authors.
         --owned-label <label>            Pull requests with it need no maintainer.
-        --ci-waiting-check <name>        A check which fails while it waits on somebody, such
-                                         as to approve the CI, so the CI is waiting, not
-                                         failing, if only it failed. It may be given more
-                                         than once.
+        --ci-waiting-check <name>        A check which waits on somebody, such as to approve
+                                         the CI, so the CI is waiting while it has not passed,
+                                         if nothing else failed. It may be given more than
+                                         once.
+        --ci-required-check <branch>:<name>
+                                         A check required of pull requests into the branch,
+                                         so the CI has not run while it is not reported. It
+                                         may be given more than once.
         --slo-hours <hours>              How long a review is due in (24),
         --slo-monday-hours <hours>       and on a Monday (72).
         --stalled-after-hours <hours>    How long after it is due it is stalled (36).

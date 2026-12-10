@@ -161,7 +161,7 @@ impl ReviewSaid {
 
 /// How the CI of a pull request is going, as it is said, and how it is shaded, which is its class:
 /// red if it cannot be merged as it is, as it conflicts or is failing, amber while it is waiting,
-/// and green once it passes.
+/// or was not run, as it is to be run again, muted while it is running, and green once it passes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CiSaid {
     pub text: &'static str,
@@ -174,6 +174,8 @@ impl CiSaid {
             Ci::Conflicting => ("Conflicting", "conflicting"),
             Ci::Failing => ("Failing", "failing"),
             Ci::Waiting => ("Waiting", "waiting"),
+            Ci::NotRun => ("Not run", "not-run"),
+            Ci::Running => ("Running", "running"),
             Ci::Passing => ("Passing", "passing"),
         };
         Some(CiSaid { text, class })
@@ -1075,6 +1077,8 @@ mod tests {
         assert_eq!(ci(Some(Ci::Conflicting)), Some(("Conflicting", "conflicting")));
         assert_eq!(ci(Some(Ci::Failing)), Some(("Failing", "failing")));
         assert_eq!(ci(Some(Ci::Waiting)), Some(("Waiting", "waiting")));
+        assert_eq!(ci(Some(Ci::NotRun)), Some(("Not run", "not-run")));
+        assert_eq!(ci(Some(Ci::Running)), Some(("Running", "running")));
         assert_eq!(ci(Some(Ci::Passing)), Some(("Passing", "passing")));
         assert_eq!(ci(None), None);
         let waited = |since: &str| Waited::of(since, NOW).map(|w| (w.overdue, w.class(), w.why));

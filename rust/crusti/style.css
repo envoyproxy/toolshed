@@ -420,7 +420,8 @@ table.list.tasks.failing:has(th.notes) { --notes: 33em; }
 .tasks .review.needed { color: var(--muted); }
 .tasks .list .ci { width: 7em; }
 .tasks .ci.conflicting, .tasks .ci.failing { color: var(--bad-text); }
-.tasks .ci.waiting { color: var(--cancelled-text); }
+.tasks .ci.waiting, .tasks .ci.not-run { color: var(--cancelled-text); }
+.tasks .ci.running { color: var(--muted); }
 .tasks .ci.passing { color: var(--ok-text); }
 /* How long each has waited, in the shades of the chips, as they say the same: as one which can
    wait, under a day, then as one which cannot, and more so, in steps. */

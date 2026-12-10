@@ -18,6 +18,16 @@ struct Options {
     rules: Rules,
 }
 
+/// A check required of pull requests into a branch, as `<branch>:<check>`, as a branch cannot
+/// have a colon in its name.
+fn required(option: &str, value: &str) -> Result<(String, String), String> {
+    value
+        .split_once(':')
+        .filter(|(branch, check)| !branch.is_empty() && !check.is_empty())
+        .map(|(branch, check)| (branch.to_string(), check.to_string()))
+        .ok_or_else(|| format!("{option} is not <branch>:<check>: \"{value}\""))
+}
+
 fn hours(option: &str, value: &str) -> Result<u32, String> {
     value.parse().map_err(|_| format!("{option} is not a number of hours: \"{value}\""))
 }
@@ -41,7 +51,8 @@ impl Options {
                 "--skip-author" => rules.skip_authors.push(value),
                 "--waiting-label-prefix" => rules.waiting_prefix = Some(value),
                 "--owned-label" => rules.owned_label = Some(value),
-                "--ci-waiting-check" => rules.ci_waiting_checks.push(value),
+                "--ci-waiting-check" => rules.ci.waiting.push(value),
+                "--ci-required-check" => rules.ci.required.push(required(option, &value)?),
                 "--slo-hours" => rules.slo_hours = hours(option, &value)?,
                 "--slo-monday-hours" => rules.slo_monday_hours = hours(option, &value)?,
                 "--stalled-after-hours" => rules.stalled_after_hours = hours(option, &value)?,
@@ -153,7 +164,7 @@ mod tests {
         assert_eq!(written.unassigned[0].number, 2);
         assert_eq!(written.stalled[0].assignees, vec!["ann"]);
         assert_eq!((written.deploys[0].number, written.deploys[0].run), (2, 9));
-        let said = kept.run(&["--ci-waiting-check", "authorize", "--skip-author", "bot[bot]", "--stalled-after-hours", "200", "--now", "2026-12-09T00:00:00Z"]).unwrap();
+        let said = kept.run(&["--ci-waiting-check", "authorize", "--ci-required-check", "main:Envoy/Checks", "--skip-author", "bot[bot]", "--stalled-after-hours", "200", "--now", "2026-12-09T00:00:00Z"]).unwrap();
         assert_eq!(said, "unassigned 0, stalled 0, triage 0, deploys 1\n");
         // How the reviews are going, if it is given.
         let reviews = r#"{"data": {"repository": {"pullRequests": {"nodes": [{"number": 1, "reviewDecision": "APPROVED", "comments": {"totalCount": 2}, "reviewThreads": {"totalCount": 0}, "latestOpinionatedReviews": {"nodes": []}}]}}}}"#;
@@ -168,6 +179,7 @@ mod tests {
         let kept = Kept::new("wrong");
         assert_eq!(kept.run(&["--slo-hours", "soon"]).unwrap_err(), "--slo-hours is not a number of hours: \"soon\"");
         assert_eq!(kept.run(&["--owned-label"]).unwrap_err(), "--owned-label needs a value");
+        assert_eq!(kept.run(&["--ci-required-check", "Envoy/Checks"]).unwrap_err(), "--ci-required-check is not <branch>:<check>: \"Envoy/Checks\"");
         assert!(kept.run(&["--loudly", "yes"]).unwrap_err().starts_with("Unknown option of tasks: --loudly\n"));
         assert!(kept.run(&["--now", "today"]).unwrap_err().contains("is not a time"));
         assert!(run(&["--repo".into(), "a/b".into()], NOW).unwrap_err().starts_with("tasks needs --out\n"));

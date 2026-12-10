@@ -108,10 +108,13 @@ oncall tasks --repo <owner/name> --pulls <json> --issues <json> --deploys <json>
   each `<json>` is as `gh api --paginate` gives it, `--reviews` as `gh api graphql --paginate`
   gives it, and the maintainers are a login a line. If the reviews have `mergeable` and the
   latest commit's `statusCheckRollup`, each pull request's CI is shown as conflicting,
-  failing, waiting or passing. The rules are `--skip-author <login>` (repeatable),
+  failing, waiting (on a `--ci-waiting-check`, such as an approval, or a status still to be
+  given), running (a check run hasn't finished), not run (a `--ci-required-check` of its
+  branch wasn't reported, and nothing is running, so it needs kicking) or passing. Only the
+  latest run of each check counts. The rules are `--skip-author <login>` (repeatable),
   `--waiting-label-prefix <prefix>`, `--owned-label <label>`, `--ci-waiting-check <name>`
-  (repeatable), `--slo-hours` (24), `--slo-monday-hours` (72) and `--stalled-after-hours`
-  (36).
+  (repeatable), `--ci-required-check <branch>:<name>` (repeatable), `--slo-hours` (24),
+  `--slo-monday-hours` (72) and `--stalled-after-hours` (36).
 
 `oncall` with no arguments prints the full usage.
 
