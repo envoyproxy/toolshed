@@ -41,6 +41,7 @@ impl Options {
                 "--skip-author" => rules.skip_authors.push(value),
                 "--waiting-label-prefix" => rules.waiting_prefix = Some(value),
                 "--owned-label" => rules.owned_label = Some(value),
+                "--ci-waiting-check" => rules.ci_waiting_checks.push(value),
                 "--slo-hours" => rules.slo_hours = hours(option, &value)?,
                 "--slo-monday-hours" => rules.slo_monday_hours = hours(option, &value)?,
                 "--stalled-after-hours" => rules.stalled_after_hours = hours(option, &value)?,
@@ -152,7 +153,7 @@ mod tests {
         assert_eq!(written.unassigned[0].number, 2);
         assert_eq!(written.stalled[0].assignees, vec!["ann"]);
         assert_eq!((written.deploys[0].number, written.deploys[0].run), (2, 9));
-        let said = kept.run(&["--skip-author", "bot[bot]", "--stalled-after-hours", "200", "--now", "2026-12-09T00:00:00Z"]).unwrap();
+        let said = kept.run(&["--ci-waiting-check", "authorize", "--skip-author", "bot[bot]", "--stalled-after-hours", "200", "--now", "2026-12-09T00:00:00Z"]).unwrap();
         assert_eq!(said, "unassigned 0, stalled 0, triage 0, deploys 1\n");
         // How the reviews are going, if it is given.
         let reviews = r#"{"data": {"repository": {"pullRequests": {"nodes": [{"number": 1, "reviewDecision": "APPROVED", "comments": {"totalCount": 2}, "reviewThreads": {"totalCount": 0}, "latestOpinionatedReviews": {"nodes": []}}]}}}}"#;

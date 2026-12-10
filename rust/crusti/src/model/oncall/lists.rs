@@ -2,7 +2,7 @@
 //! what is in `oncall/tasks.json`, and of the commits of the default branch which were not
 //! green lately, from the reports.
 
-use super::{Decision, Deploy, Issue, Known, Pull, Tasks, Viewed, is_branch, viewed_key};
+use super::{Ci, Decision, Deploy, Issue, Known, Pull, Tasks, Viewed, is_branch, viewed_key};
 use crate::model::{Commit, Report, TestRun, age_since, failure_of, is_failed, job_label, job_labels, runs_of_commit, seconds_of};
 use crate::route::Route;
 use std::collections::{BTreeMap, BTreeSet};
@@ -159,6 +159,27 @@ impl ReviewSaid {
     }
 }
 
+/// How the CI of a pull request is going, as it is said, and how it is shaded, which is its class:
+/// red if it cannot be merged as it is, as it conflicts or is failing, amber while it is waiting,
+/// and green once it passes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CiSaid {
+    pub text: &'static str,
+    pub class: &'static str,
+}
+
+impl CiSaid {
+    fn of(pull: &Pull) -> Option<CiSaid> {
+        let (text, class) = match pull.ci? {
+            Ci::Conflicting => ("Conflicting", "conflicting"),
+            Ci::Failing => ("Failing", "failing"),
+            Ci::Waiting => ("Waiting", "waiting"),
+            Ci::Passing => ("Passing", "passing"),
+        };
+        Some(CiSaid { text, class })
+    }
+}
+
 /// How long something has waited, as its age is shaded, in the shades of the chips, so that the
 /// two say the same: as a list which can wait, if it is less than a day, and as one which cannot,
 /// if it is more, and more so, in steps, so that each is told from the next, to three days, to
@@ -223,10 +244,11 @@ pub struct Item {
     pub title: String,
     pub author: String,
     pub assignees: Vec<String>,
-    /// Of a pull request, how many comments there are, and how its review is going, if that is
-    /// known.
+    /// Of a pull request, how many comments there are, and how its review, and its CI, are going,
+    /// if that is known.
     pub comments: Option<u32>,
     pub review: Option<ReviewSaid>,
+    pub ci: Option<CiSaid>,
     pub notes: Vec<Note>,
     /// When it has been waiting since, or when it was.
     pub since: String,
@@ -303,6 +325,7 @@ pub struct Columns {
     pub assignees: bool,
     pub comments: bool,
     pub review: bool,
+    pub ci: bool,
     pub notes: bool,
 }
 
@@ -334,6 +357,7 @@ impl List {
             assignees: any(|i| !i.assignees.is_empty()),
             comments: any(|i| i.comments.is_some()),
             review: any(|i| i.review.is_some()),
+            ci: any(|i| i.ci.is_some()),
             notes: any(|i| !i.notes.is_empty()),
         }
     }
@@ -797,6 +821,7 @@ impl Tasks {
             assignees: pull.assignees.clone(),
             comments: pull.comments,
             review: ReviewSaid::of(pull),
+            ci: CiSaid::of(pull),
             since: pull.updated.clone(),
             ..Item::default()
         };
@@ -1045,6 +1070,13 @@ mod tests {
         assert_eq!(said(&pull(Some(Decision::ChangesRequested), &[])), Some(("Changes requested (by bob)".into(), "changes")));
         assert_eq!(said(&pull(Some(Decision::ReviewRequired), &[])), Some(("Needs review".into(), "needed")));
         assert_eq!(said(&pull(None, &[])), None);
+        // How its CI is going: red if it cannot be merged as it is, amber if waiting, else green.
+        let ci = |ci| CiSaid::of(&Pull { ci, ..Pull::default() }).map(|said| (said.text, said.class));
+        assert_eq!(ci(Some(Ci::Conflicting)), Some(("Conflicting", "conflicting")));
+        assert_eq!(ci(Some(Ci::Failing)), Some(("Failing", "failing")));
+        assert_eq!(ci(Some(Ci::Waiting)), Some(("Waiting", "waiting")));
+        assert_eq!(ci(Some(Ci::Passing)), Some(("Passing", "passing")));
+        assert_eq!(ci(None), None);
         let waited = |since: &str| Waited::of(since, NOW).map(|w| (w.overdue, w.class(), w.why));
         let is = |overdue, step: usize, why| Some((overdue, format!("waited-{step}"), why));
         assert_eq!(waited("2026-12-07T00:00:00Z"), is(false, 0, "Waiting less than a day"));

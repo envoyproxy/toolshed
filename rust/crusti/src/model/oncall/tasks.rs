@@ -9,7 +9,7 @@
 //! else of what anybody wrote is kept, and nothing is linked to but GitHub, by the repository
 //! and the number.
 
-use super::reviews::{Decision, Review, reviews};
+use super::reviews::{Ci, Decision, Review, reviews};
 use super::same_login;
 use super::{Had, Known};
 use crate::model::{day_of, is_monday, seconds_of, time_of};
@@ -40,6 +40,9 @@ pub struct Pull {
     pub approved_by: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changes_by: Vec<String>,
+    /// How its CI is going, if that is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ci: Option<Ci>,
 }
 
 /// An issue, as it is waiting to be triaged.
@@ -140,6 +143,9 @@ pub struct Rules {
     pub waiting_prefix: Option<String>,
     /// A label of pull requests that somebody other than a maintainer has.
     pub owned_label: Option<String>,
+    /// The checks which fail while they wait on somebody, such as to approve the CI, so a pull
+    /// request of which only they failed is waiting.
+    pub ci_waiting_checks: Vec<String>,
     /// The maintainers, one of whom is to be assigned each pull request.
     pub maintainers: Vec<String>,
     /// How long a review is due in, in hours, and on a Monday, as it is after the weekend.
@@ -155,6 +161,7 @@ impl Default for Rules {
             skip_authors: Vec::new(),
             waiting_prefix: None,
             owned_label: None,
+            ci_waiting_checks: Vec::new(),
             maintainers: Vec::new(),
             slo_hours: 24,
             slo_monday_hours: 72,
@@ -213,7 +220,7 @@ impl Tasks {
         short(&mut partial, warned, before, PULLS);
         let before = warned.len();
         let reviewed = match given.reviews {
-            Some(text) => reviews(text, warned)?,
+            Some(text) => reviews(text, &rules.ci_waiting_checks, warned)?,
             None => None,
         };
         short(&mut partial, warned, before, &["reviews"]);
@@ -243,8 +250,8 @@ impl Tasks {
                 // Of those whose reviews were fetched; of one which was not, as it was opened
                 // since, nothing is said, rather than that it has none.
                 Some(reviewed) => match reviewed.get(&pull.number).cloned() {
-                    Some(Review { comments, decision, approved_by, changes_by }) => {
-                        Pull { comments: Some(comments), review: decision, approved_by, changes_by, ..waiting }
+                    Some(Review { comments, decision, approved_by, changes_by, ci }) => {
+                        Pull { comments: Some(comments), review: decision, approved_by, changes_by, ci, ..waiting }
                     }
                     None => {
                         unreviewed += 1;
@@ -775,7 +782,7 @@ mod tests {
         // How their reviews are going, if that is given, by their numbers.
         let reviews = r#"{"data": {"repository": {"pullRequests": {"nodes": [
             {"number": 7, "reviewDecision": "CHANGES_REQUESTED", "comments": {"totalCount": 4}, "reviewThreads": {"totalCount": 1},
-             "latestOpinionatedReviews": {"nodes": [{"state": "CHANGES_REQUESTED", "author": {"login": "bob"}}]}}]}}}}"#;
+             "mergeable": "CONFLICTING", "latestOpinionatedReviews": {"nodes": [{"state": "CHANGES_REQUESTED", "author": {"login": "bob"}}]}}]}}}}"#;
         let reviewed = Tasks::of("envoyproxy/envoy", NOW, &Given { reviews: Some(reviews), ..given(&text, "[]", "[]") }, &rules()).unwrap();
         let seven = &reviewed.stalled[0];
         assert_eq!((seven.comments, seven.review, seven.changes_by.clone()), (Some(5), Some(Decision::ChangesRequested), vec!["bob".to_string()]));
@@ -783,7 +790,11 @@ mod tests {
         assert_eq!((reviewed.stalled[1].comments, reviewed.stalled[1].review), (None, None));
         let json = serde_json::to_string(&reviewed.stalled[0]).unwrap();
         assert!(json.contains(r#""review":"changes_requested""#), "{json}");
-        assert!(!serde_json::to_string(&tasks.stalled[0]).unwrap().contains("comments"));
+        assert!(json.contains(r#""ci":"conflicting""#), "{json}");
+        let lists = reviewed.lists(NOW);
+        assert!(lists[1].columns().ci && lists[1].items[0].ci.is_some());
+        let unsaid = serde_json::to_string(&tasks.stalled[0]).unwrap();
+        assert!(!unsaid.contains("comments") && !unsaid.contains("\"ci\""), "{unsaid}");
         // Nor of any, if none were given, as they need not be.
         let none = Given { reviews: Some(""), ..given(&text, "[]", "[]") };
         let none = Tasks::of("envoyproxy/envoy", NOW, &none, &rules()).unwrap();

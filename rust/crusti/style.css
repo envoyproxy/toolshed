@@ -383,12 +383,13 @@ h2.failed { color: var(--bad-text); }
 table.list.tasks {
   table-layout: fixed;
   --title: 15em;
-  min-width: calc(var(--title) + var(--author, 0em) + var(--assignees, 0em) + var(--comments, 0em) + var(--review, 0em) + var(--notes, 0em) + 8.2em);
+  min-width: calc(var(--title) + var(--author, 0em) + var(--assignees, 0em) + var(--comments, 0em) + var(--review, 0em) + var(--ci, 0em) + var(--notes, 0em) + 8.2em);
 }
 table.list.tasks:has(th.author) { --author: 13em; }
 table.list.tasks:has(th.assignees) { --assignees: 15em; }
 table.list.tasks:has(th.comments) { --comments: 7em; }
 table.list.tasks:has(th.review) { --review: 13em; }
+table.list.tasks:has(th.ci) { --ci: 8em; }
 table.list.tasks:has(th.notes) { --notes: 19em; }
 table.list.tasks.deploys:has(th.notes) { --notes: 10em; }
 table.list.tasks.failing:has(th.notes) { --notes: 33em; }
@@ -417,6 +418,10 @@ table.list.tasks.failing:has(th.notes) { --notes: 33em; }
 .tasks .review.approved { color: var(--ok-text); }
 .tasks .review.changes { color: var(--bad-text); }
 .tasks .review.needed { color: var(--muted); }
+.tasks .list .ci { width: 7em; }
+.tasks .ci.conflicting, .tasks .ci.failing { color: var(--bad-text); }
+.tasks .ci.waiting { color: var(--cancelled-text); }
+.tasks .ci.passing { color: var(--ok-text); }
 /* How long each has waited, in the shades of the chips, as they say the same: as one which can
    wait, under a day, then as one which cannot, and more so, in steps. */
 .tasks td.age.waited-0 { background: var(--rate-80); }
@@ -441,11 +446,12 @@ table.list.tasks.failing:has(th.notes) { --notes: 33em; }
 .tasks .list td.assignees .person { display: inline-block; margin-right: 0.6em; }
 @media (max-width: 40em) {
   /* What can be done of each, as its notes link to, is kept, as it wraps. */
-  .tasks .list .assignees, .tasks .list .comments, .tasks .list .review { display: none; }
+  .tasks .list .assignees, .tasks .list .comments, .tasks .list .review, .tasks .list .ci { display: none; }
   table.list.tasks { --title: 8em; }
   table.list.tasks:has(th.assignees) { --assignees: 0em; }
   table.list.tasks:has(th.comments) { --comments: 0em; }
   table.list.tasks:has(th.review) { --review: 0em; }
+  table.list.tasks:has(th.ci) { --ci: 0em; }
   table.list.tasks:has(th.author) { --author: 6.6em; }
   table.list.tasks:has(th.notes) { --notes: 8.6em; }
   table.list.tasks.deploys:has(th.notes) { --notes: 9.6em; }
