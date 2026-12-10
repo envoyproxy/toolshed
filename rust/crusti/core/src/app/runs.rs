@@ -96,7 +96,7 @@ fn dots(links: &Links, commit: &Commit, workflows: &[String], failures: &[Failur
 
 /// A line for each workflow that was not green. It links to the run that failed and names
 /// the jobs that failed, or says how the workflow concluded.
-fn not_green(links: &Links, commit: &Commit, workflows: &[String], failures: &[Failure]) -> View {
+pub(super) fn not_green(links: &Links, commit: &Commit, workflows: &[String], failures: &[Failure]) -> View {
     let checks = links.checks(&commit.sha);
     let line = |href: String, workflow: &str, said: String| {
         let mut line = vec![Node::Link(Link { href: Some(href), text: workflow.to_string(), ..Link::default() })];

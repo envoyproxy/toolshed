@@ -1,7 +1,7 @@
 //! Finding commits: by their sha or title, or by a workflow, job, test or test case which failed
 //! on them.
 
-use super::{Commit, Links, Report, failure_of, job_labels};
+use super::{Commit, Failure, Links, Report, job_labels};
 use std::collections::{BTreeMap, HashMap};
 
 /// Whether every word searched for is in a text, whatever their case.
@@ -42,7 +42,33 @@ pub struct Found {
     pub branch: String,
     pub links: Links,
     pub commit: Commit,
+    /// Its failed runs, each with the jobs that failed in it (`failures_of`).
+    pub failures: Vec<Failure>,
     pub reasons: Vec<Reason>,
+}
+
+/// What failed on a commit, given its failed runs from every report: each failed run once,
+/// with the jobs that failed in it. A run that more than one report lists is one run, with the
+/// jobs of each listing. A run with no id cannot be told from another, so each listing of one
+/// is kept. They are ordered by workflow, and the latest run of each first.
+fn failures_of(failures: &[&Failure]) -> Vec<Failure> {
+    let mut runs: Vec<Failure> = Vec::new();
+    for failure in failures {
+        let same = runs.iter_mut().find(|run| !failure.run_id.is_empty() && run.run_id == failure.run_id && run.workflow == failure.workflow);
+        match same {
+            Some(run) => {
+                for job in &failure.jobs {
+                    if !run.jobs.contains(job) {
+                        run.jobs.push(job.clone());
+                    }
+                }
+            }
+            None => runs.push((*failure).clone()),
+        }
+    }
+    let id = |run: &Failure| run.run_id.parse::<u64>().unwrap_or(0);
+    runs.sort_by(|a, b| a.workflow.cmp(&b.workflow).then_with(|| id(b).cmp(&id(a))));
+    runs
 }
 
 /// The commits, of these reports, on any branch, which match what is searched for, newest first:
@@ -54,6 +80,17 @@ pub fn search(reports: &[(&str, &Report)], more: impl IntoIterator<Item = ((Stri
     // found: by itself, or by what failed on it.
     let mut commits: HashMap<(String, String), (&str, &Report, &Commit)> = HashMap::new();
     let mut why: BTreeMap<(String, String), Vec<Reason>> = BTreeMap::new();
+    // The failed runs of each commit, by branch and sha, from every report, because a commit
+    // is found by what failed in any of them. They are gathered first, so that a commit of one
+    // month knows a run that only the next month's report lists.
+    let mut failed: HashMap<(&str, &str), Vec<&Failure>> = HashMap::new();
+    for (_, report) in reports {
+        for (branch, data) in &report.branches {
+            for failure in &data.failures {
+                failed.entry((branch.as_str(), failure.sha.as_str())).or_default().push(failure);
+            }
+        }
+    }
     for (month, report) in reports {
         for (branch, data) in &report.branches {
             for commit in &data.history {
@@ -63,9 +100,10 @@ pub fn search(reports: &[(&str, &Report)], more: impl IntoIterator<Item = ((Stri
                 }
                 // A workflow searched for which was not green, unless the jobs which failed it
                 // are known, as they are found below.
+                let runs = failed.get(&(branch.as_str(), commit.sha.as_str())).map(Vec::as_slice).unwrap_or_default();
                 for workflow in commit.checks.keys().filter(|w| words_match(w, query)) {
                     let Some((worst, passed)) = commit.worst(workflow) else { continue };
-                    let failure = failure_of(&data.failures, &commit.sha, workflow);
+                    let failure = runs.iter().filter(|f| f.workflow == *workflow).max_by_key(|f| f.run_id.parse::<u64>().unwrap_or(0));
                     if worst == "failure" && failure.is_some_and(|f| !f.jobs.is_empty()) {
                         continue;
                     }
@@ -106,11 +144,13 @@ pub fn search(reports: &[(&str, &Report)], more: impl IntoIterator<Item = ((Stri
             let (month, report, commit) = commits.get(&id)?;
             reasons.sort();
             reasons.dedup();
+            let failures = failed.get(&(id.0.as_str(), commit.sha.as_str())).map_or_else(Vec::new, |failed| failures_of(failed));
             Some(Found {
                 month: month.to_string(),
                 branch: id.0,
                 links: report.links(),
                 commit: (*commit).clone(),
+                failures,
                 reasons,
             })
         })
@@ -192,6 +232,66 @@ mod tests {
         assert_eq!(found("deps"), vec![("ccc3333".into(), vec![]), ("aaa1111".into(), vec![])]);
         assert_eq!(found("bbb2"), vec![("bbb2222".into(), vec![])]);
         assert!(found("nothing like it").is_empty());
+    }
+
+    #[test]
+    fn with_what_failed_on_it() {
+        let november = november();
+        let found = search(&[("2026-11", &november)], [], "aaa1");
+        let runs: Vec<(&str, &str)> = found[0].failures.iter().map(|f| (f.workflow.as_str(), f.run_id.as_str())).collect();
+        assert_eq!(runs, [("Envoy/Checks", "1"), ("Envoy/Verify", "2")]);
+        assert!(search(&[("2026-11", &november)], [], "ccc3")[0].failures.is_empty());
+        // Each failed run of a workflow is kept with its own jobs, the latest first, so that
+        // no job is said to have failed in a run it passed in.
+        let again = report(
+            r#"{"repo": "envoyproxy/envoy", "branches": {"main": {"history": [
+                {"sha": "aaa1111000", "date": "2026-11-01T10:00:00Z", "title": "deps: bump",
+                 "checks": {"Envoy/Checks": ["failure", "failure"]}}], "failures": [
+                {"sha": "aaa1111000", "date": "2026-11-01T10:00:00Z", "workflow": "Envoy/Checks",
+                 "run_id": 1, "jobs": ["Check / tsan / x", "Check / msan / x"]},
+                {"sha": "aaa1111000", "date": "2026-11-01T10:00:00Z", "workflow": "Envoy/Checks",
+                 "run_id": 9, "jobs": ["Check / msan / x"]}]}}}"#,
+        );
+        let runs = |found: &[Found]| found[0].failures.iter().map(|f| (f.workflow.clone(), f.run_id.clone(), f.jobs.len())).collect::<Vec<_>>();
+        let run = |workflow: &str, id: &str, jobs: usize| (workflow.to_string(), id.to_string(), jobs);
+        assert_eq!(runs(&search(&[("2026-11", &again)], [], "tsan")), [run("Envoy/Checks", "9", 1), run("Envoy/Checks", "1", 2)]);
+        // A run that only another month's report lists counts too. A run that two reports list
+        // is one run, with the jobs of both listings.
+        let december = report(
+            r#"{"repo": "envoyproxy/envoy", "branches": {"main": {"history": [], "failures": [
+                {"sha": "aaa1111000", "date": "2026-12-01T00:10:00Z", "workflow": "Envoy/Checks",
+                 "run_id": 9, "jobs": ["Check / msan / x"]},
+                {"sha": "aaa1111000", "date": "2026-11-01T10:00:00Z", "workflow": "Envoy/Verify",
+                 "run_id": 2, "jobs": ["Verify / docs"]}]}}}"#,
+        );
+        let found = search(&[("2026-11", &november), ("2026-12", &december)], [], "msan");
+        assert_eq!(found[0].reasons.len(), 1);
+        let november_only = runs(&search(&[("2026-11", &november)], [], "aaa1"));
+        let verify_jobs = november_only.iter().find(|(workflow, _, _)| workflow == "Envoy/Verify").map_or(0, |(_, _, jobs)| *jobs);
+        let checks_jobs = november_only.iter().find(|(workflow, _, _)| workflow == "Envoy/Checks").map_or(0, |(_, _, jobs)| *jobs);
+        assert_eq!(runs(&found), [run("Envoy/Checks", "9", 1), run("Envoy/Checks", "1", checks_jobs), run("Envoy/Verify", "2", verify_jobs + 1)]);
+        // Runs with no id cannot be told apart, so each is kept.
+        let unnamed = report(
+            r#"{"repo": "envoyproxy/envoy", "branches": {"main": {"history": [
+                {"sha": "aaa1111000", "date": "2026-11-01T10:00:00Z", "title": "deps: bump",
+                 "checks": {"Envoy/Checks": ["failure"]}}], "failures": [
+                {"sha": "aaa1111000", "workflow": "Envoy/Checks", "jobs": ["Check / tsan / x"]},
+                {"sha": "aaa1111000", "workflow": "Envoy/Checks", "jobs": ["Check / msan / x"]}]}}}"#,
+        );
+        assert_eq!(search(&[("2026-11", &unnamed)], [], "aaa1")[0].failures.len(), 2);
+        // A workflow whose failed jobs only the next month's report lists is found by its
+        // jobs, and not also as a workflow that failed.
+        let later = report(
+            r#"{"repo": "envoyproxy/envoy", "branches": {"main": {"history": [
+                {"sha": "aaa1111000", "date": "2026-11-30T23:50:00Z", "title": "deps: bump",
+                 "checks": {"Envoy/Checks": ["failure"]}}], "failures": []}}}"#,
+        );
+        let next = report(
+            r#"{"repo": "envoyproxy/envoy", "branches": {"main": {"history": [], "failures": [
+                {"sha": "aaa1111000", "workflow": "Envoy/Checks", "run_id": 5, "jobs": ["Check / msan / x"]}]}}}"#,
+        );
+        let places: Vec<String> = search(&[("2026-11", &later), ("2026-12", &next)], [], "Envoy/Checks")[0].reasons.iter().map(|r| r.place.clone()).collect();
+        assert_eq!(places, ["Envoy/Checks/msan"]);
     }
 
     #[test]
