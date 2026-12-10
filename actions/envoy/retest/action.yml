@@ -45,7 +45,7 @@ runs:
   steps:
   - name: Check publish oci artifacts
     id: oci
-    uses: envoyproxy/toolshed/actions/envoy/retest/check-oci@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
+    uses: envoyproxy/toolshed/actions/envoy/retest/check-oci@e72fc833244eef52f5539f73875588e54a10fd54
     with:
       token: ${{ inputs.token }}
       pr-url: ${{ inputs.pr-url }}
@@ -66,7 +66,7 @@ runs:
       gh run rerun "${PUBLISH_RUN}" -R "${GITHUB_REPOSITORY}"
 
   - name: Retest
-    uses: envoyproxy/toolshed/actions/retest@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
+    uses: envoyproxy/toolshed/actions/retest@e72fc833244eef52f5539f73875588e54a10fd54
     with:
       token: ${{ inputs.token }}
       azp_org: ${{ inputs.azp_org }}
