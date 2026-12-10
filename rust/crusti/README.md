@@ -27,8 +27,8 @@ The footer says when the data was last updated, and the page says when there is 
 release of the site.
 
 On `#/oncall`, each list of what is to be done is green when it is empty, amber when
-something in it can wait, and red when something has waited more than a day, or the lists
-could not be had or are out of date. Failing on `main` lists the commits of the last 24
+something in it can wait, and red when something has waited more than a day (a stalled pull
+request, 4 days since it was last updated), or the lists could not be had or are out of date. Failing on `main` lists the commits of the last 24
 hours with a failed (or timed out, or not started) or cancelled workflow, and those of
 anything permafailing, whenever they were. It is red only when a job is permafailing: the
 same job failed in the latest two runs of its workflow on `main`, whatever tests failed in
