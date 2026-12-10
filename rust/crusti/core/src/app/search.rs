@@ -1,7 +1,8 @@
 //! The commits found by what is searched for.
 
 use super::fetch::{self, report_months};
-use super::plugin;
+use super::plugin::{self, Commits};
+use super::runs::not_green;
 use super::ui;
 use crate::model::{self, day_of, forge, when};
 use crate::route::{self, runs_href};
@@ -42,16 +43,24 @@ pub fn search_page(query: String) -> AnyView {
             _ if count > FOUND => format!("The newest {FOUND} of {count} commits found."),
             _ => format!("{count} found."),
         };
+        // What the plugins have of each commit, as in the table of a branch's commits.
+        let columns = plugin::columns();
+        let today = super::today();
         let rows = found
             .into_iter()
             .map(|found| {
                 let commit = &found.commit;
+                let workflows = model::workflows_of(&[commit]);
+                let failing = not_green(&found.links, commit, &workflows, &found.failures);
+                // Every month searched, because a commit may be found by a test run in any of them.
+                let of = Commits { months: keys.clone(), branch: found.branch.clone(), today: today.clone() };
+                let more = columns.iter().map(|column| view! { <td class=column.class>{plugin::cell(*column, &of, commit)}</td> }).collect_view();
                 let href = route::with_query(
                     &runs_href(&found.month, day_of(&commit.date), &found.branch),
                     &[("sha", commit.sha.clone())],
                 );
                 // How many workflows failed or were cancelled, named on hover.
-                let not_green: Vec<String> = commit
+                let hover: Vec<String> = commit
                     .not_green_workflows()
                     .into_iter()
                     .map(|(workflow, worst, passed)| {
@@ -89,9 +98,10 @@ pub fn search_page(query: String) -> AnyView {
                             </a>
                         </td>
                         <td><a class="sha" href=href>{commit.short()}</a></td>
-                        <td>{commit.title.clone()}</td>
-                        <td class="why">{reasons}</td>
-                        <td><span class=class title=not_green.join("\n")>{outcome}</span></td>
+                        <td>{commit.title.clone()}<div class="why">{reasons}</div></td>
+                        <td class="not-green">{failing}</td>
+                        {more}
+                        <td><span class=class title=hover.join("\n")>{outcome}</span></td>
                     </tr>
                 }
             })
@@ -103,7 +113,7 @@ pub fn search_page(query: String) -> AnyView {
             <p class="note">{said}</p>
             {(count > 0).then(|| view! {
                 <table class="list found">
-                    <thead><tr><th>"When (UTC)"</th><th>"Branch"</th><th>"Commit"</th><th>"Title"</th><th>"Failing"</th><th>"Outcome"</th></tr></thead>
+                    <thead><tr><th>"When (UTC)"</th><th>"Branch"</th><th>"Commit"</th><th>"Title"</th><th>"Not green"</th>{columns.iter().map(|column| view! { <th>{column.title}</th> }).collect_view()}<th>"Outcome"</th></tr></thead>
                     <tbody>{rows}</tbody>
                 </table>
             })}

@@ -89,13 +89,13 @@ search:
   has: '<table class="list found">'
 searchjob:
   route: 'search?q=tsan'
-  has: '\[Envoy/Checks/tsan\]'
+  has: '\[Envoy/Checks/tsan\]\(<[^t][^>]*>\|[^<]\)*<td class="not-green">\(<[^t][^>]*>\|[^<]\)*<span class="jobs">[^<]*tsan'
 searchworkflow:
   route: 'search?q=Envoy%2FPublish'
   has: '\[Envoy/Publish/'
 searchcase:
   route: 'search?q=NoInitialStreams'
-  has: '\[Envoy/Checks/msan\]'
+  has: '\[Envoy/Checks/msan\]\(<[^t][^>]*>\|[^<]\)*<td class="not-green">\(<[^t][^>]*>\|[^<]\)*<td class="tests"><details class="failed-tests"'
 noci:
   route: '2026-04-05/release/v1.37'
   has: 'CI did not run on release/v1.37 on this day.'
