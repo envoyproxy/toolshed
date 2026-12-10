@@ -106,9 +106,12 @@ oncall tasks --repo <owner/name> --pulls <json> --issues <json> --deploys <json>
 - `tasks` writes `tasks.json`: the pull requests no maintainer is assigned, those whose review
   is stalled, the issues to triage, and the runs waiting to be approved. It fetches nothing:
   each `<json>` is as `gh api --paginate` gives it, `--reviews` as `gh api graphql --paginate`
-  gives it, and the maintainers are a login a line. The rules are `--skip-author <login>`
-  (repeatable), `--waiting-label-prefix <prefix>`, `--owned-label <label>`, `--slo-hours`
-  (24), `--slo-monday-hours` (72) and `--stalled-after-hours` (36).
+  gives it, and the maintainers are a login a line. If the reviews have `mergeable` and the
+  latest commit's `statusCheckRollup`, each pull request's CI is shown as conflicting,
+  failing, waiting or passing. The rules are `--skip-author <login>` (repeatable),
+  `--waiting-label-prefix <prefix>`, `--owned-label <label>`, `--ci-waiting-check <name>`
+  (repeatable), `--slo-hours` (24), `--slo-monday-hours` (72) and `--stalled-after-hours`
+  (36).
 
 `oncall` with no arguments prints the full usage.
 

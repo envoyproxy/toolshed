@@ -372,6 +372,10 @@ fn row(item: &Item, columns: Columns, now: &str, looked: &Looked, changed: bool)
         let review = item.review.clone().map(|review| view! { <span class=format!("review {}", review.class)>{review.text}</span> });
         view! { <td class="review">{review}</td> }
     });
+    let ci = columns.ci.then(|| {
+        let ci = item.ci.clone().map(|ci| view! { <span class=format!("ci {}", ci.class)>{ci.text}</span> });
+        view! { <td class="ci">{ci}</td> }
+    });
     // How long ago it was, always, shaded by how long it has waited, if it is waiting.
     let (aged, waited) = item.aged(now);
     let class = waited.as_ref().map_or_else(|| "age".to_string(), |waited| format!("age {}", waited.class()));
@@ -385,6 +389,7 @@ fn row(item: &Item, columns: Columns, now: &str, looked: &Looked, changed: bool)
             {assignees}
             {comments}
             {review}
+            {ci}
             {notes}
             {age}
         </tr>
@@ -439,6 +444,7 @@ fn table(list: &List, shown: RwSignal<usize>, now: &str, looked: &Looked) -> Any
                     {head(columns.assignees, "assignees", "Assigned")}
                     {head(columns.comments, "comments", "Comments")}
                     {head(columns.review, "review", "Review")}
+                    {head(columns.ci, "ci", "CI")}
                     {head(columns.notes, "notes", list.notes)}
                     <th scope="col" class="age" title=list.since>"Age"</th>
                 </tr>

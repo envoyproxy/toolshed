@@ -28,8 +28,10 @@ JSON
     cat > "${given}/reviews.json" <<JSON
 {"data": {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": false}, "nodes": [
  {"number": 1, "reviewDecision": "REVIEW_REQUIRED", "comments": {"totalCount": 0}, "reviewThreads": {"totalCount": 0},
+  "mergeable": "MERGEABLE", "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "PENDING"}}}]},
   "latestOpinionatedReviews": {"pageInfo": {"hasNextPage": false}, "nodes": []}},
  {"number": 2, "reviewDecision": "CHANGES_REQUESTED", "comments": {"totalCount": 4}, "reviewThreads": {"totalCount": 2},
+  "mergeable": "CONFLICTING", "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "SUCCESS"}}}]},
   "latestOpinionatedReviews": {"pageInfo": {"hasNextPage": false}, "nodes": [{"state": "CHANGES_REQUESTED", "author": {"login": "bob"}}]}}]}}}}
 JSON
     printf 'ann\nbob\n' > "${given}/maintainers"
