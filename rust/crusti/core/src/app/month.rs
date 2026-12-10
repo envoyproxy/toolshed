@@ -100,7 +100,7 @@ fn branch_page(report: &Report, month: &str, day: Option<&str>, branch: &str, ru
     let failed = !failures.is_empty() || !allowed.is_empty();
     // Which of the failed runs are listed, which choosing a workflow or a job sets.
     let filter = Filter::from_url();
-    let by_day = day.is_none().then(|| ui::by_day(month, branch, link, &tally_of));
+    let by_day = day.is_none().then(|| ui::by_day(month, branch, link, &tally_of, tally.rate()));
 
     view! {
         {header}
@@ -209,6 +209,8 @@ fn all_branches(report: &Report, month: &str, day: Option<&str>, link: Link) -> 
             view! { <th class=class>{date[8..].to_string()}</th> }
         })
         .collect_view();
+    // Read here, so that the grid is drawn again when the day changes.
+    let today = super::day();
     let rows = names
         .into_iter()
         .map(|name| {
@@ -219,9 +221,10 @@ fn all_branches(report: &Report, month: &str, day: Option<&str>, link: Link) -> 
                 .map(|date| {
                     let t = Some(report.tally(Some(&name), Some(date))).filter(|t| t.with_ci > 0);
                     let selected = if day == Some(date.as_str()) { " selected" } else { "" };
-                    let title = Tally::describe(t, &format!("{name}, {date}"));
-                    // As its title says, with how many commits, as the dot has no text.
-                    let changed = flash::value(&flash::on_page(&format!("{name} {date}")), &title) || is_new;
+                    let title = Tally::describe_day(t, &format!("{name}, {date}"), date, &today);
+                    // It flashes when how the day went changes, which the dot shows without text.
+                    // Not when the title changes because it is another day.
+                    let changed = flash::value(&flash::on_page(&format!("{name} {date}")), &Tally::describe(t, &format!("{name}, {date}"))) || is_new;
                     match t {
                         Some(t) => view! {
                             <td class=format!("cell dot {}{selected}", rate_class(t.rate())) use:flash=changed>
@@ -229,7 +232,7 @@ fn all_branches(report: &Report, month: &str, day: Option<&str>, link: Link) -> 
                             </td>
                         }
                         .into_any(),
-                        None => view! { <td class=format!("cell dot rate-none{selected}") use:flash=changed></td> }.into_any(),
+                        None => view! { <td class=format!("cell dot rate-none{selected}") title=title use:flash=changed></td> }.into_any(),
                     }
                 })
                 .collect_view();
@@ -250,7 +253,7 @@ fn all_branches(report: &Report, month: &str, day: Option<&str>, link: Link) -> 
     view! {
         {ui::headline(tally, true)}
         {days}
-        {day.is_none().then(|| ui::by_day(month, "", link, &tally_of))}
+        {day.is_none().then(|| ui::by_day(month, "", link, &tally_of, tally.rate()))}
         <p class="note">
             "How each branch went on each day. A branch links to it in the month, and a day to the "
             "branch on it."

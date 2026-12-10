@@ -3,7 +3,7 @@
 
 use super::fetch::{self, Fetched, has_report, has_year};
 use super::flash::{self, flash};
-use super::{this_year, today, window};
+use super::{day, this_year, today, window};
 use crate::chart::{self, Point};
 use crate::model::{self, Tally, forge, month_name, period_name, rate_class, rate_text};
 use crate::route::{self, Route, Window, month_href, runs_href};
@@ -195,6 +195,8 @@ pub fn day_strip(month: &str, day: Option<&str>, branch: &str, link: Link, tally
 /// Some days, each coloured by how it went and linked to `href` of it and whether it is the one
 /// chosen.
 pub fn days_strip(dates: &[String], day: Option<&str>, href: &dyn Fn(&str, bool) -> String, tally_of: &dyn Fn(&str) -> Tally) -> impl IntoView + use<> {
+    // Read here, so that the strip is drawn again when the day changes, as the chart is.
+    let today = super::day();
     let days = dates
         .iter()
         .map(|date| {
@@ -202,43 +204,78 @@ pub fn days_strip(dates: &[String], day: Option<&str>, href: &dyn Fn(&str, bool)
             let selected = day == Some(date.as_str());
             let class = format!("day {}{}", rate_class(on.and_then(|t| t.rate())), if selected { " selected" } else { "" });
             let href = href(date, selected);
-            let title = Tally::describe(on, date);
-            // As its title says, as it shows the day, and how it went only by its colour.
-            let changed = flash::value(&flash::on_page(&format!("day-strip {date}")), &title);
+            let title = Tally::describe_day(on, date, date, &today);
+            // It flashes when how the day went changes. The day shows that only by its colour.
+            // Not when the title changes because it is another day.
+            let changed = flash::value(&flash::on_page(&format!("day-strip {date}")), &Tally::describe(on, date));
             view! { <a class=class href=href title=title use:flash=changed>{date[8..].to_string()}</a> }
         })
         .collect_view();
     view! { <div class="days">{days}</div> }
 }
 
-/// How each day of a month went, as a line.
-pub fn by_day(month: &str, branch: &str, link: Link, tally_of: &dyn Fn(&str) -> Tally) -> impl IntoView + use<> {
+/// The rates to compare a month's or year's line with. One is the period's own rate. If the
+/// period is the current one, the branch's badges give two more once they are fetched: the
+/// last 7 days and the last 30. Each is coloured by its rate.
+fn marks(period: &str, now: bool, branch: &str, rate: Option<f64>) -> Vec<chart::Mark> {
+    let mut marks = Vec::new();
+    if now && !branch.is_empty() {
+        for (name, said, class) in [("week", "last 7 days", "compare-week"), ("month", "last 30 days", "compare-days30")] {
+            if let Some(value) = fetch::badge(branch, name).loaded().and_then(|badge| badge.rate()).filter(|v| v.is_finite()) {
+                let class = format!("{class} {}", rate_class(Some(value)));
+                marks.push(chart::Mark { name: format!("{said} {}", rate_text(Some(value))), value, class });
+            }
+        }
+    }
+    if let Some(value) = rate.filter(|v| v.is_finite()) {
+        let said = if now { "this" } else { "the" };
+        let class = format!("compare-own {}", rate_class(Some(value)));
+        marks.push(chart::Mark { name: format!("{said} {period} {}", rate_text(Some(value))), value, class });
+    }
+    marks
+}
+
+/// How each day of a month went, as a line. The line is compared with the month's own rate
+/// and, in the current month, with the last 7 and 30 days.
+pub fn by_day(month: &str, branch: &str, link: Link, tally_of: &dyn Fn(&str) -> Tally, rate: Option<f64>) -> impl IntoView + use<> {
     let dates = model::days_of(month);
-    let passed: Vec<Point> = dates
+    let days: Vec<(String, Option<Tally>, Option<String>)> = dates
         .iter()
         .map(|date| {
             let on = Some(tally_of(date)).filter(|t| t.with_ci > 0);
-            Point {
-                value: on.and_then(|t| t.rate()),
-                tip: Tally::describe(on, date),
-                href: on.map(|_| link(month, Some(date.as_str()), branch)),
-            }
+            (date.clone(), on, on.map(|_| link(month, Some(date.as_str()), branch)))
         })
         .collect();
     let labels: Vec<(usize, String)> =
         dates.iter().enumerate().filter(|(i, _)| i % 5 == 0).map(|(i, date)| (i, date[8..].to_string())).collect();
+    let (month, branch) = (month.to_string(), branch.to_string());
+    // A memo, so the chart is drawn again only when what it is compared with changes, and not
+    // each time a badge is fetched again. It reads the day because a page can be left open
+    // into the next one.
+    let compared = Memo::new(move |_| marks("month", day().get(..7) == Some(month.as_str()), &branch, rate));
+    let drawn = move || {
+        let today = day();
+        let passed: Vec<Point> = days
+            .iter()
+            .map(|(date, on, href)| Point { value: on.and_then(|t| t.rate()), tip: Tally::describe_day(*on, date, date, &today), href: href.clone() })
+            .collect();
+        chart::line("Commits which fully passed, by day", &passed, &labels, &compared.get())
+    };
     view! {
         <h2>"Commits which fully passed, by day"</h2>
-        {svg("chart", chart::line("Commits which fully passed, by day", &passed, &labels))}
+        {move || svg("chart", drawn())}
     }
 }
 
-/// How each week went, as a line, linked to the month each starts in.
-pub fn by_week(weeks: &[model::Week], branch: &str) -> impl IntoView + use<> {
+/// How each week of a year went, as a line, linked to the month each starts in. The line is
+/// compared with the year's own rate and, in the current year, with the last 7 and 30 days.
+pub fn by_week(weeks: &[model::Week], branch: &str, year: i32, rate: Option<f64>) -> impl IntoView + use<> {
     let labels = model::month_labels(weeks.iter().map(|week| week.start.as_str()));
+    let count = weeks.len();
     let passed: Vec<Point> = weeks
         .iter()
-        .map(|week| Point {
+        .enumerate()
+        .map(|(i, week)| Point {
             value: week.tally.rate(),
             href: has_report(week.month()).then(|| month_href(week.month(), None, branch)),
             tip: match week.tally.rate() {
@@ -248,13 +285,18 @@ pub fn by_week(weeks: &[model::Week], branch: &str) -> impl IntoView + use<> {
                     rate_text(Some(rate)),
                     week.tally.with_ci
                 ),
-                None => format!("Week of {}: CI did not run", week.start),
+                // The last week of this year is not over yet.
+                None => Tally::describe_so_far(None, &format!("Week of {}", week.start), year == this_year() && i + 1 == count),
             },
         })
         .collect();
+    let branch = branch.to_string();
+    // A memo, as in `by_day`.
+    let compared = Memo::new(move |_| marks("year", day().get(..4) == Some(year.to_string().as_str()), &branch, rate));
+    let drawn = move || chart::line("Commits which fully passed, by week", &passed, &labels, &compared.get());
     view! {
         <h2>"Commits which fully passed, by week"</h2>
-        {svg("chart", chart::line("Commits which fully passed, by week", &passed, &labels))}
+        {move || svg("chart", drawn())}
     }
 }
 
