@@ -4,12 +4,12 @@
 
 use super::fetch;
 use super::flash::{self, flash};
+use super::tests;
 use super::ui;
 use crate::model::{self, Columns, Had, Item, Known, List, Report, Source, VIEWED_KEY, Viewed, chosen, known};
 use crate::route::{self, Route};
 use leptos::prelude::*;
 use std::collections::BTreeSet;
-use wasm_bindgen::JsCast;
 
 /// The default branch, as the site has it elsewhere.
 const BRANCH: &str = "main";
@@ -362,7 +362,7 @@ fn row(item: &Item, columns: Columns, now: &str, looked: &Looked, changed: bool)
                     view! { <span class=class title=why></span><span class="visually-hidden">{format!("{why}: ")}</span> }
                 });
                 let opened = item.sha.as_ref().map(|sha| (looked.opened, format!("{sha} {} {}", note.text, note.href.as_deref().unwrap_or_default())));
-                view! { <div>{mark}{text}{aside}{failed_tests(note, opened)}</div> }
+                view! { <div>{mark}{text}{aside}{job_tests(note, opened)}</div> }
             })
             .collect_view();
         view! { <td class="notes">{notes}</td> }
@@ -396,28 +396,13 @@ fn row(item: &Item, columns: Columns, now: &str, looked: &Looked, changed: bool)
     }
 }
 
-/// The tests which failed of a job, if any did, folded, as they may be many, under how many:
-/// each linked to its log, or else its page, as is said over it, with the whole of its name,
-/// as it may be cut short, and whether it failed of other commits.
-fn failed_tests(job: &model::Note, opened: Option<(RwSignal<BTreeSet<String>>, String)>) -> Option<impl IntoView + use<>> {
-    let failed = job.failed()?;
-    let open = opened.as_ref().is_some_and(|(opened, key)| opened.with_untracked(|opened| opened.contains(key)));
-    let toggled = move |event: web_sys::Event| {
-        let now = event.target().and_then(|target| target.dyn_into::<web_sys::Element>().ok()).is_some_and(|details| details.has_attribute("open"));
-        if let Some((opened, key)) = &opened {
-            opened.update(|opened| if now { opened.insert(key.clone()); } else { opened.remove(key); });
-        }
-    };
-    let tests = job.tests.iter().map(|test| {
-        let aside = test.aside.clone().map(|aside| view! { <span class="muted">" · " {aside}</span> });
-        view! { <li><a href=test.href.clone() title=test.title.clone()>{test.text.clone()}</a>{aside}</li> }
-    });
-    let more = job.more().map(|more| view! { <li class="muted">{more}</li> });
-    Some(view! {
-        <details class="failed-tests" open=open on:toggle=toggled>
-            <summary>{failed}</summary>
-            <ul>{tests.collect_view()}{more}</ul>
-        </details>
+/// The tests which failed of a job, if any did, as they are shown wherever they are, with
+/// whether they failed of other commits, and whether it is open kept as it is looked at.
+fn job_tests(job: &model::Note, opened: Option<(RwSignal<BTreeSet<String>>, String)>) -> Option<impl IntoView + use<>> {
+    let count = job.tests.len() + job.more;
+    (count > 0).then(|| {
+        let tests = job.tests.iter().map(|test| (test.failure.clone(), test.aside.clone())).collect();
+        tests::failed_tests(tests, count, job.more(), opened)
     })
 }
 

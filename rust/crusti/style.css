@@ -204,6 +204,10 @@ td.tests summary { cursor: pointer; }
 .tests-failed { color: var(--bad-over); font-weight: 600; }
 ul.tests { margin: 0.3em 0 0.6em; padding-left: 1.2em; max-width: 48em; }
 ul.tests li { margin: 0.2em 0; }
+/* A failed test's log, beside it, as a button, as it is what is looked at. */
+.failed-test { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2em 0.5em; }
+.failed-test a.log { flex: none; padding: 0 0.45em; border: 1px solid var(--line); border-radius: 1em; font-size: 0.9em; white-space: nowrap; text-decoration: none; }
+.failed-test a.log:hover { border-color: currentColor; }
 .list-title { margin: 0.4em 0 0; color: var(--muted); }
 .message {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -436,10 +440,9 @@ table.list.tasks.failing:has(th.notes) { --notes: 33em; }
 .tasks .mark { display: inline-block; width: 0.5em; height: 0.5em; margin: 0 0.35em 0 -0.85em; border-radius: 50%; vertical-align: 0.1em; background: var(--failed); }
 .tasks .mark.overdue { --failed: var(--bad); }
 .tasks .mark.soon { --failed: var(--cancelled); }
-/* The tests which failed of a job, folded under how many, small, as they are a step down. */
-.tasks .failed-tests { margin-left: 0.9em; font-size: 0.85em; }
-.tasks .failed-tests summary { color: var(--muted); cursor: pointer; }
-.tasks .failed-tests ul { margin: 0.1em 0 0.2em; padding-left: 1em; list-style: none; }
+/* The tests which failed of a job, folded under how many, as small as of a commit's runs. */
+.tasks .failed-tests { margin-left: 0.9em; font-size: 0.9em; }
+.failed-tests summary { cursor: pointer; }
 .tasks .failed-tests li a { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .tasks .list .age { width: 7em; padding: 0.4em 0.6em; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* Someone is never split across lines, only one from another. */

@@ -3,7 +3,7 @@
 
 use super::fetch;
 use super::flash::{self, flash};
-use super::tests::test_failures;
+use super::tests::failed_tests;
 use super::ui::{self, PAGE};
 use crate::model::{self, Commit, Failure, GitHub, TestFailure, TestRun, when};
 use crate::route;
@@ -84,11 +84,9 @@ fn test_cell(commit: &Commit, runs: &[TestRun]) -> AnyView {
         let text = if targets > 0 { format!("{targets} passed") } else { String::new() };
         return view! { <span class="muted">{text}</span>{tag} }.into_any();
     }
+    let count = failed.len();
     view! {
-        <details>
-            <summary class="tests-failed">{format!("{} failed", failed.len())}</summary>
-            {test_failures("Failed", &failed)}
-        </details>
+        {failed_tests(failed.into_iter().map(|failure| (failure, None)).collect(), count, None, None)}
         {tag}
     }
     .into_any()

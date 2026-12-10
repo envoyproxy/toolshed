@@ -196,6 +196,21 @@ pub fn failed_by_week(starts: &[String], runs: &[&TestRun], target: &str) -> Vec
     counts
 }
 
+/// Whether a log is on EngFlow, as it is marked if it is.
+pub fn on_engflow(log: &str) -> bool {
+    // Of its authority, up to where its path is, as a browser has it, the host, after who it
+    // is as and before its port.
+    let authority = log.strip_prefix("https://").and_then(|rest| rest.split(['/', '?', '#', '\\']).next()).unwrap_or_default();
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    let host = host.split(':').next().unwrap_or_default().trim_end_matches('.').to_ascii_lowercase();
+    host == "engflow.com" || host.ends_with(".engflow.com")
+}
+
+/// How many tests failed, as it is said wherever they are listed.
+pub fn failed_count(n: usize) -> String {
+    format!("{n} failed")
+}
+
 /// Which of a target's shards failed, if it has more than one: `, 2 of 4 shards`.
 pub fn shards(failure: &TestFailure) -> String {
     if failure.shards > 1 { format!(", {} of {} shards", failure.failed_shards, failure.shards) } else { String::new() }
@@ -204,6 +219,23 @@ pub fn shards(failure: &TestFailure) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engflow_logs_are_known() {
+        assert!(on_engflow("https://envoy.cluster.engflow.com/invocations/default/abc?testReportRun=1"));
+        assert!(on_engflow("https://engflow.com/x"));
+        assert!(on_engflow("https://user:pw@X.EngFlow.com.:443/1"));
+        for not in [
+            "https://logs.example/1",
+            "https://notengflow.com/1",
+            "https://engflow.com.example/1",
+            "http://envoy.cluster.engflow.com/1",
+            "https://engflow.com:x@evil.example/",
+            "https://evil.example\\.engflow.com/",
+        ] {
+            assert!(!on_engflow(not), "{not}");
+        }
+    }
 
     #[test]
     fn only_https_logs_are_kept() {
