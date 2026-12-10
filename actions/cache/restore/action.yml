@@ -72,7 +72,7 @@ runs:
     if: >-
       inputs.cache-type == 'gcs'
     id: cache-restore-gcs
-    uses: envoyproxy/toolshed/actions/gcs/cache/restore@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
+    uses: envoyproxy/toolshed/actions/gcs/cache/restore@e72fc833244eef52f5539f73875588e54a10fd54
     with:
       bucket: ${{ inputs.gcs-bucket }}
       path: ${{ inputs.path || inputs.path-tmp }}
@@ -81,7 +81,7 @@ runs:
     if: >-
       inputs.cache-type == 'artifact'
     id: cache-restore-artifact
-    uses: envoyproxy/toolshed/actions/github/artifact/cache/restore@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
+    uses: envoyproxy/toolshed/actions/github/artifact/cache/restore@e72fc833244eef52f5539f73875588e54a10fd54
     with:
       id: ${{ inputs.artifact-id }}
       name: ${{ inputs.artifact-name }}

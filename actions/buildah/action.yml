@@ -88,7 +88,7 @@ runs:
       echo "${GHCR_TOKEN}" | buildah login --username "${GHCR_USERNAME}" --password-stdin ghcr.io
       echo "::endgroup::"
   - name: Execute buildah operations
-    uses: envoyproxy/toolshed/actions/bson@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
+    uses: envoyproxy/toolshed/actions/bson@e72fc833244eef52f5539f73875588e54a10fd54
     id: execute
     with:
       title: Execute buildah operations

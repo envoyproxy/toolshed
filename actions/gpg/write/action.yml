@@ -50,7 +50,7 @@ runs:
   using: composite
   steps:
   - id: write
-    uses: envoyproxy/toolshed/actions/github/script/run@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
+    uses: envoyproxy/toolshed/actions/github/script/run@e72fc833244eef52f5539f73875588e54a10fd54
     env:
       KEY: ${{ inputs.key }}
       PASSPHRASE: ${{ inputs.passphrase }}

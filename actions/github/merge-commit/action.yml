@@ -32,14 +32,14 @@ runs:
     shell: bash
     env:
       URL: https://api.github.com/repos/${{ inputs.repository }}/pulls/${{ inputs.pr }}
-  - uses: envoyproxy/toolshed/actions/jq@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
+  - uses: envoyproxy/toolshed/actions/jq@e72fc833244eef52f5539f73875588e54a10fd54
     id: jq
     with:
       input: ${{ steps.fetch.outputs.response }}
       options: -r
       filter: |
         .merge_commit_sha // ""
-  - uses: envoyproxy/toolshed/actions/jq@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
+  - uses: envoyproxy/toolshed/actions/jq@e72fc833244eef52f5539f73875588e54a10fd54
     if: ${{ ! steps.jq.outputs.value }}
     with:
       input: ${{ steps.fetch.outputs.response }}

@@ -25,7 +25,7 @@ outputs:
 runs:
   using: composite
   steps:
-  - uses: envoyproxy/toolshed/actions/jq@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
+  - uses: envoyproxy/toolshed/actions/jq@e72fc833244eef52f5539f73875588e54a10fd54
     name: Context
     id: context
     with:
@@ -33,13 +33,13 @@ runs:
       filter: |
         ${{ inputs.context-filter }}
         | . * {"items": ${{ inputs.items }}}
-  - uses: envoyproxy/toolshed/actions/jq@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
+  - uses: envoyproxy/toolshed/actions/jq@e72fc833244eef52f5539f73875588e54a10fd54
     name: Steps (JSON)
     id: steps-json
     with:
       input: ${{ inputs.steps }}
       input-format: yaml
-  - uses: envoyproxy/toolshed/actions/jq@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
+  - uses: envoyproxy/toolshed/actions/jq@e72fc833244eef52f5539f73875588e54a10fd54
     name: Steps
     id: steps-subs
     with:
@@ -55,7 +55,7 @@ runs:
         | map(.key as $k | $out | . + [($steps | walk(if type == "string" then sub("\\$KEY"; "\($k)") else . end))])
         | flatten
 
-  - uses: envoyproxy/toolshed/actions/using/steps@a8d134e22fd8172a3fb28ef8ae73bbb5ade7dad3
+  - uses: envoyproxy/toolshed/actions/using/steps@e72fc833244eef52f5539f73875588e54a10fd54
     id: steps
     with:
       name: ${{ inputs.name }}
