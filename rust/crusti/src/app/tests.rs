@@ -11,31 +11,62 @@ use leptos::prelude::*;
 
 pub fn test_link(target: &str) -> impl IntoView + use<> {
     let href = Route::Test { target: target.to_string() }.href();
-    view! { <a href=href><code>{target.to_string()}</code></a> }
+    view! { <a href=href title=target.to_string()><code>{target.to_string()}</code></a> }
 }
 
-/// Where why it failed can be read, if that is known.
+/// Where why it failed can be read, if that is known, marked as where it is, if that is EngFlow.
 fn log_link(failure: &TestFailure) -> Option<impl IntoView + use<>> {
-    failure.log.clone().map(|log| view! { " " <a href=log title="Test log">"log"</a> })
+    failure.log.clone().map(|log| {
+        let mark = model::on_engflow(&log).then(|| ui::icon(ui::ENGFLOW_MARK));
+        view! { <a class="log" href=log title="Test log">{mark}"log"</a> }
+    })
 }
 
-/// The targets which failed, with the jobs, cases and messages they did in.
-pub fn test_failures(title: &'static str, failures: &[TestFailure]) -> impl IntoView + use<> {
-    let items = failures
-        .iter()
-        .map(|f| {
-            let cases = if f.cases.is_empty() { String::new() } else { format!(": {}", f.cases.join(", ")) };
-            view! {
-                <li>
-                    {test_link(&f.target)}
-                    <span class="muted">{format!(" ({}{}){cases}", f.job, shards(f))}</span>
-                    {log_link(f)}
-                    {(!f.message.is_empty()).then(|| view! { <div class="message">{f.message.clone()}</div> })}
-                </li>
-            }
-        })
-        .collect_view();
-    (!failures.is_empty()).then(|| view! { <p class="list-title">{title}</p><ul class="tests">{items}</ul> })
+/// A target which failed, with the job, cases and message it did in, its log, and what is said
+/// after it, if anything is.
+fn test_failure(f: &TestFailure, aside: Option<String>) -> impl IntoView + use<> {
+    let cases = if f.cases.is_empty() { String::new() } else { format!(": {}", f.cases.join(", ")) };
+    // Of the job, and shards, if either is said, as the job need not be.
+    let of = format!("{}{}", f.job, shards(f));
+    let of = of.strip_prefix(", ").unwrap_or(&of);
+    let of = if of.is_empty() { String::new() } else { format!(" ({of})") };
+    // Its log first, beside it, where it is seen, and then what it did in, under it.
+    let detail = if of.is_empty() { f.cases.join(", ") } else { format!("{}{cases}", of.trim_start()) };
+    view! {
+        <li>
+            <div class="failed-test">{test_link(&f.target)}{log_link(f)}</div>
+            {(!detail.is_empty()).then(|| view! { <div class="muted">{detail}</div> })}
+            {aside.map(|aside| view! { <div class="muted">{aside}</div> })}
+            {(!f.message.is_empty()).then(|| view! { <div class="message">{f.message.clone()}</div> })}
+        </li>
+    }
+}
+
+/// The tests which failed, folded under how many, as they may be many: of each, what
+/// `test_failure` says, with what is said after it, if anything is; and then that there are
+/// `more`, if there are. Whether it is open is kept by `opened`, under a key, if it is given.
+pub fn failed_tests(
+    failures: Vec<(TestFailure, Option<String>)>,
+    count: usize,
+    more: Option<String>,
+    opened: Option<(RwSignal<std::collections::BTreeSet<String>>, String)>,
+) -> impl IntoView + use<> {
+    let open = opened.as_ref().is_some_and(|(opened, key)| opened.with_untracked(|opened| opened.contains(key)));
+    let toggled = move |event: leptos::ev::Event| {
+        use wasm_bindgen::JsCast;
+        let now = event.target().and_then(|target| target.dyn_into::<web_sys::Element>().ok()).is_some_and(|details| details.has_attribute("open"));
+        if let Some((opened, key)) = &opened {
+            opened.update(|opened| if now { opened.insert(key.clone()); } else { opened.remove(key); });
+        }
+    };
+    let items = failures.into_iter().map(|(failure, aside)| test_failure(&failure, aside)).collect_view();
+    let more = more.map(|more| view! { <li class="muted">{more}</li> });
+    view! {
+        <details class="failed-tests" open=open on:toggle=toggled>
+            <summary class="tests-failed">{model::failed_count(count)}</summary>
+            <ul class="tests">{items}{more}</ul>
+        </details>
+    }
 }
 
 fn fetching() -> AnyView {
@@ -193,7 +224,7 @@ pub fn test_page(target: String) -> AnyView {
                         <td>{run.commit_url().map(|href| ui::sha_link(href, &run.sha))}</td>
                         <td>
                             {run.run_url().map(|href| ui::run_link(href.to_string()))}
-                            {log_link(failure)}
+                            {log_link(failure).map(|log| view! { " " {log} })}
                         </td>
                         <td class="cases"><span class="muted">{failure.cases.join(", ")}</span>{message}</td>
                     </tr>

@@ -3,8 +3,7 @@
 //! green lately, from the reports.
 
 use super::{Ci, Decision, Deploy, Issue, Known, Pull, Tasks, Viewed, is_branch, viewed_key};
-use crate::model::{Commit, Report, TestRun, age_since, failure_of, is_failed, job_label, job_labels, runs_of_commit, seconds_of};
-use crate::route::Route;
+use crate::model::{Commit, Report, TestFailure, TestRun, age_since, failed_count, failure_of, is_failed, job_label, job_labels, runs_of_commit, seconds_of};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many of the tests which failed of a commit are named.
@@ -117,10 +116,18 @@ pub struct Note {
     pub title: Option<String>,
     /// Of a job, the tests which failed in it, of its run, of which only so many are named, and
     /// how many more there are.
-    pub tests: Vec<Note>,
+    pub tests: Vec<FailedShown>,
     pub more: usize,
     /// Of a job which failed, how, as it is marked, and as it is said.
     pub failed: Option<(Status, &'static str)>,
+}
+
+/// A test which failed, as it is shown under the job it failed in: as the test results have it,
+/// and what is said after it, if anything is, such as what other commits it failed on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FailedShown {
+    pub failure: TestFailure,
+    pub aside: Option<String>,
 }
 
 impl Note {
@@ -132,8 +139,7 @@ impl Note {
     pub fn failed(&self) -> Option<String> {
         match self.tests.len() + self.more {
             0 => None,
-            1 => Some("1 test failed".into()),
-            n => Some(format!("{n} tests failed")),
+            n => Some(failed_count(n)),
         }
     }
 
@@ -471,7 +477,7 @@ impl List {
                 for (n, label) in labels.into_iter().enumerate() {
                     let text = label.map_or_else(|| workflow.to_string(), |label| format!("{workflow}: {label}"));
                     let under: Vec<&FailedTest> = failed.iter().filter(of_run).filter(|test| label.is_none_or(|label| &test.job == label)).collect();
-                    let (tests, more) = named(&under, &of_commits);
+                    let (tests, more) = named(&under, &of_commits, label.is_some());
                     let failed = match worst {
                         "cancelled" => (Status::Soon, CANCELLED),
                         "stuck" => (Status::Soon, DID_NOT_START),
@@ -487,7 +493,7 @@ impl List {
             for group in others.chunk_by(|a, b| (&a.workflow, &a.job, &a.run) == (&b.workflow, &b.job, &b.run)) {
                 let test = group[0];
                 let text = if test.job.is_empty() { test.workflow.clone() } else { format!("{}: {}", test.workflow, test.job) };
-                let (tests, more) = named(group, &of_commits);
+                let (tests, more) = named(group, &of_commits, !test.job.is_empty());
                 let failed = how(&test.workflow, Some(test.job.as_str()).filter(|job| !job.is_empty()), Some(&test.run), &commit.sha);
                 notes.push(Note { tests, more, failed: Some(failed), ..Note::linked(text, github.run(&test.run)) });
             }
@@ -754,14 +760,15 @@ fn stuck<'a>(report: &Report, commit: &'a Commit, now: &str) -> Vec<&'a str> {
     commit.stuck_workflows(at)
 }
 
-/// A test which failed, of the workflow and job, as it is labelled, it failed in, and the run.
-#[derive(Clone, Debug, PartialEq, PartialOrd, Eq, Ord)]
+/// A test which failed, of the workflow and job, as it is labelled, it failed in, and the run,
+/// and as the test results have it.
+#[derive(Clone, Debug, PartialEq)]
 struct FailedTest {
     workflow: String,
     job: String,
     target: String,
     run: String,
-    log: Option<String>,
+    failure: TestFailure,
 }
 
 /// The tests which failed of a commit of a branch, from the test results there are, if they are
@@ -774,16 +781,16 @@ fn failed_tests(runs: Option<&[&TestRun]>, branch: &str, commit: &Commit) -> Vec
             run.failed.into_iter().map(move |failure| FailedTest {
                 workflow: workflow.clone(),
                 job: job_label(&failure.job),
-                target: failure.target,
+                target: failure.target.clone(),
                 run: id.clone(),
-                log: failure.log,
+                failure,
             })
         })
         .collect();
     // Of each, once of each run it failed of, as each run's are shown under its own heading,
     // and counted as its summary counts them.
-    tests.sort_by(|a, b| (&a.workflow, &a.job, &a.target).cmp(&(&b.workflow, &b.job, &b.target)).then_with(|| run_order(&b.run).cmp(&run_order(&a.run))));
-    tests.dedup_by(|a, b| (&a.workflow, &a.job, &a.target, &a.run) == (&b.workflow, &b.job, &b.target, &b.run));
+    tests.sort_by(|a, b| (&a.workflow, &a.failure.job, &a.target).cmp(&(&b.workflow, &b.failure.job, &b.target)).then_with(|| run_order(&b.run).cmp(&run_order(&a.run))));
+    tests.dedup_by(|a, b| (&a.workflow, &a.failure.job, &a.target, &a.run) == (&b.workflow, &b.failure.job, &b.target, &b.run));
     tests
 }
 
@@ -792,26 +799,27 @@ fn run_order(id: &str) -> (u64, &str) {
     (id.parse().unwrap_or(0), id)
 }
 
-/// The tests which failed of a job, once each, of which only so many are named, linked to their
-/// logs, if they are known, else to their pages, with how many other commits each failed on, if
-/// any; and how many more there are.
-fn named(tests: &[&FailedTest], of_commits: &BTreeMap<&str, usize>) -> (Vec<Note>, usize) {
-    let mut targets: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+/// The tests which failed of a job, once each of each job it failed in, as one of the runs it
+/// failed in has it, one with a log if any has, of which only so many are named, with how many
+/// other commits each failed on, if any; and how many more there are. The job of each is said
+/// only if it is not said over them, `by_job`, as it is not if they are of more than one job.
+fn named(tests: &[&FailedTest], of_commits: &BTreeMap<&str, usize>, by_job: bool) -> (Vec<FailedShown>, usize) {
+    let mut targets: BTreeMap<(&str, &str), &TestFailure> = BTreeMap::new();
     for test in tests {
-        let log = targets.entry(test.target.as_str()).or_default();
-        *log = log.or(test.log.as_deref());
+        let kept = targets.entry((test.target.as_str(), test.failure.job.as_str())).or_insert(&test.failure);
+        if kept.log.is_none() && test.failure.log.is_some() {
+            *kept = &test.failure;
+        }
     }
-    let named = targets.iter().take(NAMED_TESTS).map(|(&target, &log)| {
+    let said_over = by_job && tests.iter().all(|test| test.failure.job == tests[0].failure.job);
+    let named = targets.iter().take(NAMED_TESTS).map(|(&(target, _), &failure)| {
+        let failure = if said_over { TestFailure { job: String::new(), ..failure.clone() } } else { failure.clone() };
         let aside = match of_commits.get(target).map_or(0, |n| n.saturating_sub(1)) {
             0 => None,
             1 => Some("also failed on 1 other commit".to_string()),
             n => Some(format!("also failed on {n} other commits")),
         };
-        let (href, title) = match log {
-            Some(log) => (log.to_string(), format!("Test log: {target}")),
-            None => (Route::Test { target: target.to_string() }.href(), format!("Test page: {target}")),
-        };
-        Note { aside, title: Some(title), ..Note::linked(target.to_string(), Some(href)) }
+        FailedShown { failure, aside }
     });
     (named.collect(), targets.len().saturating_sub(NAMED_TESTS))
 }
@@ -1257,7 +1265,7 @@ mod tests {
         let said = |notes: &[Note]| -> Vec<String> {
             let said = |n: &Note| format!("{}{}", n.text, n.aside.as_ref().map(|a| format!(" ({a})")).unwrap_or_default());
             let heading = |n: &Note| -> Vec<String> {
-                let tests = n.tests.iter().map(|t| format!("  {}", said(t)));
+                let tests = n.tests.iter().map(|t| format!("  {}{}", t.failure.target, t.aside.as_ref().map(|a| format!(" ({a})")).unwrap_or_default()));
                 std::iter::once(said(n)).chain(tests).chain(n.more().map(|more| format!("  {more}"))).collect()
             };
             notes.iter().flat_map(heading).collect()
@@ -1282,13 +1290,20 @@ mod tests {
         // As many as failed under each, as it is said, all of them, named or not; and none of
         // a job which had no tests fail.
         let heading = &named.items[0].notes[0];
-        assert_eq!((heading.failed().as_deref(), named.items[0].notes[1].failed()), (Some("7 tests failed"), None));
-        // Each linked to its log, if it is known, and else to its page, as is said over it.
-        let linked = |test: &Note| (test.href.clone().unwrap_or_default(), test.title.clone().unwrap_or_default());
-        assert_eq!(linked(&heading.tests[0]), ("#/test/test:t1".into(), "Test page: //test:t1".into()));
-        assert_eq!(linked(&heading.tests[1]), ("https://logs.example/2".into(), "Test log: //test:t2".into()));
+        assert_eq!((heading.failed().as_deref(), named.items[0].notes[1].failed()), (Some("7 failed"), None));
+        // Each as the test results have it, with its log, if any run of it has one.
+        let logged = |test: &FailedShown| test.failure.log.clone();
+        assert_eq!((logged(&heading.tests[0]), logged(&heading.tests[1])), (None, Some("https://logs.example/2".into())));
         // Under the job it failed in, if the job is known.
         assert_eq!(said(&named.items[1].notes), vec!["Build: compile", "  //test:t1 (also failed on 1 other commit)"]);
+        // Its job not said again, as it is over it; unless more than one job is under the
+        // label, when each is said, as each is listed.
+        let jobs = |named: &List| -> Vec<String> { named.items[1].notes[0].tests.iter().map(|t| t.failure.job.clone()).collect() };
+        assert_eq!(jobs(&named), vec![String::new()]);
+        let mut two = second.clone();
+        two.failed.push(TestFailure { target: "//test:t1".into(), job: "compile".into(), ..TestFailure::default() });
+        let named = List::failing(&commits, "main", 24, NOW, Some(&[&first, &two]), Known::Complete, &[]);
+        assert_eq!(jobs(&named), vec![compile.to_string(), "compile".to_string()]);
         let runs = |notes: &[Note]| -> Vec<String> { notes.iter().map(|n| n.href.clone().unwrap_or_default()).collect() };
         let at = |ids: &[u32]| -> Vec<String> { ids.iter().map(|id| format!("https://github.com/envoyproxy/envoy/actions/runs/{id}")).collect() };
         // Only those of the run of the heading are under it: those of another run, of a job
@@ -1318,7 +1333,7 @@ mod tests {
         let t1 = "  //test:t1 (also failed on 1 other commit)";
         assert_eq!(said(notes), vec!["Build: compile", t1, "Build: format", t1, "Build: lint", t1]);
         assert_eq!(runs(notes), at(&[5, 3, 5]));
-        assert_eq!(notes.iter().map(|n| n.failed()).collect::<Vec<_>>(), vec![Some("1 test failed".to_string()); 3]);
+        assert_eq!(notes.iter().map(|n| n.failed()).collect::<Vec<_>>(), vec![Some("1 failed".to_string()); 3]);
         // As many as failed, as the run's summary has it, though only so many are listed.
         let capped = |id: u32, job: &str, failed: u32, listed: u32| -> TestRun {
             let targets: Vec<String> = (0..listed).map(|n| format!(r#"{{"target": "//test:c{n:03}", "job": "{job}"}}"#)).collect();
@@ -1330,7 +1345,7 @@ mod tests {
         };
         let notes = &List::failing(&commits, "main", 24, NOW, Some(&[&capped(5, compile, 250, 200)]), Known::Complete, &[]).items[1].notes;
         assert_eq!(notes.len(), 1);
-        assert_eq!((notes[0].failed().as_deref(), notes[0].more().as_deref()), (Some("250 tests failed"), Some("and 245 more")));
+        assert_eq!((notes[0].failed().as_deref(), notes[0].more().as_deref()), (Some("250 failed"), Some("and 245 more")));
         // Not under a job, if the run has more than one, as which they failed in is not known.
         let two = capped(5, "lint", 250, 200);
         let two = TestRun { failed: [capped(5, compile, 0, 100).failed, two.failed[100..].to_vec()].concat(), ..two };
@@ -1339,9 +1354,9 @@ mod tests {
         assert_eq!(
             said,
             vec![
-                ("Build: compile".to_string(), Some("100 tests failed".to_string())),
-                ("Build: lint".to_string(), Some("100 tests failed".to_string())),
-                ("Build: other jobs".to_string(), Some("50 tests failed".to_string()))
+                ("Build: compile".to_string(), Some("100 failed".to_string())),
+                ("Build: lint".to_string(), Some("100 failed".to_string())),
+                ("Build: other jobs".to_string(), Some("50 failed".to_string()))
             ]
         );
         assert_eq!(notes[2].more().as_deref(), Some("Not listed by name"));
@@ -1350,7 +1365,7 @@ mod tests {
         let both = TestRun { failed: [capped(5, compile, 0, 1).failed, both.failed].concat(), ..both };
         let notes = &List::failing(&commits, "main", 24, NOW, Some(&[&both]), Known::Complete, &[]).items[1].notes;
         let said: Vec<(String, Option<String>)> = notes.iter().map(|n| (n.text.clone(), n.failed())).collect();
-        let one = Some("1 test failed".to_string());
+        let one = Some("1 failed".to_string());
         assert_eq!(said, vec![("Build: compile".to_string(), one.clone()), ("Build: lint".to_string(), one)]);
         // Nor of one which failed in three, with nothing left out, as a target may in each job.
         let three = r#"{"run_id": 5, "sha": "0123456", "workflow": "Build", "branch": "main", "tests": {"targets": 900, "failed": 3}, "failed": [
@@ -1359,7 +1374,7 @@ mod tests {
         let notes = &List::failing(&commits, "main", 24, NOW, Some(&[&three]), Known::Complete, &[]).items[1].notes;
         let texts: Vec<&str> = notes.iter().map(|n| n.text.as_str()).collect();
         assert_eq!(texts, vec!["Build: compile", "Build: format", "Build: lint"]);
-        assert!(notes.iter().all(|n| n.failed().as_deref() == Some("1 test failed") && n.more == 0));
+        assert!(notes.iter().all(|n| n.failed().as_deref() == Some("1 failed") && n.more == 0));
         // Nor fewer than an older run's summary has, as a newer run failed of the same test.
         let older = capped(4, compile, 2, 2);
         let newer = capped(5, compile, 1, 1);
@@ -1368,14 +1383,14 @@ mod tests {
         assert_eq!(
             said,
             vec![
-                ("Build: compile".to_string(), Some("1 test failed".to_string()), 0),
-                ("Build: compile".to_string(), Some("2 tests failed".to_string()), 0)
+                ("Build: compile".to_string(), Some("1 failed".to_string()), 0),
+                ("Build: compile".to_string(), Some("2 failed".to_string()), 0)
             ]
         );
         assert_eq!(runs(notes), at(&[5, 4]));
         // Nor more than are listed, if all are.
         let notes = &List::failing(&commits, "main", 24, NOW, Some(&[&capped(5, compile, 3, 3)]), Known::Complete, &[]).items[1].notes;
-        assert_eq!((notes.len(), notes[0].failed().as_deref(), notes[0].more()), (1, Some("3 tests failed"), None));
+        assert_eq!((notes.len(), notes[0].failed().as_deref(), notes[0].more()), (1, Some("3 failed"), None));
         let none = List::failing(&[], "main", 24, NOW, Some(&[]), Known::Complete, &[]);
         assert_eq!((none.status, none.why), (Status::Clear, "Nothing failing"));
         // Unless some of the reports could not be had, when it is not known: orange, not red, as
