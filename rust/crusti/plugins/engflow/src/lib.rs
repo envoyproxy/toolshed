@@ -1,18 +1,24 @@
-//! EngFlow, which is where the tests of some runs are run, and where the logs of those are: a
-//! link to a log which is there is marked as being so, where the tests which failed are shown.
-//! It has no data of its own, and no page: all it has is for a slot of JUnit's.
+//! EngFlow is where the tests of some runs are run, and where their logs are. This plugin marks
+//! a link to a log that is on EngFlow, where the tests that failed are shown. It has no data
+//! and no page: all it does is answer a request of JUnit's.
+//!
+//! It is built on its own, as a wasm file the site loads, against the SDK only.
 
-use crusti::slot;
-use crusti::view::Icon;
-use crusti_junit::LogMark;
+use crusti_sdk::abi::Plugin;
+use crusti_sdk::view::Icon;
+use serde_json::Value;
 
-#[cfg(target_arch = "wasm32")]
-pub mod app;
+/// JUnit's request for what to mark the link to a log with. Its arguments are the `log`.
+const LOG_MARK: &str = "junit/log-mark";
 
-/// Fills what it does of other plugins: for JUnit, what a log is marked with, which is its
-/// mark, if the log is on it.
-pub fn fills() {
-    slot::fill(LogMark(|log| on_engflow(log).then(mark)));
+/// The plugin. It does nothing without JUnit, but loads without it.
+pub static PLUGIN: Plugin = Plugin { name: "engflow", needs: &[], wants: &["junit"], answers: &[(LOG_MARK, log_mark)] };
+
+crusti_sdk::export!(PLUGIN);
+
+/// Its mark, for a log that is on it.
+fn log_mark(args: &Value) -> Option<Value> {
+    args["log"].as_str().filter(|log| on_engflow(log)).and_then(|_| serde_json::to_value(mark()).ok())
 }
 
 /// The `d` of its mark, as it has it for pinned tabs.
@@ -36,14 +42,25 @@ pub fn on_engflow(log: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crusti_junit::log_mark;
 
     #[test]
-    fn logs_on_it_are_marked_once_it_fills_that() {
+    fn it_answers_what_junit_asks_of_a_log() {
         let on = "https://envoy.cluster.engflow.com/invocations/default/abc";
-        fills();
-        assert_eq!(log_mark(on), Some(mark()));
-        assert_eq!(log_mark("https://logs.example/1"), None);
+        assert_eq!(crusti_junit::log_mark(on), None);
+        crusti::ask::answer(crusti_junit::LOG_MARK, |args| PLUGIN.ask(crusti_junit::LOG_MARK, args));
+        assert_eq!(crusti_junit::log_mark(on), Some(mark()));
+        assert_eq!(crusti_junit::log_mark("https://logs.example/1"), None);
+        assert_eq!(LOG_MARK, crusti_junit::LOG_MARK);
+    }
+
+    #[test]
+    fn logs_on_it_are_marked() {
+        let on = "https://envoy.cluster.engflow.com/invocations/default/abc";
+        let marked = PLUGIN.ask(LOG_MARK, &serde_json::json!({ "log": on })).unwrap();
+        assert_eq!(serde_json::from_value::<Icon>(marked).unwrap(), mark());
+        assert_eq!(PLUGIN.ask(LOG_MARK, &serde_json::json!({ "log": "https://logs.example/1" })), None);
+        assert_eq!(PLUGIN.ask(LOG_MARK, &serde_json::json!({})), None);
+        assert_eq!(PLUGIN.manifest().answers, vec![LOG_MARK.to_string()]);
     }
 
     #[test]

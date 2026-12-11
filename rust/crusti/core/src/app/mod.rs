@@ -5,6 +5,7 @@ mod failures;
 pub mod fetch;
 pub mod files;
 pub mod flash;
+pub mod load;
 mod live;
 mod month;
 pub mod pages;
@@ -24,15 +25,29 @@ use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
-/// Starts the site with these plugins, registered in this order.
+/// Starts the site with these plugins, registered in this order. The plugins that are built
+/// on their own are loaded too: those the page lists (`load::listed`), and any the site's
+/// configuration adds.
 pub fn start(plugins: Vec<plugin::Plugin>) {
     console_error_panic_hook::set_once();
     // Where the data is is found first, as all that is on the page, the header too, is fetched
     // from there, from as soon as it is. Not with leptos' `spawn_local`, as what that runs on is
     // only started once something is mounted.
     wasm_bindgen_futures::spawn_local(async move {
-        files::configure().await;
+        let listed = files::configure().await;
+        // The page's own, then any the configuration adds.
+        let mut all = load::listed();
+        for url in listed.unwrap_or_default() {
+            // The same file may be spelled another way, so the whole URLs are compared.
+            if !all.iter().any(|other| load::whole(other) == load::whole(&url)) {
+                all.push(url);
+            }
+        }
+        let listed = all;
+        crate::ask::on_ask(load::asked);
         mount_to_body(move || app(plugins));
+        // After the plugins built with the site are registered, and without the page waiting.
+        wasm_bindgen_futures::spawn_local(load::load_all(listed));
     });
 }
 
@@ -177,6 +192,7 @@ fn app(plugins: Vec<plugin::Plugin>) -> impl IntoView {
         </main>
         <footer>
             {live::updated_line(stores)}
+            {move || load::problems().into_iter().map(|problem| view! { <span class="problem">{problem}</span> }).collect_view()}
             <a class="crusti" href="https://github.com/envoyproxy/toolshed/tree/main/rust/crusti" title="crusti, in the toolshed">
                 <span class="c">"c"</span><span class="rust">"rust"</span><span class="i">"i"</span>
             </a>

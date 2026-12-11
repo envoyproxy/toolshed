@@ -1,0 +1,11 @@
+# The SDK: what a plugin is built against. It has the views a plugin can ask the core to show,
+# and the ABI between the core and a plugin that is built on its own.
+[package]
+name = "crusti-sdk"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

@@ -10,6 +10,8 @@ use crate::route;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 
 /// What says where the data is, beside the site, if whoever serves it says.
 const CONFIG: &str = "config.json";
@@ -24,6 +26,29 @@ thread_local! {
     /// Where the data is, once the site is configured.
     static WHERE: RefCell<Where> = RefCell::new(Where::default());
 }
+
+/// The bytes of a file beside the site, such as a plugin. None if it could not be fetched.
+/// The fetch is given up after `BYTES_MS`, so that one that never answers does not hold up
+/// whatever waits for it.
+pub async fn bytes(url: &str) -> Option<Vec<u8>> {
+    let stop = web_sys::AbortController::new().ok()?;
+    // Kept until the fetch is over, and then dropped with its timer.
+    let give_up = Closure::<dyn FnMut()>::new({
+        let stop = stop.clone();
+        move || stop.abort()
+    });
+    let window = web_sys::window()?;
+    let timer = window.set_timeout_with_callback_and_timeout_and_arguments_0(give_up.as_ref().unchecked_ref(), BYTES_MS).ok()?;
+    let bytes = match request(url).abort_signal(Some(&stop.signal())).send().await {
+        Ok(response) if response.ok() => response.binary().await.ok(),
+        _ => None,
+    };
+    window.clear_timeout_with_handle(timer);
+    bytes
+}
+
+/// How long `bytes` waits, in milliseconds.
+const BYTES_MS: i32 = 30_000;
 
 /// A request of the bucket, which is always checked with it rather than taken from the browser's
 /// cache, as what is there is replaced in place as CI runs. What has not changed comes back as
@@ -49,15 +74,18 @@ pub fn data(path: &str) -> String {
 }
 
 /// Finds where the data is: as `config.json` beside the site says, if there is one, or else as
-/// the site is served.
-pub async fn configure() {
+/// the site is served. Returns the plugins the configuration lists, if it lists any.
+pub async fn configure() -> Option<Vec<String>> {
     let config = match request(CONFIG).send().await {
         Ok(response) if response.ok() => response.text().await.ok().and_then(|text| Config::parse(&text)),
         _ => None,
     };
     let location = window().location();
     let (host, path) = (location.host().unwrap_or_default(), location.pathname().unwrap_or_default());
-    WHERE.with(|w| *w.borrow_mut() = config.unwrap_or_default().resolve(&host, &path));
+    let mut config = config.unwrap_or_default();
+    let plugins = config.plugins.take();
+    WHERE.with(|w| *w.borrow_mut() = config.resolve(&host, &path));
+    plugins
 }
 
 /// What there is under the data, as whatever updates it says that it is now.

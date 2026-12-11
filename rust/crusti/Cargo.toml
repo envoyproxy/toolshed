@@ -1,5 +1,6 @@
 # The site: the core and the plugins it is built with, as one wasm binary for trunk. The core
-# is `core`, and each plugin is a crate under `plugins`.
+# is `core`, and each plugin is a crate under `plugins`. A plugin that is built on its own
+# (EngFlow so far) is not a dependency: `plugins.sh` builds it to a wasm file beside the site.
 [package]
 name = "crusti-site"
 version.workspace = true
@@ -16,8 +17,8 @@ doc = false
 # `default-members` is every member, so that commands without `--workspace` cover them all. Add
 # a new crate to both.
 [workspace]
-members = [".", "core", "plugins/engflow", "plugins/junit", "plugins/oncall"]
-default-members = [".", "core", "plugins/engflow", "plugins/junit", "plugins/oncall"]
+members = [".", "core", "plugins/engflow", "plugins/junit", "plugins/oncall", "sdk"]
+default-members = [".", "core", "plugins/engflow", "plugins/junit", "plugins/oncall", "sdk"]
 
 [workspace.package]
 version = "0.4.0"
@@ -25,19 +26,18 @@ edition = "2024"
 
 [workspace.dependencies]
 crusti = { path = "core" }
-crusti-engflow = { path = "plugins/engflow" }
 crusti-junit = { path = "plugins/junit" }
 crusti-oncall = { path = "plugins/oncall" }
+crusti-sdk = { path = "sdk" }
 leptos = { version = "0.8", features = ["csr"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["Document", "DomTokenList", "Element", "Event", "EventTarget", "History", "HtmlSelectElement", "Location", "MouseEvent", "Node", "NodeList", "RequestCache", "Storage", "Window"] }
+web-sys = { version = "0.3", features = ["AbortController", "AbortSignal", "Document", "Url", "console", "DomTokenList", "Element", "Event", "EventTarget", "History", "HtmlSelectElement", "Location", "MouseEvent", "Node", "NodeList", "RequestCache", "Storage", "Window"] }
 
 # The site is only built for the web.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 crusti.workspace = true
-crusti-engflow.workspace = true
 crusti-junit.workspace = true
 crusti-oncall.workspace = true
 

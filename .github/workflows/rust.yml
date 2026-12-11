@@ -447,6 +447,26 @@ jobs:
         name: rust-artifacts-crusti-${{ steps.crusti-version.outputs.version }}
         path: crusti-${{ steps.crusti-version.outputs.version }}.tar.gz
         retention-days: 30
+    # Released with the bins as well: each plugin that is built on its own, as its wasm file.
+    # They are in the site too, where it loads them from, so a site needs nothing more.
+    - name: Package the plugins
+      run: |
+        mkdir -p "${GITHUB_WORKSPACE}/crusti-plugins"
+        # Each is plugin-<name>-<hash>.wasm in the site. It is released by its version.
+        for plugin in "${RUNNER_TEMP}"/site/ci/plugin-*.wasm; do
+            name=$(basename "$plugin" .wasm)
+            cp "$plugin" "${GITHUB_WORKSPACE}/crusti-plugins/crusti-${name%-*}-${VERSION}.wasm"
+        done
+        ls -l "${GITHUB_WORKSPACE}/crusti-plugins"
+      env:
+        VERSION: ${{ steps.crusti-version.outputs.version }}
+    # Not named `rust-artifacts-crusti-*`, which is how the site's own artifact is found.
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: rust-artifacts-plugins-crusti-${{ steps.crusti-version.outputs.version }}
+        path: crusti-plugins/*.wasm
+        if-no-files-found: error
+        retention-days: 30
     # Released with the bins as well, to publish the rotation which the site reads.
     - name: Package oncall
       run: |

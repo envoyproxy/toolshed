@@ -244,6 +244,7 @@ name = "crusti"
 version = "0.4.0"
 dependencies = [
  "console_error_panic_hook",
+ "crusti-sdk",
  "gloo-net 0.8.0",
  "js-sys",
  "leptos",
@@ -260,6 +261,8 @@ version = "0.4.0"
 dependencies = [
  "crusti",
  "crusti-junit",
+ "crusti-sdk",
+ "serde_json",
 ]
 
 [[package]]
@@ -285,11 +288,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "crusti-sdk"
+version = "0.4.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "crusti-site"
 version = "0.4.0"
 dependencies = [
  "crusti",
- "crusti-engflow",
  "crusti-junit",
  "crusti-oncall",
 ]
