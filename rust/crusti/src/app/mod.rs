@@ -8,6 +8,7 @@ mod flash;
 mod live;
 mod month;
 mod oncall;
+mod pages;
 mod runs;
 mod search;
 mod source;
@@ -41,7 +42,7 @@ fn window() -> web_sys::Window {
 /// Where the page is, of today if it is of `this-week`, `last-30-days`, `this-month` or
 /// `this-year`, which are left in the URL so that it stays of the time it is looked at.
 fn current_route() -> Route {
-    Route::parse(&window().location().hash().unwrap_or_default(), &today()[..10])
+    Route::parse_among(&window().location().hash().unwrap_or_default(), &today()[..10], &pages::claims())
 }
 
 /// Now, in UTC, as the reports are.
@@ -104,6 +105,9 @@ fn this_year() -> i32 {
 
 fn app() -> impl IntoView {
     let stores = fetch::Stores::provide();
+    // Before where the page is is first read, as what they claim is part of that.
+    pages::register(tests::section());
+    pages::register(oncall::section());
     Day::provide();
     tasks::provide_viewed();
     tasks::provide_failing();
@@ -152,7 +156,7 @@ fn app() -> impl IntoView {
             <nav class="crumbs">{move || ui::crumbs(&route.get())}</nav>
             {move || ui::badges(in_view.get())}
             {ui::search_box(route)}
-            {ui::oncall()}
+            {pages::header()}
             {theme::switcher()}
             {live::newer(stores.newer)}
         </header>
@@ -162,9 +166,8 @@ fn app() -> impl IntoView {
             } else { match route.get() {
                 Route::Year(year) => year::year_page(year.unwrap_or_else(this_year)),
                 Route::Branch { year, branch } => year::branch_year_page(year, branch),
-                Route::Test { target } => tests::test_page(target),
                 Route::Search { query } => search::search_page(query),
-                Route::Oncall => oncall::oncall_page(),
+                Route::Section { name, rest } => pages::page(&name, &rest),
                 Route::Month { month, day, branch, runs } => month::month_page(month, day, branch, runs),
                 Route::Days { window, end, branch } => days::days_page(window, end, branch),
             }}}

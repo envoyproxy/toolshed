@@ -1,9 +1,10 @@
 //! Who is on-call, and who will be: as a calendar of a month, or as a list of shifts.
 
 use super::fetch;
+use super::pages::Section;
 use super::{day, ui};
 use crate::model::{self, Rotation, Shift, Turn, is_month, month_step, period_name, short_day};
-use crate::route::{self, Route};
+use crate::route::{self, Claim};
 use leptos::prelude::*;
 
 /// The rotation as a calendar, which is kept beside it, under the data.
@@ -87,7 +88,7 @@ impl Showing {
             Showing::Calendar(month) => ("calendar", if month == this { "" } else { month.as_str() }),
             Showing::Shifts => ("shifts", ""),
         };
-        route::with_query(&Route::Oncall.href(), &[("view", view.into()), ("month", month.into())])
+        route::with_query(&href(), &[("view", view.into()), ("month", month.into())])
     }
 }
 
@@ -187,6 +188,24 @@ fn shifts(rotation: &Rotation, shown: RwSignal<usize>, today: &str) -> AnyView {
         })}
     }
     .into_any()
+}
+
+/// Where it is: `#/oncall`, with nothing after it.
+pub const CLAIM: Claim = Claim { name: "oncall", rest: false };
+
+/// The link to it.
+pub fn href() -> String {
+    CLAIM.href("").unwrap_or_default()
+}
+
+/// On-call, as a section of the site: its page, and who is on-call in the header of every page.
+pub fn section() -> Section {
+    Section {
+        claim: CLAIM,
+        page: |_| oncall_page(),
+        crumbs: |_| vec![("on-call".into(), None)],
+        header: Some(|| ui::oncall().into_any()),
+    }
 }
 
 pub fn oncall_page() -> AnyView {

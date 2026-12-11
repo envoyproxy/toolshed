@@ -13,6 +13,7 @@
 //! - `#/oncall` is who is on-call, and what they have to do, `#/oncall?view=calendar` the
 //!   rotation as a calendar of this month, `#/oncall?month=2027-01` of another, and
 //!   `#/oncall?view=shifts` as a list of shifts.
+//!
 //! - `#/2026-11` and `#/2026-11-05` are all the branches in a month or on a day, which is a
 //!   branch whose name is empty.
 //! - `this-month` and `this-year`, in place of the month or year a route starts with (after
@@ -21,6 +22,16 @@
 //!   written, and stay of the time they are looked at. `#/this-week/main` and
 //!   `#/last-30-days/main` are likewise the 7 and 30 days to today, which are what the "last
 //!   week" and "last month" badges of a branch are of.
+//!
+//! Those are CI's own, but for `#/test/...` and `#/oncall`, which are each of a section of the
+//! site which claims what is under a name, as `Claim`, and says itself what is there.
+
+/// The names which CI's own pages are under, beside those which start with a digit, as years and
+/// dates do, and those of each `Window`.
+const SEARCH: &str = "search";
+const RUNS: &str = "runs";
+const THIS_MONTH: &str = "this-month";
+const THIS_YEAR: &str = "this-year";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Route {
@@ -28,12 +39,11 @@ pub enum Route {
     Year(Option<i32>),
     /// A branch over a year.
     Branch { year: i32, branch: String },
-    /// A test target, as Bazel names it.
-    Test { target: String },
+    /// What is under a name which a section of the site claims, and what is after it there,
+    /// which is the section's to read.
+    Section { name: String, rest: String },
     /// The commits which match what is searched for.
     Search { query: String },
-    /// Who is on-call, and who will be.
-    Oncall,
     /// A branch, over a month or on one of its days.
     Month { month: String, day: Option<String>, branch: String, runs: bool },
     /// A branch over some days to a day (`YYYY-MM-DD`), it included.
@@ -82,24 +92,62 @@ fn is_date(text: &str, len: usize) -> bool {
     if len == 7 { is_month(text) } else { is_day(text) }
 }
 
+/// What a section of the site claims of where the site is: all that is under a name, as
+/// `#/<name>`, or `#/<name>/...`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Claim {
+    pub name: &'static str,
+    /// Whether there is something after the name, which there then has to be, or nothing, which
+    /// there then cannot be.
+    pub rest: bool,
+}
+
+impl Claim {
+    /// Whether it can be claimed: a name, which is not one that CI's own pages are under, as
+    /// the parser has them. One which cannot be is not taken as claimed.
+    pub fn allowed(&self) -> bool {
+        let name = self.name;
+        let taken = [SEARCH, RUNS, THIS_MONTH, THIS_YEAR].contains(&name)
+            || Window::ALL.iter().any(|window| name == window.names().0 || name == window.names().1);
+        let named = name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        named && name.bytes().next().is_some_and(|b| b.is_ascii_lowercase()) && !taken
+    }
+
+    /// The link to what is under it, at what is after its name, if it has that there: none to
+    /// nothing after it, if there has to be something, nor to something, if there cannot be.
+    pub fn href(&self, rest: &str) -> Option<String> {
+        let rest = rest.trim_matches('/');
+        (self.rest != rest.is_empty()).then(|| Route::Section { name: self.name.into(), rest: rest.into() }.href())
+    }
+}
+
 impl Route {
     /// Where a fragment is, `today` (`YYYY-MM-DD`) being what `this-week`, `last-30-days`,
-    /// `this-month` and `this-year` are of.
+    /// `this-month` and `this-year` are of, if no section claims any of it.
     pub fn parse(hash: &str, today: &str) -> Route {
+        Route::parse_among(hash, today, &[])
+    }
+
+    /// As `parse`, with what sections of the site claim.
+    pub fn parse_among(hash: &str, today: &str, claims: &[Claim]) -> Route {
         let path = hash.trim_start_matches('#');
         let path = path.split_once('?').map_or(path, |(path, _)| path).trim_matches('/');
         let (first, rest) = path.split_once('/').unwrap_or((path, ""));
         let first = match first {
-            "this-month" => today.get(..7).unwrap_or(first),
-            "this-year" => today.get(..4).unwrap_or(first),
+            THIS_MONTH => today.get(..7).unwrap_or(first),
+            THIS_YEAR => today.get(..4).unwrap_or(first),
             _ => first,
         };
-        if first == "search" && rest.is_empty() {
+        if first == SEARCH && rest.is_empty() {
             let query = query(hash).into_iter().find(|(name, _)| name == "q").map(|(_, v)| v).unwrap_or_default();
             return Route::Search { query };
         }
-        if first == "oncall" && rest.is_empty() {
-            return Route::Oncall;
+        if let Some(claim) = claims.iter().find(|claim| claim.name == first && claim.allowed()) {
+            // What it does not have is nowhere, as what is not found is.
+            if claim.rest == rest.is_empty() {
+                return Route::Year(None);
+            }
+            return Route::Section { name: first.into(), rest: decode(rest, false) };
         }
         if rest.is_empty() {
             if is_date(first, 7) || is_date(first, 10) {
@@ -110,10 +158,8 @@ impl Route {
                     runs: false,
                 };
             }
-            return Route::Year(first.parse().ok().filter(|_| first.len() == 4));
-        }
-        if first == "test" {
-            return Route::Test { target: format!("//{rest}") };
+            let year = first.len() == 4 && first.bytes().all(|b| b.is_ascii_digit());
+            return Route::Year(first.parse().ok().filter(|_| year));
         }
         for window in Window::ALL {
             let (dated, of_today) = window.names();
@@ -129,7 +175,7 @@ impl Route {
             }
             return Route::Days { window, end: end.into(), branch: decode(branch, false) };
         }
-        if first == "runs" {
+        if first == RUNS {
             return match Route::parse(rest, today) {
                 Route::Month { month, day, branch, .. } => Route::Month { month, day, branch, runs: true },
                 _ => Route::Year(None),
@@ -152,13 +198,15 @@ impl Route {
             Route::Year(None) => "#/".into(),
             Route::Year(Some(year)) => format!("#/{year}"),
             Route::Branch { year, branch } => format!("#/{year}/{}", encode(branch, false)),
-            Route::Test { target } => format!("#/test/{}", target.trim_start_matches('/')),
-            Route::Search { query } => with_query("#/search", &[("q", query.clone())]),
-            Route::Oncall => "#/oncall".into(),
+            Route::Section { name, rest } if rest.is_empty() => format!("#/{name}"),
+            // As a path, but that `:` and `@` are as they are, which a fragment can have, and
+            // which the names of test targets do. Only they are encoded as these are.
+            Route::Section { name, rest } => format!("#/{name}/{}", encode(rest, false).replace("%3A", ":").replace("%40", "@")),
+            Route::Search { query } => with_query(&format!("#/{SEARCH}"), &[("q", query.clone())]),
             Route::Days { window, end, branch } => format!("#/{}/{end}/{}", window.names().0, encode(branch, false)),
             Route::Month { month, day, branch, runs } => format!(
                 "#/{}{}{}{}",
-                if *runs { "runs/" } else { "" },
+                if *runs { format!("{RUNS}/") } else { String::new() },
                 day.as_ref().unwrap_or(month),
                 if branch.is_empty() { "" } else { "/" },
                 encode(branch, false)
@@ -213,7 +261,9 @@ fn decode(text: &str, query: bool) -> String {
     while i < bytes.len() {
         match bytes[i] {
             b'+' if query => out.push(b' '),
-            b'%' if i + 3 <= bytes.len() => {
+            // Only what is two hex digits, and not what would otherwise be read as a number,
+            // as `+f` would.
+            b'%' if i + 3 <= bytes.len() && bytes[i + 1..i + 3].iter().all(u8::is_ascii_hexdigit) => {
                 match u8::from_str_radix(text.get(i + 1..i + 3).unwrap_or(""), 16) {
                     Ok(b) => {
                         out.push(b);
@@ -237,7 +287,7 @@ pub fn month_href(month: &str, day: Option<&str>, branch: &str) -> String {
 /// The link to the commits of a branch, with their runs, this month, which stays of this month
 /// as the date changes.
 pub fn this_month_runs_href(branch: &str) -> String {
-    format!("#/runs/this-month/{}", encode(branch, false))
+    format!("#/{RUNS}/{THIS_MONTH}/{}", encode(branch, false))
 }
 
 /// The link to the commits of a branch, with their runs, over a month or on a day.
@@ -250,6 +300,13 @@ mod tests {
     use super::*;
 
     const TODAY: &str = "2026-12-08";
+    const ONCALL: Claim = Claim { name: "oncall", rest: false };
+    const TEST: Claim = Claim { name: "test", rest: true };
+    const CLAIMS: [Claim; 2] = [ONCALL, TEST];
+
+    fn section(name: &str, rest: &str) -> Route {
+        Route::Section { name: name.into(), rest: rest.into() }
+    }
 
     fn month(month: &str, day: Option<&str>, branch: &str) -> Route {
         Route::Month { month: month.into(), day: day.map(Into::into), branch: branch.into(), runs: false }
@@ -289,19 +346,19 @@ mod tests {
         for route in [
             Route::Year(None),
             Route::Year(Some(2025)),
-            Route::Oncall,
+            section("oncall", ""),
             Route::Branch { year: 2026, branch: "release/v1.40".into() },
             month("2026-11", None, "main"),
             month("2026-11", None, "release/v1.40"),
             month("2026-11", Some("2026-11-05"), "release/v1.40"),
             runs("2026-11", None, "main"),
-            Route::Test { target: "//test/integration:multiplexed_upstream_integration_test".into() },
-            Route::Test { target: "//contrib/postgres_proxy/filters/network/test:postgres_integration_test".into() },
+            section("test", "test/integration:multiplexed_upstream_integration_test"),
+            section("test", "contrib/postgres_proxy/filters/network/test:postgres_integration_test"),
             runs("2026-11", Some("2026-11-05"), "release/v1.40"),
             week("2026-11-05", "release/v1.40"),
             days30("2026-11-05", "release/v1.40"),
         ] {
-            assert_eq!(Route::parse(&route.href(), TODAY), route);
+            assert_eq!(Route::parse_among(&route.href(), TODAY, &CLAIMS), route);
         }
     }
 
@@ -311,11 +368,79 @@ mod tests {
         assert_eq!(Route::parse("#", TODAY), Route::Year(None));
         assert_eq!(Route::parse("#/2026/", TODAY), Route::Year(Some(2026)));
         assert_eq!(Route::parse("#/nonsense", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#/-999", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#/+123", TODAY), Route::Year(None));
         assert_eq!(Route::parse("#/26-11/main", TODAY), Route::Year(None));
         assert_eq!(Route::parse("#/2026-1x/main", TODAY), Route::Year(None));
         assert_eq!(Route::parse("#/runs/2026/main", TODAY), Route::Year(None));
         assert_eq!(Route::parse("#/runs", TODAY), Route::Year(None));
         assert_eq!(Route::parse("#/oncall/main", TODAY), Route::Year(None));
+    }
+
+    #[test]
+    fn sections_have_what_they_claim() {
+        let parse = |hash: &str| Route::parse_among(hash, TODAY, &CLAIMS);
+        assert_eq!(parse("#/oncall"), section("oncall", ""));
+        assert_eq!(parse("#/oncall/"), section("oncall", ""));
+        assert_eq!(parse("#/oncall?view=calendar"), section("oncall", ""));
+        assert_eq!(parse("#/test/test/integration:some_test"), section("test", "test/integration:some_test"));
+        assert_eq!(parse("#/test/test/integration:some_test?x=1").href(), "#/test/test/integration:some_test");
+        assert_eq!(ONCALL.href("").as_deref(), Some("#/oncall"));
+        assert_eq!(TEST.href("a:b").as_deref(), Some("#/test/a:b"));
+        assert_eq!(TEST.href("@repo//a:b").as_deref(), Some("#/test/@repo//a:b"));
+        // Not to what they do not have, which would be nowhere.
+        assert_eq!(ONCALL.href("shifts"), None);
+        assert_eq!(TEST.href(""), None);
+        assert_eq!(TEST.href("/"), None);
+        // What is after the name is as it is, whatever is in it.
+        for rest in ["a:b?c", "a b:c%20d", "a:b#c", "@repo//a:b+c", "a/b:c&d=e"] {
+            let href = TEST.href(rest).unwrap();
+            assert!(!href.contains(['?', ' ']), "{href}");
+            assert_eq!(parse(&href), section("test", rest), "{href}");
+        }
+        assert_eq!(parse("#/test/a%3Ab"), section("test", "a:b"));
+        // What is not an escape is as it is.
+        assert_eq!(parse("#/test/a:b%+fc"), section("test", "a:b%+fc"));
+        assert_eq!(parse("#/test/a:b%4"), section("test", "a:b%4"));
+        // And elsewhere a path is encoded as it was.
+        assert_eq!(encode("a:b@c", false), "a%3Ab%40c");
+        // Not what they do not have, nor under where the commits and runs are.
+        assert_eq!(parse("#/oncall/main"), Route::Year(None));
+        assert_eq!(parse("#/test"), Route::Year(None));
+        assert_eq!(parse("#/runs/oncall"), Route::Year(None));
+        assert_eq!(parse("#/runs/test/a:b"), Route::Year(None));
+        // Nor is anything, which nothing claims.
+        assert_eq!(Route::parse("#/oncall", TODAY), Route::Year(None));
+        assert_eq!(Route::parse("#/test/a:b", TODAY), Route::Year(None));
+        // CI's own are as they were, whatever is claimed, and whether or not it can be.
+        let taken: Vec<Claim> = ["runs", "search", "week", "this-week", "this-month", "2026", "2026-11"]
+            .into_iter()
+            .flat_map(|name| [Claim { name, rest: true }, Claim { name, rest: false }])
+            .chain(CLAIMS)
+            .collect();
+        let parse = |hash: &str| Route::parse_among(hash, TODAY, &taken);
+        assert_eq!(parse("#/2026-11/main"), month("2026-11", None, "main"));
+        assert_eq!(parse("#/2026-11"), month("2026-11", None, ""));
+        assert_eq!(parse("#/2026/main"), Route::Branch { year: 2026, branch: "main".into() });
+        assert_eq!(parse("#/runs/2026-11/main"), runs("2026-11", None, "main"));
+        assert_eq!(parse("#/this-month/main"), month("2026-12", None, "main"));
+        assert_eq!(parse("#/week/2026-12-08/main"), week("2026-12-08", "main"));
+        assert_eq!(parse("#/this-week/main"), week(TODAY, "main"));
+        assert_eq!(parse("#/search?q=x"), Route::Search { query: "x".into() });
+        assert_eq!(parse("#/oncall"), section("oncall", ""));
+    }
+
+    #[test]
+    fn what_can_be_claimed() {
+        assert!(ONCALL.allowed() && TEST.allowed());
+        for name in ["", "search", "runs", "week", "30-days", "this-week", "last-30-days", "this-month", "this-year", "2026", "2026-11", "On-call", "a/b", "-x"] {
+            assert!(!Claim { name, rest: false }.allowed(), "{name}");
+        }
+        // Whatever each of the windows is under.
+        for window in Window::ALL {
+            let (dated, of_today) = window.names();
+            assert!(!Claim { name: dated, rest: true }.allowed() && !Claim { name: of_today, rest: true }.allowed());
+        }
     }
 
     #[test]
