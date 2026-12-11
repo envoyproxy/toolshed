@@ -6,7 +6,6 @@ mod dates;
 mod failures;
 mod flash;
 mod forge;
-mod junit;
 mod manifest;
 mod oncall;
 mod search;
@@ -18,7 +17,8 @@ pub use dates::*;
 pub use failures::*;
 pub use flash::*;
 pub use forge::*;
-pub use junit::*;
+// What the test results are, which is JUnit's, as it is still read by its name here.
+pub use crate::plugins::junit::*;
 pub use manifest::*;
 pub use oncall::*;
 pub use search::*;

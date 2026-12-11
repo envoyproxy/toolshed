@@ -1,6 +1,9 @@
 //! The test results of runs, as `ci/junit/index.py` in Envoy indexes them by month.
 
-use super::{Commit, Reason, fingerprint, string_or_number, words_match};
+#[cfg(target_arch = "wasm32")]
+pub mod app;
+
+use crate::model::{Commit, Reason, bad_runs, fingerprint, forge, string_or_number, week_of, words_match};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 
@@ -93,12 +96,12 @@ impl TestRun {
 
     /// The run on the forge, if its URL is one there.
     pub fn run_url(&self) -> Option<&str> {
-        super::forge().link(&self.url)
+        forge().link(&self.url)
     }
 
     /// The commit on the forge, from where the run's URL says it is, if that is on the forge.
     pub fn commit_url(&self) -> Option<String> {
-        super::forge().commit_of_run(self.run_url()?, &self.sha)
+        forge().commit_of_run(self.run_url()?, &self.sha)
     }
 
     /// Its commit's first seven characters, as some runs only have that much of it.
@@ -205,7 +208,7 @@ pub fn failed_without_tests(commit: &Commit, runs: &[TestRun]) -> Vec<String> {
         .keys()
         .filter(|workflow| commit.not_green(Some(workflow.as_str())))
         .filter(|workflow| {
-            let Some(bad) = super::bad_runs(commit, workflow).filter(|bad| !bad.is_empty()) else {
+            let Some(bad) = bad_runs(commit, workflow).filter(|bad| !bad.is_empty()) else {
                 return false;
             };
             bad.iter().all(|id| runs.iter().any(|r| &r.run_id == id && r.all_passed()))
@@ -229,7 +232,7 @@ pub fn with_tests(runs: &[&TestRun]) -> usize {
 pub fn failed_by_week(starts: &[String], runs: &[&TestRun], target: &str) -> Vec<u32> {
     let mut counts = vec![0u32; starts.len()];
     for (run, _) in occurrences(runs.iter().copied(), target) {
-        if let Some(week) = super::week_of(starts, &run.created_at) {
+        if let Some(week) = week_of(starts, &run.created_at) {
             counts[week] += 1;
         }
     }

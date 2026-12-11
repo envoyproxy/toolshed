@@ -4,9 +4,9 @@
 
 use super::fetch;
 use super::flash::{self, flash};
-use super::junit;
 use super::ui;
 use crate::model::{self, Columns, Had, Item, Known, List, Report, Source, VIEWED_KEY, Viewed, chosen, known};
+use crate::plugins::junit::app as junit;
 use crate::route;
 use leptos::prelude::*;
 use std::collections::BTreeSet;

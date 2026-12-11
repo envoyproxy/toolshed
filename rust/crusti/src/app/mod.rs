@@ -2,23 +2,23 @@
 
 mod days;
 mod failures;
-mod fetch;
-mod files;
+pub(crate) mod fetch;
+pub(crate) mod files;
 mod flash;
 mod live;
 mod month;
-mod junit;
 mod oncall;
-mod pages;
-mod plugin;
+pub(crate) mod pages;
+pub(crate) mod plugin;
 mod runs;
 mod search;
 mod source;
 mod tasks;
 mod theme;
-mod ui;
+pub(crate) mod ui;
 mod year;
 
+use crate::plugins::junit::app as junit;
 use crate::route::Route;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -47,7 +47,7 @@ fn current_route() -> Route {
 }
 
 /// Now, in UTC, as the reports are.
-fn today() -> String {
+pub(crate) fn today() -> String {
     String::from(js_sys::Date::new_0().to_iso_string())
 }
 
@@ -100,7 +100,7 @@ fn minute() -> String {
     expect_context::<Minute>().0.get()
 }
 
-fn this_year() -> i32 {
+pub(crate) fn this_year() -> i32 {
     today().get(..4).and_then(|year| year.parse().ok()).unwrap_or(2026)
 }
 
