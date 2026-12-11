@@ -10,7 +10,7 @@ use leptos::prelude::*;
 /// The rotation as a calendar, which is kept beside it, under the data.
 const CALENDAR: &str = "oncall/rotation.ics";
 
-/// Someone, by their login, linked to them on GitHub.
+/// Someone, by their login, linked to them on the forge.
 fn person(login: &str) -> AnyView {
     ui::person(login)
 }

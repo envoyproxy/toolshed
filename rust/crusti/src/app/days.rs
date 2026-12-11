@@ -20,7 +20,7 @@ pub fn days_page(window: Window, end: String, branch: String) -> AnyView {
             return ui::fetching(format!("the reports of {}", months.join(", ")));
         };
         let problems = ui::problems("reports", &reports.problems);
-        let Some(github) = reports.found().last().map(|(_, report)| report.github()) else {
+        let Some(links) = reports.found().last().map(|(_, report)| report.links()) else {
             ui::no_headline();
             return view! { {header} {problems} <p class="note">"There are no reports of these days."</p> }.into_any();
         };
@@ -38,7 +38,7 @@ pub fn days_page(window: Window, end: String, branch: String) -> AnyView {
             {problems}
             {headline}
             {strip}
-            {runs_table(&github, &span.history, &span.failures, &months, None, &branch)}
+            {runs_table(&links, &span.history, &span.failures, &months, None, &branch)}
         }
         .into_any()
     })

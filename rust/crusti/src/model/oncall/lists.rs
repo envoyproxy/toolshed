@@ -442,7 +442,7 @@ impl List {
             if repeats.iter().any(repeated) { (Status::Overdue, REPEATED) } else { (Status::Soon, ONCE) }
         };
         let item = |((report, commit), failed): (&(&Report, &Commit), &Vec<FailedTest>)| {
-            let github = report.github();
+            let links = report.links();
             let failures = report.branches.get(branch).map(|b| b.failures.as_slice()).unwrap_or_default();
             // Each workflow which was not green, under a heading of each of its jobs which
             // failed, or of itself if they are not known, linked to the run it is of; and under
@@ -471,7 +471,7 @@ impl List {
                     _ if worst == "stuck" => commit.latest(workflow).and_then(|latest| latest.run_id),
                     _ => commit.worst_run(workflow).or_else(|| failure.map(|f| f.run_id.clone())),
                 };
-                let href = run_id.as_deref().and_then(|id| github.run(id));
+                let href = run_id.as_deref().and_then(|id| links.run(id));
                 let of_run = |test: &&FailedTest| test.workflow == workflow && run_id.as_deref() == Some(test.run.as_str());
                 let labels: Vec<Option<&String>> = if jobs.is_empty() { vec![None] } else { jobs.iter().map(Some).collect() };
                 for (n, label) in labels.into_iter().enumerate() {
@@ -495,7 +495,7 @@ impl List {
                 let text = if test.job.is_empty() { test.workflow.clone() } else { format!("{}: {}", test.workflow, test.job) };
                 let (tests, more) = named(group, &of_commits, !test.job.is_empty());
                 let failed = how(&test.workflow, Some(test.job.as_str()).filter(|job| !job.is_empty()), Some(&test.run), &commit.sha);
-                notes.push(Note { tests, more, failed: Some(failed), ..Note::linked(text, github.run(&test.run)) });
+                notes.push(Note { tests, more, failed: Some(failed), ..Note::linked(text, links.run(&test.run)) });
             }
             // As many as failed of each run, as its summary has it, as only so many are listed:
             // those not, under its heading, if it has one, and else under one of their own.
@@ -503,7 +503,7 @@ impl List {
                 // Of each job, as the summary counts them.
                 let listed = run.failed.iter().map(|failure| (failure.job.as_str(), failure.target.as_str())).collect::<BTreeSet<_>>().len();
                 let Some(unlisted) = run.tests.as_ref().map(|tests| (tests.failed as usize).saturating_sub(listed)).filter(|n| *n > 0) else { continue };
-                let href = github.run(&run.run_id);
+                let href = links.run(&run.run_id);
                 let mut of_run = notes.iter_mut().filter(|note| note.href.is_some() && note.href == href);
                 match (of_run.next(), of_run.next()) {
                     (Some(heading), None) => heading.more += unlisted,
@@ -525,7 +525,7 @@ impl List {
                 repeats.iter().find(of).map_or((Status::Soon, ONCE), |repeat| how(&repeat.workflow, None, None, &commit.sha))
             };
             Item {
-                href: Some(github.commit(&commit.sha)),
+                href: Some(links.commit(&commit.sha)),
                 sha: Some(commit.sha.clone()),
                 failed: Some(worst.unwrap_or_else(otherwise)),
                 title: titled(&commit.title, commit.short()),

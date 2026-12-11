@@ -5,7 +5,7 @@ use super::fetch;
 use super::flash::{self, flash};
 use super::tests::failed_tests;
 use super::ui::{self, PAGE};
-use crate::model::{self, Commit, Failure, GitHub, TestFailure, TestRun, when};
+use crate::model::{self, Commit, Failure, Links, TestFailure, TestRun, when};
 use crate::route;
 use leptos::prelude::*;
 use std::sync::Arc;
@@ -93,15 +93,15 @@ fn test_cell(commit: &Commit, runs: &[TestRun]) -> AnyView {
 }
 
 /// A square of each workflow, coloured by how its latest run went and linked to it.
-fn dots(github: &GitHub, commit: &Commit, workflows: &[String], failures: &[Failure]) -> impl IntoView + use<> {
-    let checks = github.checks(&commit.sha);
+fn dots(links: &Links, commit: &Commit, workflows: &[String], failures: &[Failure]) -> impl IntoView + use<> {
+    let checks = links.checks(&commit.sha);
     workflows
         .iter()
         .map(|workflow| match commit.latest(workflow) {
             Some(latest) => {
                 let again = if latest.runs > 1 { format!(", of {} runs", latest.runs) } else { String::new() };
                 let title = format!("{workflow}: {}{again}", latest.outcome);
-                let href = commit.run_of(workflow, failures).and_then(|id| github.run(&id)).unwrap_or_else(|| checks.clone());
+                let href = commit.run_of(workflow, failures).and_then(|id| links.run(&id)).unwrap_or_else(|| checks.clone());
                 view! { <a class=outcome_class(&latest.outcome) href=href title=title></a> }.into_any()
             }
             None => view! { <span class="run none" title=format!("{workflow}: did not run")></span> }.into_any(),
@@ -111,8 +111,8 @@ fn dots(github: &GitHub, commit: &Commit, workflows: &[String], failures: &[Fail
 
 /// Each workflow which was not green, linked to the run which failed, with the jobs which did,
 /// or as it concluded.
-fn not_green(github: &GitHub, commit: &Commit, workflows: &[String], failures: &[Failure]) -> impl IntoView + use<> {
-    let checks = github.checks(&commit.sha);
+fn not_green(links: &Links, commit: &Commit, workflows: &[String], failures: &[Failure]) -> impl IntoView + use<> {
+    let checks = links.checks(&commit.sha);
     workflows
         .iter()
         .filter(|w| commit.not_green(Some(w.as_str())))
@@ -121,10 +121,10 @@ fn not_green(github: &GitHub, commit: &Commit, workflows: &[String], failures: &
                 let jobs = model::job_labels(failure);
                 view! {
                     <div>
-                        <a href=github
+                        <a href=links
                             .run(&failure.run_id)
-                            .or_else(|| github.run(&commit.worst_run(workflow)?))
-                            .unwrap_or_else(|| github.checks(&commit.sha))>
+                            .or_else(|| links.run(&commit.worst_run(workflow)?))
+                            .unwrap_or_else(|| links.checks(&commit.sha))>
                             {workflow.clone()}
                         </a>
                         {(!jobs.is_empty()).then(|| view! { <span class="jobs">{jobs.join(", ")}</span> })}
@@ -152,7 +152,7 @@ fn not_green(github: &GitHub, commit: &Commit, workflows: &[String], failures: &
 }
 
 /// The commits, of `months`, whose tests are looked for in those and the month after.
-pub fn runs_table(github: &GitHub, history: &[Commit], failures: &[Failure], months: &[String], day: Option<&str>, branch: &str) -> AnyView {
+pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], months: &[String], day: Option<&str>, branch: &str) -> AnyView {
     let commits = model::commits_on(history, day);
     if commits.is_empty() {
         // Noted even when there are none, so the first to come flashes.
@@ -207,7 +207,7 @@ pub fn runs_table(github: &GitHub, history: &[Commit], failures: &[Failure], mon
         </div>
     };
 
-    let github = github.clone();
+    let links = links.clone();
     let listed = move || {
         // Whether each row changed with new data, of all the commits, whichever are shown, and
         // once the tests have loaded.
@@ -246,10 +246,10 @@ pub fn runs_table(github: &GitHub, history: &[Commit], failures: &[Failure], mon
                 view! {
                     <tr use:flash=changed.as_ref().is_some_and(|changed| changed.contains(&commit.sha))>
                         <td class="muted">{when(&commit.date)}</td>
-                        <td>{ui::sha_link(github.commit(&commit.sha), &short)}</td>
+                        <td>{ui::sha_link(links.commit(&commit.sha), &short)}</td>
                         <td class="title" title=commit.title.clone()>{commit.title.clone()}</td>
-                        <td class="dots">{dots(&github, commit, &shown_workflows, &failures)}</td>
-                        <td class="not-green">{not_green(&github, commit, &shown_workflows, &failures)}</td>
+                        <td class="dots">{dots(&links, commit, &shown_workflows, &failures)}</td>
+                        <td class="not-green">{not_green(&links, commit, &shown_workflows, &failures)}</td>
                         <td class="tests">{tested}</td>
                         <td class="artifacts">{artifacts}</td>
                     </tr>
