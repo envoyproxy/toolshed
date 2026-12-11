@@ -1,0 +1,210 @@
+//! Renders what plugins ask to be shown: a `View`, with the site's own components.
+
+use super::ui;
+use crate::chart::{self, Point};
+use crate::view::{Cell, Fold, Icon, Link, LinkLook, Node, Table, TableLook, Tone, View, safe_href};
+use leptos::prelude::*;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+
+/// Draws a widget from the arguments its `Node::Widget` carries.
+pub type Draw = fn(&serde_json::Value) -> AnyView;
+
+thread_local! {
+    /// The keys of the folds that are open on this page.
+    static OPEN: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+    /// Whether a fold sync is already scheduled for this draw.
+    static SYNCING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Counts the folds drawn without a key, to give each a key of its own.
+    static UNKEYED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The widgets plugins draw themselves, by name.
+    static WIDGETS: RefCell<HashMap<&'static str, Draw>> = RefCell::new(HashMap::new());
+}
+
+/// Registers a widget. `plugin::register` calls this for each one a plugin lists, after
+/// checking that its name starts with the plugin's. Panics if the name is taken.
+pub fn widget(name: &'static str, draw: Draw) {
+    WIDGETS.with_borrow_mut(|widgets| assert!(widgets.insert(name, draw).is_none(), "{name} is a widget already"));
+}
+
+/// Forgets which folds were open. Called when the page is left.
+pub fn left_page() {
+    OPEN.with_borrow_mut(BTreeSet::clear);
+}
+
+pub fn view(view: View) -> AnyView {
+    view.into_iter().map(node).collect_view().into_any()
+}
+
+/// Renders what `of` returns, and asks it again when what it read changes. A node is drawn
+/// again only when the node at its place in the view changes. The rest keep their state: a
+/// widget is not started again, and a flash is not cut short.
+pub fn live(of: impl Fn() -> View + Send + Sync + 'static) -> impl IntoView {
+    each(Memo::new(move |_| of()))
+}
+
+/// Renders a view that changes. Each place in the view is drawn on its own, and is kept when
+/// places are added or removed after it.
+pub fn each(all: Memo<View>) -> impl IntoView {
+    let count = Memo::new(move |_| all.with(Vec::len));
+    view! {
+        <For
+            each=move || 0..count.get()
+            key=|at| *at
+            children=move |at| {
+                let one = Memo::new(move |_| all.with(|all| all.get(at).cloned()));
+                move || one.get().map(node)
+            }
+        />
+    }
+}
+
+/// Opens and closes the folds on the page to match what is remembered of them. Leptos does
+/// not render the `open` attribute, because the user changes it too. Leptos reuses an element
+/// for another fold, and would then not know that the user had opened it.
+fn sync_folds() {
+    use wasm_bindgen::JsCast;
+    let Ok(folds) = document().query_selector_all("details[data-fold]") else { return };
+    for at in 0..folds.length() {
+        let Some(fold) = folds.item(at).and_then(|fold| fold.dyn_into::<web_sys::Element>().ok()) else { continue };
+        let open = fold.get_attribute("data-fold").is_some_and(|key| OPEN.with_borrow(|open| open.contains(&key)));
+        if open != fold.has_attribute("open") {
+            let _ = if open { fold.set_attribute("open", "") } else { fold.remove_attribute("open") };
+        }
+    }
+}
+
+fn icon(icon: Icon) -> impl IntoView {
+    let paths = icon.paths.into_iter().map(|d| view! { <path fill="currentColor" d=d></path> }).collect_view();
+    view! {
+        <span class="icon">
+            <svg viewBox=icon.view_box width=icon.width.to_string() height=icon.height.to_string() aria-hidden="true">{paths}</svg>
+        </span>
+    }
+}
+
+fn link(link: Link) -> AnyView {
+    // The core does not link there. A pill is only a link, so nothing is drawn for it. Other
+    // links are drawn as their text.
+    if link.href.as_ref().is_some_and(|href| !safe_href(href)) {
+        return if link.look == LinkLook::Pill { ().into_any() } else { link.text.into_any() };
+    }
+    let class = (link.look == LinkLook::Pill).then_some("log");
+    let text = if link.look == LinkLook::Code { view! { <code>{link.text}</code> }.into_any() } else { link.text.into_any() };
+    view! { <a class=class href=link.href title=link.title>{link.icon.map(icon)}{text}</a> }.into_any()
+}
+
+/// The points, without any link that could run script.
+fn safe(points: Vec<Point>) -> Vec<Point> {
+    points.into_iter().map(|point| Point { href: point.href.filter(|href| safe_href(href)), ..point }).collect()
+}
+
+fn tone(base: &'static str, tone: Tone) -> String {
+    match tone {
+        Tone::Plain => base.to_string(),
+        Tone::Failed => format!("{base} failed").trim_start().to_string(),
+        Tone::Problem => format!("{base} problem").trim_start().to_string(),
+    }
+}
+
+fn cell(cell: Cell) -> AnyView {
+    match cell {
+        Cell::Of(of) => view! { <td>{view(of)}</td> }.into_any(),
+        Cell::Name(name) => view! { <th>{name}</th> }.into_any(),
+        Cell::Muted(text) => view! { <td class="muted">{text}</td> }.into_any(),
+        Cell::Count { text, shade: None, .. } => view! { <td class="count">{text}</td> }.into_any(),
+        Cell::Count { text, shade: Some(shade), value, most } => ui::shaded(shade, text, value, most).into_any(),
+    }
+}
+
+fn table(table: Table) -> AnyView {
+    let class = match table.look {
+        TableLook::Plain => "list",
+        TableLook::Trends => "list trends",
+        TableLook::Events => "list occurrences",
+    };
+    let head = table.head.into_iter().map(|head| view! { <th class=head.number.then_some("num")>{head.text}</th> }).collect_view();
+    let rows = table.rows.into_iter().map(|row| view! { <tr>{row.into_iter().map(cell).collect_view()}</tr> }).collect_view();
+    view! {
+        <table class=class>
+            <thead><tr>{head}</tr></thead>
+            <tbody>{rows}</tbody>
+        </table>
+    }
+    .into_any()
+}
+
+fn fold(fold: Fold) -> AnyView {
+    // A fold without a key gets one that no other draw has, so it starts closed even when
+    // Leptos reuses an open element for it. It starts with a space, which no plugin's key does.
+    let key = fold.key.unwrap_or_else(|| format!(" {}", UNKEYED.replace(UNKEYED.get() + 1)));
+    // Sync once, after everything in this draw is on the page.
+    if !SYNCING.replace(true) {
+        wasm_bindgen_futures::spawn_local(async {
+            SYNCING.set(false);
+            sync_folds();
+        });
+    }
+    let named = key.clone();
+    let key = Some(key);
+    let toggled = move |event: leptos::ev::Event| {
+        use wasm_bindgen::JsCast;
+        let now = event.target().and_then(|target| target.dyn_into::<web_sys::Element>().ok()).is_some_and(|details| details.has_attribute("open"));
+        if let Some(key) = &key {
+            OPEN.with_borrow_mut(|open| if now { open.insert(key.clone()); } else { open.remove(key); });
+        }
+    };
+    let items = fold
+        .items
+        .into_iter()
+        .map(|item| {
+            let lines = item.lines.into_iter().map(|line| view! { <div class="muted">{line}</div> }).collect_view();
+            view! {
+                <li>
+                    <div class="failed-test">{view(item.head)}</div>
+                    {lines}
+                    {item.message.map(|message| view! { <div class="message">{message}</div> })}
+                </li>
+            }
+        })
+        .collect_view();
+    let more = fold.more.map(|more| view! { <li class="muted">{more}</li> });
+    view! {
+        <details class="failed-tests" data-fold=named on:toggle=toggled>
+            <summary class=(fold.tone == Tone::Failed).then_some("tests-failed")>{fold.summary}</summary>
+            <ul class="tests">{items}{more}</ul>
+        </details>
+    }
+    .into_any()
+}
+
+fn node(node: Node) -> AnyView {
+    match node {
+        Node::Text(text) => text.into_any(),
+        Node::Muted(text) => view! { <span class="muted">{text}</span> }.into_any(),
+        Node::Tag { text, title } => view! { <span class="tag" title=title>{text}</span> }.into_any(),
+        Node::Message(message) => view! { <div class="message">{message}</div> }.into_any(),
+        Node::Link(of) => link(of),
+        Node::Commit { href, sha } if !href.is_empty() && safe_href(&href) => ui::sha_link(href, &sha).into_any(),
+        Node::Commit { sha, .. } => sha.chars().take(10).collect::<String>().into_any(),
+        Node::Run { href } if !href.is_empty() && safe_href(&href) => ui::run_link(href).into_any(),
+        Node::Run { .. } => ().into_any(),
+        Node::Title { text, code: true } => view! { <h1 class="target"><code>{text}</code></h1> }.into_any(),
+        Node::Title { text, code: false } => view! { <h1>{text}</h1> }.into_any(),
+        Node::Heading { text, tone: of } => {
+            let class = tone("", of);
+            view! { <h2 class=(!class.is_empty()).then_some(class)>{text}</h2> }.into_any()
+        }
+        Node::Note { text, tone: of } => view! { <p class=tone("note", of)>{text}</p> }.into_any(),
+        Node::Fetching(what) => ui::fetching(what),
+        Node::Table(of) => table(of),
+        Node::Bars { name, points, most } => ui::svg("spark", chart::bars(&name, &safe(points), most)).into_any(),
+        Node::Columns { name, points, labels } => ui::svg("chart", chart::columns(&name, &safe(points), &labels)).into_any(),
+        Node::Fold(of) => fold(of),
+        Node::Widget { name, args } => match WIDGETS.with_borrow(|widgets| widgets.get(name.as_str()).copied()) {
+            // Untracked, so a signal the widget reads while it starts does not draw it again.
+            Some(draw) => untrack(|| draw(&args)),
+            None => view! { <p class="note problem">{format!("There is no widget named {name}.")}</p> }.into_any(),
+        },
+    }
+}

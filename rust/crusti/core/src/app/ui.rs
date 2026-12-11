@@ -14,14 +14,7 @@ use wasm_bindgen::closure::Closure;
 /// A magnifying glass, for the search box.
 const LENS: &str = r#"<svg viewBox="0 0 16 16" width="14" height="14"><circle cx="6.5" cy="6.5" r="4.75" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 10l4.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>"#;
 
-/// How many of a list are shown at first, and how many more each time more are asked for.
-/// How a count or rate is shaded: as what passed, failed or was cancelled.
-#[derive(Clone, Copy)]
-pub enum Shade {
-    Passed,
-    Failed,
-    Cancelled,
-}
+pub use crate::view::Shade;
 
 /// A count or rate, shaded as deep as it is of the most in its column, unless it is none.
 pub fn shaded(shade: Shade, text: String, value: f64, max: f64) -> impl IntoView + use<> {
@@ -35,6 +28,7 @@ pub fn shaded(shade: Shade, text: String, value: f64, max: f64) -> impl IntoView
     view! { <td class=class style=style>{text}</td> }
 }
 
+/// How many of a list are shown at first, and how many more each time more are asked for.
 pub const PAGE: usize = 25;
 
 /// A chart, put in the page as it is.
@@ -50,9 +44,9 @@ pub const ISSUE_ICON: &str = r#"<svg viewBox="0 0 16 16" width="14" height="14" 
 
 pub const PLAY_ICON: &str = r#"<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm4.879-2.773 4.264 2.559a.25.25 0 0 1 0 .428l-4.264 2.559A.25.25 0 0 1 6 10.559V5.442a.25.25 0 0 1 .379-.215Z"/></svg>"#;
 
-/// An icon, before what it marks: one of those above, the mark of the forge, or what a plugin
-/// has as one. It is put in the page as it is, and not escaped, so it is never to be made of
-/// what is read.
+/// An icon, before what it marks: one of those above, or the mark of the forge. It is put in
+/// the page as it is, and not escaped, so it must never be made from data. A plugin's icon is
+/// a `view::Icon`, which `render` builds.
 pub fn icon(svg: &'static str) -> impl IntoView + use<> {
     view! { <span class="icon" inner_html=svg></span> }
 }

@@ -9,8 +9,3 @@ publish = false
 crusti.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-leptos.workspace = true
-wasm-bindgen.workspace = true
-web-sys.workspace = true

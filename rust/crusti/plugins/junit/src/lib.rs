@@ -2,9 +2,11 @@
 
 #[cfg(target_arch = "wasm32")]
 pub mod app;
+pub mod views;
 
 use crusti::model::{Commit, Files, Kind, Named, Reason, bad_runs, fingerprint, forge, string_or_number, week_of, words_match};
 use crusti::slot::{self, Slot};
+use crusti::view::Icon;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 
@@ -15,18 +17,15 @@ pub const FILES: Files = Files { at: "junit/months/", named: Named::Each };
 /// Every kind the plugin keeps as files, with where. The plugin registers exactly these.
 pub const KEPT: [(Kind, Files); 1] = [(TESTS, FILES)];
 
-/// A slot, for whoever knows where logs are: what the link to a log is marked with, an icon,
-/// if the log is somewhere that it knows. The icon is an SVG, which is put in the page as it
-/// is, and not escaped: so it is to be one which is written with what fills this, and never
-/// made of the log, or of anything else which is read. Nothing holds whoever fills this to
-/// that but this.
-pub struct LogMark(pub fn(&str) -> Option<&'static str>);
+/// A slot for whoever knows where logs are kept. It is given the link to a log, and returns
+/// the icon to mark that link with, if it knows the place.
+pub struct LogMark(pub fn(&str) -> Option<Icon>);
 
 impl Slot for LogMark {}
 
 /// What the link to a log is marked with, by the first of whatever fills `LogMark` to know
 /// where it is, if any does.
-pub fn log_mark(log: &str) -> Option<&'static str> {
+pub fn log_mark(log: &str) -> Option<Icon> {
     slot::first(|mark: &LogMark| (mark.0)(log))
 }
 

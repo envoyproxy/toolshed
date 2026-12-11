@@ -9,6 +9,7 @@ use crusti::model::{self, is_month, month_step, period_name, short_day};
 use crate as own;
 use crate::{Rotation, Shift, Turn};
 use crusti::route::{self, Claim};
+use crusti::view::Node;
 use leptos::prelude::*;
 
 pub mod tasks;
@@ -199,6 +200,9 @@ fn shifts(rotation: &Rotation, shown: RwSignal<usize>, today: &str) -> AnyView {
 /// Where it is: `#/oncall`, with nothing after it.
 pub const CLAIM: Claim = Claim { name: "oncall", rest: false };
 
+/// The widget that is its page. On-call still draws its page itself.
+const PAGE: &str = "oncall/page";
+
 /// The link to it.
 pub fn href() -> String {
     CLAIM.href("").unwrap_or_default()
@@ -227,6 +231,7 @@ pub fn plugin() -> Plugin {
             tasks::provide_viewed();
             tasks::provide_failing();
         },
+        widgets: &[(PAGE, |_| oncall_page())],
         section: Some(section()),
         period: None,
         year: None,
@@ -289,7 +294,7 @@ fn badge() -> impl IntoView {
 fn section() -> Section {
     Section {
         claim: CLAIM,
-        page: |_| oncall_page(),
+        page: |_| vec![Node::Widget { name: PAGE.into(), args: serde_json::Value::Null }],
         crumbs: |_| vec![("on-call".into(), None)],
         header: Some(|| badge().into_any()),
     }
@@ -297,8 +302,6 @@ fn section() -> Section {
 
 pub fn oncall_page() -> AnyView {
     let shown = RwSignal::new(ui::PAGE);
-    // Which of the tests which failed are unfolded, while the page is.
-    let opened = RwSignal::new(std::collections::BTreeSet::new());
     // Which pull requests' changes have been looked at, as the site has it.
     let viewed = tasks::viewed_here();
     // Who is on-call, then what they have to do, or the rotation, as a calendar or a list.
@@ -355,7 +358,7 @@ pub fn oncall_page() -> AnyView {
         let asked = query.iter().find(|(name, _)| name == "list").map(|(_, list)| list.clone());
         view! {
             <nav class="views oncall">{views}</nav>
-            {(showing == Showing::Tasks).then(|| tasks::tasks(asked, shown, viewed, opened))}
+            {(showing == Showing::Tasks).then(|| tasks::tasks(asked, shown, viewed))}
             {of_rotation}
         }
     };

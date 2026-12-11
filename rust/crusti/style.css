@@ -222,7 +222,6 @@ h1.target code { font-size: 0.8em; overflow-wrap: anywhere; }
 .occurrences td { border-bottom: 1px solid var(--line); }
 /* The links of a run keep their width, and its cases and message wrap. */
 .occurrences td:has(> a.to-run), .occurrences td:has(> a.sha) { width: 1%; white-space: nowrap; }
-.occurrences td.cases { overflow-wrap: anywhere; }
 .occurrences td:nth-child(-n+2) { white-space: nowrap; }
 .spark.wide svg { height: 60px; }
 .not-green div { min-width: 14em; }
