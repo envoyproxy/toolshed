@@ -5,7 +5,7 @@ use super::window;
 use leptos::prelude::*;
 
 /// Where what was chosen is kept.
-const KEY: &str = "ci-theme";
+pub const KEY: &str = "ci-theme";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Theme {
