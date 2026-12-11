@@ -40,6 +40,24 @@ impl Tally {
             None => format!("{what}: CI did not run"),
         }
     }
+
+    /// The same for a day (`YYYY-MM-DD`), as of `today`. A day with no CI is still to come if
+    /// it is after today, and has had none yet if it is today.
+    pub fn describe_day(tally: Option<Tally>, what: &str, date: &str, today: &str) -> String {
+        match tally.filter(|t| t.with_ci > 0) {
+            None if date > today => format!("{what}: still to come"),
+            tally => Tally::describe_so_far(tally, what, date == today),
+        }
+    }
+
+    /// The same for a day, week or month that is not over yet, if `now`: one with no CI has
+    /// had none yet.
+    pub fn describe_so_far(tally: Option<Tally>, what: &str, now: bool) -> String {
+        match tally.filter(|t| t.with_ci > 0) {
+            None if now => format!("{what}: no CI yet"),
+            tally => Tally::describe(tally, what),
+        }
+    }
 }
 
 impl Add for Tally {
@@ -346,6 +364,14 @@ mod tests {
         // A report which says more were not green than CI ran on has none that passed.
         assert_eq!(Tally { with_ci: 1, not_green: 2 }.rate(), Some(0.0));
         assert_eq!(Tally::describe(None, "2026-11-05"), "2026-11-05: CI did not run");
+        let day = |date: &str| Tally::describe_day(None, date, date, "2026-11-05");
+        assert_eq!(day("2026-11-04"), "2026-11-04: CI did not run");
+        assert_eq!(day("2026-11-05"), "2026-11-05: no CI yet");
+        assert_eq!(day("2026-11-06"), "2026-11-06: still to come");
+        assert_eq!(Tally::describe_so_far(None, "Nov", true), "Nov: no CI yet");
+        assert_eq!(Tally::describe_so_far(None, "Nov", false), "Nov: CI did not run");
+        let ran = Some(Tally { with_ci: 4, not_green: 1 });
+        assert_eq!(Tally::describe_day(ran, "d", "2026-11-06", "2026-11-05"), Tally::describe(ran, "d"));
         assert_eq!(
             Tally::describe(Some(Tally { with_ci: 4, not_green: 1 }), "Nov"),
             "Nov: 75.0%, CI ran on 4 commits, 1 had a failed or cancelled workflow"

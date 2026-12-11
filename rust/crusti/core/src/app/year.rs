@@ -88,7 +88,7 @@ pub fn year_page(year: i32) -> AnyView {
         view! {
             {ui::year_tabs(year, &rows, None)}
             {ui::problems("reports", &reports.problems)}
-            {ui::by_week(&weeks, "")}
+            {ui::by_week(&weeks, "", year, rows.iter().fold(model::Tally::default(), |all, row| all + row.total).rate())}
             <h2>"By branch and month"</h2>
             <p class="note">
                 "How many of the commits that CI ran on fully passed, by branch and month. "
@@ -216,7 +216,7 @@ pub fn branch_year_page(year: i32, branch: String) -> AnyView {
             {ui::problems("reports", &reports.problems)}
             {ui::headline(row.total, false)}
             <div class="days">{month_strip(&keys, row)}</div>
-            {ui::by_week(&weeks, &branch)}
+            {ui::by_week(&weeks, &branch, year, row.total.rate())}
             <h2>"Workflows"</h2>
             <p class="note">
                 "How many runs of each workflow failed or were cancelled, over the year and by week. "
@@ -249,13 +249,16 @@ pub fn branch_year_page(year: i32, branch: String) -> AnyView {
 
 /// The months of a branch, to go to, coloured as the days are.
 fn month_strip(keys: &[String], row: &model::YearRow) -> impl IntoView + use<> {
+    let today = super::day();
     keys.iter()
         .zip(&row.months)
         .map(|(key, tally)| {
             let rate = tally.and_then(|t| t.rate());
-            let title = model::Tally::describe(*tally, key);
-            // As its title says, as it shows the month, and its rate only by its colour.
-            let changed = flash::value(&flash::on_page(&format!("strip {key}")), &title);
+            // This month is not over yet.
+            let title = model::Tally::describe_so_far(*tally, key, today.get(..7) == Some(key.as_str()));
+            // It flashes when how the month went changes, which it shows only by its colour.
+            // Not when the title changes because it is another month.
+            let changed = flash::value(&flash::on_page(&format!("strip {key}")), &model::Tally::describe(*tally, key));
             match tally {
                 Some(_) => view! {
                     <a class=format!("day month {}", rate_class(rate)) href=month_href(key, None, &row.branch) title=title use:flash=changed>

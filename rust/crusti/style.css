@@ -163,6 +163,17 @@ thead th { color: var(--muted); font-weight: 500; font-size: 0.9em; text-align: 
 .line path { fill: none; stroke: var(--ok); stroke-width: 2; stroke-linejoin: round; }
 .line circle { fill: var(--ok); stroke: var(--page); stroke-width: 1.5; }
 svg .grid { stroke: var(--line); stroke-width: 1; }
+/* The rates a line is compared with. Each is faint, coloured by its rate, and has its own dashes and name. */
+svg .compare line { stroke: var(--muted); stroke-width: 1.5; stroke-opacity: 0.7; }
+svg .compare text { fill: var(--muted); font-size: 11px; }
+svg .compare line.key { stroke-width: 2; stroke-opacity: 1; }
+svg .compare-week line { stroke-dasharray: 6 4; }
+svg .compare-days30 line { stroke-dasharray: 2 3; }
+svg .compare-own line { stroke-dasharray: 12 3 2 3; }
+svg .compare.rate-100 line { stroke: var(--ok); }
+svg .compare.rate-90 line { stroke: var(--hue-4); }
+svg .compare.rate-80 line { stroke: var(--hue-2); }
+svg .compare.rate-0 line { stroke: var(--bad); }
 svg .axis { fill: var(--muted); font-size: 11px; }
 svg .hit { fill: transparent; }
 svg .hit:hover { fill: var(--line); fill-opacity: 0.5; }
