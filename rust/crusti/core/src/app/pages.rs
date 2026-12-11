@@ -20,9 +20,9 @@ pub struct Section {
     pub page: fn(&str) -> View,
     /// The steps to it.
     pub crumbs: fn(&str) -> Vec<Crumb>,
-    /// What it has in the header of every page. The plugin still draws this itself: it is
-    /// not a `View` yet, and moves with on-call.
-    pub header: Option<fn() -> AnyView>,
+    /// What it has in the header of every page. It is asked again when what the plugin read
+    /// changes.
+    pub header: Option<fn() -> View>,
 }
 
 thread_local! {
@@ -63,6 +63,12 @@ pub fn crumbs(name: &str, rest: &str) -> Vec<Crumb> {
 
 /// What the sections have in the header of every page, in the order they were registered.
 pub fn header() -> impl IntoView {
-    let items: Vec<fn() -> AnyView> = SECTIONS.with_borrow(|sections| sections.iter().filter_map(|section| section.header).collect());
-    items.into_iter().map(|item| item()).collect_view()
+    let sections: Vec<Section> = SECTIONS.with_borrow(Clone::clone);
+    // Each section's header has its own element, named for the section. The element is empty
+    // until the section has something to show.
+    sections
+        .into_iter()
+        .filter_map(|section| Some((section.claim.name, section.header?)))
+        .map(|(name, header)| view! { <div class=format!("badges {name}")>{super::render::live(header)}</div> })
+        .collect_view()
 }

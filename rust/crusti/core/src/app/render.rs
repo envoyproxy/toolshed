@@ -2,7 +2,8 @@
 
 use super::ui;
 use crate::chart::{self, Point};
-use crate::view::{Cell, Fold, Icon, Link, LinkLook, Node, Table, TableLook, Tone, View, safe_href};
+use super::flash::{self, flash};
+use crate::view::{Cell, Fold, Icon, Link, LinkLook, Node, State, Status, Tab, Table, TableLook, Tone, View, data_href, safe_href};
 use leptos::prelude::*;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -17,6 +18,8 @@ thread_local! {
     static SYNCING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Counts the folds drawn without a key, to give each a key of its own.
     static UNKEYED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// How many rows of each paged table are shown on this page, by its key.
+    static SHOWN: RefCell<HashMap<String, ArcRwSignal<usize>>> = RefCell::new(HashMap::new());
     /// The widgets plugins draw themselves, by name.
     static WIDGETS: RefCell<HashMap<&'static str, Draw>> = RefCell::new(HashMap::new());
 }
@@ -27,9 +30,16 @@ pub fn widget(name: &'static str, draw: Draw) {
     WIDGETS.with_borrow_mut(|widgets| assert!(widgets.insert(name, draw).is_none(), "{name} is a widget already"));
 }
 
-/// Forgets which folds were open. Called when the page is left.
+/// Forgets which folds were open and how many rows were shown. Called when the page is left.
 pub fn left_page() {
     OPEN.with_borrow_mut(BTreeSet::clear);
+    SHOWN.with_borrow_mut(HashMap::clear);
+}
+
+/// How many rows are shown of what is paged under a key, while the page is shown. A widget
+/// that pages its own rows uses this too, so that they survive it being drawn again.
+pub fn shown(key: &str) -> ArcRwSignal<usize> {
+    SHOWN.with_borrow_mut(|shown| shown.entry(key.to_string()).or_insert_with(|| ArcRwSignal::new(ui::PAGE)).clone())
 }
 
 pub fn view(view: View) -> AnyView {
@@ -83,10 +93,16 @@ fn icon(icon: Icon) -> impl IntoView {
     }
 }
 
+/// Whether the core makes a link to this: if it is safe, or is to the site's own data, which
+/// the site's configuration may put at another address.
+fn linked(href: &str) -> bool {
+    safe_href(href) || data_href(href, &super::files::data(""))
+}
+
 fn link(link: Link) -> AnyView {
     // The core does not link there. A pill is only a link, so nothing is drawn for it. Other
     // links are drawn as their text.
-    if link.href.as_ref().is_some_and(|href| !safe_href(href)) {
+    if link.href.as_ref().is_some_and(|href| !linked(href)) {
         return if link.look == LinkLook::Pill { ().into_any() } else { link.text.into_any() };
     }
     let class = (link.look == LinkLook::Pill).then_some("log");
@@ -104,6 +120,7 @@ fn tone(base: &'static str, tone: Tone) -> String {
         Tone::Plain => base.to_string(),
         Tone::Failed => format!("{base} failed").trim_start().to_string(),
         Tone::Problem => format!("{base} problem").trim_start().to_string(),
+        Tone::Nothing => format!("{base} nothing").trim_start().to_string(),
     }
 }
 
@@ -111,6 +128,7 @@ fn cell(cell: Cell) -> AnyView {
     match cell {
         Cell::Of(of) => view! { <td>{view(of)}</td> }.into_any(),
         Cell::Name(name) => view! { <th>{name}</th> }.into_any(),
+        Cell::Head(of) => view! { <th>{view(of)}</th> }.into_any(),
         Cell::Muted(text) => view! { <td class="muted">{text}</td> }.into_any(),
         Cell::Count { text, shade: None, .. } => view! { <td class="count">{text}</td> }.into_any(),
         Cell::Count { text, shade: Some(shade), value, most } => ui::shaded(shade, text, value, most).into_any(),
@@ -118,13 +136,28 @@ fn cell(cell: Cell) -> AnyView {
 }
 
 fn table(table: Table) -> AnyView {
+    let Some(key) = table.paged.clone() else { return rows(table, usize::MAX) };
+    let (count, shown) = (table.rows.len(), RwSignal::from(shown(&key)));
+    (move || view! { {rows(table.clone(), shown.get())} {ui::more(shown, count)} }).into_any()
+}
+
+/// A table, of its first rows.
+fn rows(table: Table, shown: usize) -> AnyView {
     let class = match table.look {
         TableLook::Plain => "list",
         TableLook::Trends => "list trends",
         TableLook::Events => "list occurrences",
+        TableLook::Spans => "list shifts",
     };
     let head = table.head.into_iter().map(|head| view! { <th class=head.number.then_some("num")>{head.text}</th> }).collect_view();
-    let rows = table.rows.into_iter().map(|row| view! { <tr>{row.into_iter().map(cell).collect_view()}</tr> }).collect_view();
+    let current = table.current;
+    let rows = table
+        .rows
+        .into_iter()
+        .enumerate()
+        .take(shown)
+        .map(|(at, row)| view! { <tr class=(current == Some(at)).then_some("now")>{row.into_iter().map(cell).collect_view()}</tr> })
+        .collect_view();
     view! {
         <table class=class>
             <thead><tr>{head}</tr></thead>
@@ -178,6 +211,40 @@ fn fold(fold: Fold) -> AnyView {
     .into_any()
 }
 
+fn tabs(tabs: Vec<Tab>) -> AnyView {
+    let tabs = tabs
+        .into_iter()
+        .map(|tab| view! { <a class=tab.current.then_some("current") href=Some(tab.href).filter(|href| safe_href(href)) aria-current=tab.current.then_some("page")>{tab.text}</a> })
+        .collect_view();
+    view! { <nav class="views tabs">{tabs}</nav> }.into_any()
+}
+
+fn status(status: Status) -> AnyView {
+    let changed = status.flash.as_ref().is_some_and(|key| flash::value(key, &status.person));
+    if status.person.is_empty() {
+        return ().into_any();
+    }
+    let class = match status.state {
+        None => "state",
+        Some((State::Good, _)) => "state clear",
+        Some((State::Warn, _)) => "state soon",
+        Some((State::Bad, _)) => "state overdue",
+    };
+    let said = status.state.map(|(_, said)| said);
+    // The label with a capital, as a sentence starts.
+    let mut label = status.label.chars();
+    let named: String = label.next().into_iter().flat_map(char::to_uppercase).chain(label).collect();
+    let title = said.as_ref().map(|said| format!("{named}: {said}"));
+    view! {
+        <a class="badge rate-none" href=Some(status.href).filter(|href| safe_href(href)) title=status.title use:flash=changed>
+            <span class=class title=title>{status.label}</span>
+            <span class="visually-hidden">{said.map(|said| format!(": {said}"))}</span>
+            " " {ui::avatar(&status.person)} {status.person}
+        </a>
+    }
+    .into_any()
+}
+
 fn node(node: Node) -> AnyView {
     match node {
         Node::Text(text) => text.into_any(),
@@ -189,6 +256,13 @@ fn node(node: Node) -> AnyView {
         Node::Commit { sha, .. } => sha.chars().take(10).collect::<String>().into_any(),
         Node::Run { href } if !href.is_empty() && safe_href(&href) => ui::run_link(href).into_any(),
         Node::Run { .. } => ().into_any(),
+        Node::Person(login) => ui::person(&login),
+        Node::Badge(of) => view! { <span class="badge rate-100">{view(of)}</span> }.into_any(),
+        Node::Headline(of) => view! { <p class="headline">{view(of)}</p> }.into_any(),
+        Node::About(of) => view! { <p class="note">{view(of)}</p> }.into_any(),
+        Node::Tabs(of) => tabs(of),
+        Node::Status(of) => status(of),
+        Node::Group(of) => view(of),
         Node::Title { text, code: true } => view! { <h1 class="target"><code>{text}</code></h1> }.into_any(),
         Node::Title { text, code: false } => view! { <h1>{text}</h1> }.into_any(),
         Node::Heading { text, tone: of } => {

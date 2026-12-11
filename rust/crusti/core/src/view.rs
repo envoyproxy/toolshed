@@ -7,7 +7,8 @@
 //!
 //! Nothing here touches the browser, so a plugin's views are tested natively.
 //!
-//! Links are only made to `https://` or to somewhere on the site (`safe_href`). Numbers
+//! Links are only made to `https://`, to somewhere on the site (`safe_href`), or to the site's
+//! own data, wherever its configuration says that is. Numbers
 //! must be finite: JSON has no NaN or infinity. A field that is missing from the JSON is its
 //! default, so a plugin built before a field was added is still read.
 
@@ -16,6 +17,15 @@ use serde::{Deserialize, Serialize};
 
 /// What is shown, in order.
 pub type View = Vec<Node>;
+
+/// Whether a link under the site's data is one the core will make. `data` is where the data
+/// is. Only a data root that is an absolute URL needs this: a link under any other already
+/// stays on the site, and `safe_href` decides it.
+pub fn data_href(href: &str, data: &str) -> bool {
+    let absolute = ["https://", "http://"].iter().any(|scheme| data.strip_prefix(scheme).is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/')));
+    let clean = |rest: &str| !rest.contains(|c: char| c == '\\' || c.is_whitespace() || c.is_control());
+    absolute && data.ends_with('/') && href.strip_prefix(data).is_some_and(clean)
+}
 
 /// Whether the core will make a link to this. It must be `https://` and a host, or stay on
 /// the site: `#/…`, a path or a query, with no scheme and no host. Anything else, such as
@@ -32,7 +42,7 @@ pub fn safe_href(href: &str) -> bool {
 }
 
 /// How a heading, note or fold is coloured. A heading and a fold are coloured for `Failed`,
-/// and a note for `Problem`. Any other tone is drawn plain.
+/// and a note for `Problem` and `Nothing`. Any other tone is drawn plain.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Tone {
     #[default]
@@ -41,6 +51,16 @@ pub enum Tone {
     Failed,
     /// Something could not be fetched or read.
     Problem,
+    /// There is nothing to show, which is said in the middle of the page.
+    Nothing,
+}
+
+/// How something is going, which is coloured and also said in words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum State {
+    Good,
+    Warn,
+    Bad,
 }
 
 /// How a count is shaded: as what passed, failed or was cancelled.
@@ -99,6 +119,8 @@ pub enum TableLook {
     /// A row per event, ruled, with the last column wide and free to wrap. Its column widths
     /// suit the table of a test's failures so far.
     Events,
+    /// A row per span of days: two narrow date columns, then whose it is.
+    Spans,
 }
 
 /// A column heading.
@@ -126,6 +148,8 @@ pub enum Cell {
     Of(View),
     /// What the row is of: a row heading.
     Name(String),
+    /// A row heading that is more than text.
+    Head(View),
     /// A number. With a shade it is coloured as deep as `value` is of `most`.
     Count {
         #[serde(default)]
@@ -147,6 +171,41 @@ pub struct Table {
     pub look: TableLook,
     pub head: Vec<Head>,
     pub rows: Vec<Vec<Cell>>,
+    /// The row to pick out, such as the one for now.
+    pub current: Option<usize>,
+    /// With a key, only the first rows are shown, with buttons to show more. The core
+    /// remembers how many are shown while the page is. A key starts with the plugin's name and
+    /// a `/`.
+    pub paged: Option<String>,
+}
+
+/// A choice between views of a page. Each is a link, which is only made if it is safe
+/// (`safe_href`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tab {
+    pub text: String,
+    pub href: String,
+    pub current: bool,
+}
+
+/// A small link in the header of every page, which says how something is going.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Status {
+    /// Where it goes. The link is only made if it is safe (`safe_href`).
+    pub href: String,
+    /// What is said on hover.
+    pub title: String,
+    /// What it is the status of.
+    pub label: String,
+    /// How it is going, with that in words, once it is known.
+    pub state: Option<(State, String)>,
+    /// Whose it is: their login. With none nothing is drawn, but the flash key still notes
+    /// that there is nobody, so that whoever is next flashes.
+    pub person: String,
+    /// With a key, it flashes when the person changes. A key starts with the plugin's name.
+    pub flash: Option<String>,
 }
 
 /// One thing in a `Fold`.
@@ -204,6 +263,19 @@ pub enum Node {
         #[serde(default)]
         href: String,
     },
+    /// Someone, by their login, linked to them on the forge with their picture.
+    Person(String),
+    /// What is picked out in a headline.
+    Badge(View),
+    /// The line that sums up a page.
+    Headline(View),
+    /// A paragraph of secondary text that is more than text.
+    About(View),
+    Tabs(Vec<Tab>),
+    Status(Status),
+    /// Several nodes in one place. The nodes after it keep their places when it grows or
+    /// shrinks, so a widget after it is not drawn again.
+    Group(View),
     /// The title of a page.
     Title {
         #[serde(default)]
@@ -277,6 +349,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_link_to_the_data_is_made_only_under_an_absolute_root() {
+        let data = "http://localhost:9000/data/";
+        assert!(data_href("http://localhost:9000/data/oncall/rotation.ics", data));
+        assert!(!data_href("http://localhost:9000/other", data));
+        assert!(!data_href("http://localhost:9000/data/a b", data) && !data_href("http://localhost:9000/data/a\\b", data));
+        // A root on the site lets nothing more through: `safe_href` decides those.
+        for root in ["/", "", "../", "data/", "//", "http://", "http:///", "javascript:"] {
+            for href in ["//evil.example/x", "/\\evil.example/x", "/a", "javascript:alert(1)", "http://evil.example/"] {
+                assert!(!data_href(href, root), "{href} under {root}");
+            }
+        }
+        // Nor does a root with no `/` at its end, which another host could start with.
+        assert!(!data_href("http://localhost:9000.evil.example/", "http://localhost:9000"));
+    }
+
+    #[test]
     fn only_links_to_https_or_the_site_are_safe() {
         for safe in ["https://example.com/a?b=c:d", "https://user@example.com:8443/", "#/test/a:b", "oncall/rotation.ics", "/ci/a", "?list=x:y", ""] {
             assert!(safe_href(safe), "{safe}");
@@ -315,7 +403,12 @@ mod tests {
                     Cell::Count { text: "3".into(), shade: Some(Shade::Failed), value: 3.0, most: 3.0 },
                     Cell::Of(vec![Node::Bars { name: "by week".into(), points: vec![Point { value: Some(1.0), tip: "one".into(), href: None }], most: 1.0 }]),
                 ]],
+                current: Some(0),
+                paged: Some("junit/t".into()),
             }),
+            Node::Headline(vec![Node::Badge(vec![Node::Person("someone".into())]), Node::text(" is on-call.")]),
+            Node::Status(Status { state: Some((State::Warn, "something is due soon".into())), ..Status::default() }),
+            Node::Group(vec![Node::problem("a"), Node::note("b")]),
             Node::Fold(Fold { key: Some("junit/k".into()), summary: "1 failed".into(), tone: Tone::Failed, items: vec![Item::default()], more: None }),
             Node::Widget { name: "oncall/calendar".into(), args: serde_json::json!({"month": "2026-12"}) },
         ];

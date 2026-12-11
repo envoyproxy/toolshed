@@ -5,8 +5,7 @@
 //! the plugin that fills it, so a plugin can be left out of a site.
 //!
 //! A slot is given plain values and returns a `View` or other plain data. The core renders
-//! the view, so a plugin that is not built with the site can fill a slot too. The one hook
-//! that is not there yet is a section's `header`, which the plugin still draws. Plugins are
+//! the view, so a plugin that is not built with the site can fill a slot too. Plugins are
 //! registered as the app starts, before the route is first read.
 //!
 //! A plugin can offer slots of its own for other plugins to fill. Those are not known here:
