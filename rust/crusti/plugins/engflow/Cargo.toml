@@ -1,0 +1,10 @@
+# The EngFlow plugin: marks links to logs which are on EngFlow.
+[package]
+name = "crusti-engflow"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+crusti.workspace = true
+crusti-junit.workspace = true

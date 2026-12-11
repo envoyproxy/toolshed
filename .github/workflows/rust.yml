@@ -387,11 +387,11 @@ jobs:
         target: wasm32-unknown-unknown
         cache-workspaces: rust/crusti -> target
     - name: Test
-      run: cargo test --locked
+      run: cargo test --locked --workspace
       working-directory: rust/crusti
     # Who is on-call, from the command line, which is not for the web.
     - name: Build oncall
-      run: cargo build --release --locked --bin oncall
+      run: cargo build --release --locked -p crusti-oncall --bin oncall
       working-directory: rust/crusti
     - name: Install trunk
       run: |
@@ -438,7 +438,7 @@ jobs:
     - name: Package the site
       id: crusti-version
       run: |
-        VERSION=$(cargo metadata --no-deps --format-version=1 | jq -r '.packages[0].version')
+        VERSION=$(cargo metadata --no-deps --format-version=1 | jq -r '.packages[] | select(.name == "crusti-site") | .version')
         tar czf "${GITHUB_WORKSPACE}/crusti-${VERSION}.tar.gz" --exclude=.trunk-lock -C "${RUNNER_TEMP}/site" ci
         echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       working-directory: rust/crusti

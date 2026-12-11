@@ -249,10 +249,52 @@ dependencies = [
  "leptos",
  "serde",
  "serde_json",
- "serde_yaml",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "crusti-engflow"
+version = "0.4.0"
+dependencies = [
+ "crusti",
+ "crusti-junit",
+]
+
+[[package]]
+name = "crusti-junit"
+version = "0.4.0"
+dependencies = [
+ "crusti",
+ "leptos",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "crusti-oncall"
+version = "0.4.0"
+dependencies = [
+ "crusti",
+ "crusti-junit",
+ "leptos",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "web-sys",
+]
+
+[[package]]
+name = "crusti-site"
+version = "0.4.0"
+dependencies = [
+ "crusti",
+ "crusti-engflow",
+ "crusti-junit",
+ "crusti-oncall",
 ]
 
 [[package]]

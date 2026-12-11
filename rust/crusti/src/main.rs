@@ -1,9 +1,25 @@
+//! The site: the core, started with the plugins this build has.
+
 #[cfg(target_arch = "wasm32")]
 fn main() {
-    use crusti::plugins::{engflow, junit, oncall};
-    crusti::app::start(vec![junit::app::plugin(), engflow::app::plugin(), oncall::app::plugin()]);
+    crusti::app::start(vec![crusti_junit::app::plugin(), crusti_engflow::app::plugin(), crusti_oncall::app::plugin()]);
 }
 
 // The site is only built for the web: this is so that its tests build anywhere.
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {}
+
+#[cfg(test)]
+mod tests {
+    use crusti::model::{FILES, add_files};
+
+    // The file source builds this table as the plugins register, from each plugin's `KEPT`. A
+    // clash panics the site at startup, so check the real paths here.
+    #[test]
+    fn the_files_of_the_plugins_do_not_overlap() {
+        let mut table = FILES.to_vec();
+        for (kind, files) in crusti_junit::KEPT.into_iter().chain(crusti_oncall::KEPT) {
+            assert_eq!(add_files(&mut table, kind, files), Ok(()));
+        }
+    }
+}

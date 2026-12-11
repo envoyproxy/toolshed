@@ -1,0 +1,181 @@
+//! The site, in the browser: its header, and which page is shown, from the URL.
+
+mod days;
+mod failures;
+pub mod fetch;
+pub mod files;
+pub mod flash;
+mod live;
+mod month;
+pub mod pages;
+pub mod plugin;
+mod runs;
+mod search;
+mod source;
+pub mod theme;
+pub mod ui;
+mod year;
+
+use crate::route::Route;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
+
+/// Starts the site with these plugins, registered in this order.
+pub fn start(plugins: Vec<plugin::Plugin>) {
+    console_error_panic_hook::set_once();
+    // Where the data is is found first, as all that is on the page, the header too, is fetched
+    // from there, from as soon as it is. Not with leptos' `spawn_local`, as what that runs on is
+    // only started once something is mounted.
+    wasm_bindgen_futures::spawn_local(async move {
+        files::configure().await;
+        mount_to_body(move || app(plugins));
+    });
+}
+
+fn window() -> web_sys::Window {
+    web_sys::window().expect("a window")
+}
+
+/// Where the page is, of today if it is of `this-week`, `last-30-days`, `this-month` or
+/// `this-year`, which are left in the URL so that it stays of the time it is looked at.
+fn current_route() -> Route {
+    Route::parse_among(&window().location().hash().unwrap_or_default(), &today()[..10], &pages::claims())
+}
+
+/// Now, in UTC, as the reports are.
+pub fn today() -> String {
+    String::from(js_sys::Date::new_0().to_iso_string())
+}
+
+/// Today (`YYYY-MM-DD`, UTC), as who is on-call is of it, and the minute
+/// (`YYYY-MM-DDTHH:MM`), as how long what is to be done has waited is, which are looked at again
+/// each minute, so that a page which is left open is of the time it is.
+#[derive(Clone, Copy)]
+struct Day(RwSignal<String>);
+
+#[derive(Clone, Copy)]
+struct Minute(RwSignal<String>);
+
+impl Day {
+    fn provide() {
+        let day = RwSignal::new(today()[..10].to_string());
+        let minute = RwSignal::new(today()[..16].to_string());
+        provide_context(Day(day));
+        provide_context(Minute(minute));
+        let look = Closure::<dyn Fn()>::new(move || {
+            let now = today();
+            for (signal, now) in [(day, &now[..10]), (minute, &now[..16])] {
+                if signal.get_untracked() != now {
+                    // The clock moving on redraws the page without new data.
+                    flash::quiet();
+                    signal.set(now.to_string());
+                }
+            }
+        });
+        let _ = window().set_interval_with_callback_and_timeout_and_arguments_0(look.as_ref().unchecked_ref(), 60_000);
+        look.forget();
+    }
+}
+
+/// Shows the icon, as SVG, in place of the one the page has.
+fn show_icon(svg: &str) {
+    let href = format!("data:image/svg+xml,{}", js_sys::encode_uri_component(svg));
+    let link = window().document().and_then(|document| document.query_selector(r#"link[rel~="icon"]"#).ok().flatten());
+    if let Some(link) = link {
+        let _ = link.set_attribute("href", &href);
+    }
+}
+
+/// Today, to those who are told when it is another day.
+pub fn day() -> String {
+    expect_context::<Day>().0.get()
+}
+
+/// Now, to the minute, to those who are told when it is another minute.
+pub fn minute() -> String {
+    expect_context::<Minute>().0.get()
+}
+
+pub fn this_year() -> i32 {
+    today().get(..4).and_then(|year| year.parse().ok()).unwrap_or(2026)
+}
+
+fn app(plugins: Vec<plugin::Plugin>) -> impl IntoView {
+    let stores = fetch::Stores::provide();
+    Day::provide();
+    // Plugins register before the route is first read, because their claims are part of
+    // parsing it, and after the day is provided, because a `provides` hook may read it.
+    for plugin in plugins {
+        plugin::register(plugin);
+    }
+    let route = RwSignal::new(current_route());
+    ui::open_elsewhere();
+    let ready = RwSignal::new(false);
+    spawn_local(async move {
+        fetch::find_listed().await;
+        ready.set(true);
+        fetch::watch(stores);
+    });
+    // The branch whose badges are shown: the one in view, or main.
+    let in_view = Memo::new(move |_| match route.get() {
+        Route::Branch { branch, .. } | Route::Month { branch, .. } | Route::Days { branch, .. } if !branch.is_empty() => branch,
+        _ => "main".to_string(),
+    });
+    // The icon says whether the branch in view is passing.
+    Effect::new(move |_| {
+        let status = fetch::badge(&in_view.get(), "status");
+        show_icon(&crate::favicon::icon(status.loaded().map(|badge| badge.message.as_str())));
+    });
+    let go = move || {
+        // As does going to another page, or another view of one, which is drawn afresh.
+        flash::left_page();
+        fetch::forget_listed();
+        stores.forget_failed();
+        route.set(current_route());
+    };
+    let on_change = Closure::<dyn Fn()>::new(go);
+    // A page of `this-week`, `last-30-days`, `this-month` or `this-year` is of the next as the
+    // day is, as though gone to.
+    Effect::new(move |_| {
+        day();
+        if current_route() != route.get_untracked() {
+            go();
+        }
+    });
+    window().set_onhashchange(Some(on_change.as_ref().unchecked_ref()));
+    on_change.forget();
+    view! {
+        <header>
+            <a class="home" href="#/">
+                <img class="logo" src="envoy.svg" alt="" width="32" height="24"/>
+                "Envoy CI"
+            </a>
+            <nav class="crumbs">{move || ui::crumbs(&route.get())}</nav>
+            {move || ui::badges(in_view.get())}
+            {ui::search_box(route)}
+            {pages::header()}
+            {theme::switcher()}
+            {live::newer(stores.newer)}
+        </header>
+        <main>
+            {move || if !ready.get() {
+                view! { <p class="note">"Finding the reports…"</p> }.into_any()
+            } else { match route.get() {
+                Route::Year(year) => year::year_page(year.unwrap_or_else(this_year)),
+                Route::Branch { year, branch } => year::branch_year_page(year, branch),
+                Route::Search { query } => search::search_page(query),
+                Route::Section { name, rest } => pages::page(&name, &rest),
+                Route::Month { month, day, branch, runs } => month::month_page(month, day, branch, runs),
+                Route::Days { window, end, branch } => days::days_page(window, end, branch),
+            }}}
+        </main>
+        <footer>
+            {live::updated_line(stores)}
+            <a class="crusti" href="https://github.com/envoyproxy/toolshed/tree/main/rust/crusti" title="crusti, in the toolshed">
+                <span class="c">"c"</span><span class="rust">"rust"</span><span class="i">"i"</span>
+            </a>
+        </footer>
+    }
+}
