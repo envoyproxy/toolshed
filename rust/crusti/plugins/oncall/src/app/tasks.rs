@@ -6,174 +6,74 @@ use crusti::app::fetch;
 use crusti::app::flash::{self, flash};
 use crusti::app::render;
 use crusti::app::ui;
-use crusti::model::{self, Report};
+use crusti::model;
 use crusti_junit::app as junit;
 use crate as own;
-use crate::{Columns, Had, Item, Known, List, Source, VIEWED_KEY, Viewed, chosen, known};
+use crate::status::{self, Failed, Inputs, Waiting};
+use crate::{Columns, Item, List, VIEWED_KEY, Viewed, chosen};
 use crusti::route;
 use leptos::prelude::*;
 
-/// The default branch, as the site has it elsewhere.
-const BRANCH: &str = "main";
-/// How many hours back what was not green on it is of.
-const FAILING_HOURS: u32 = 24;
-/// Now, to the minute, as the times of what there is to do are, which those who read it are told
-/// of each minute, so that how long each has waited, and what is old, is kept as it is.
+/// Now, to the minute. Whoever reads it is told each minute, so that ages and what is old are
+/// kept up to date.
 fn now() -> String {
     format!("{}:00Z", crusti::app::minute())
 }
 
-/// What failed on the default branch, as a list, worked out once for all that shows it, the
-/// header and the page: of which jobs failed twice in a row, which is worked out of the reports
-/// alone, and the day, as which reports they are; and of the minute, as it lists the last hours.
+/// Reads what the status is worked out from, from what the site has fetched.
+struct Fetching;
+
+impl Inputs for Fetching {
+    fn reports(&self, months: &[String]) -> Option<status::Reports> {
+        fetch::reports(months).map(|reports| status::Reports { months: reports.months, problems: reports.problems })
+    }
+
+    fn tested(&self, months: &[String]) -> Option<status::Tested> {
+        junit::tested(months).map(|tested| status::Tested { months: tested.months, problems: tested.problems, missing: tested.missing })
+    }
+
+    fn old(&self, kind: model::Kind, month: &str) -> bool {
+        fetch::unrefreshed(kind, month)
+    }
+
+    fn has_report(&self, month: &str) -> bool {
+        fetch::has_report(month)
+    }
+
+    fn with_tests(&self) -> bool {
+        junit::there()
+    }
+}
+
+/// What failed on the default branch, as a list. It is worked out once for the header and the
+/// page: the jobs that failed twice in a row change with the day, and the list with the minute.
 #[derive(Clone, Copy)]
 struct Failing {
     list: Memo<Option<Failed>>,
 }
 
-/// What is failing on the default branch, as a list, how much of what it is of is known, and what
-/// is said of the reports, or test results, which could not be had.
-#[derive(Clone, PartialEq)]
-struct Failed {
-    list: List,
-    known: Known,
-    said: Vec<&'static str>,
-}
-
 pub fn provide_failing() {
-    let repeats = Memo::new(|_| {
-        let day = super::day();
-        let months = model::failing_months(&day);
-        let reports = fetch::reports(&months)?;
-        let found: Vec<&Report> = reports.found().into_iter().map(|(_, report)| report).collect();
-        let history = model::history_of(&found, BRANCH);
-        // Nothing, if nothing failed twice in a row, of the reports alone, as when runs were made
-        // only tells those which did apart; and else as when they were, as their test results say.
-        if own::repeated(&history, BRANCH, &[], &[]).is_empty() {
-            return Some(Vec::new());
-        }
-        // Without JUnit there are no test results to date the runs, so use the reports alone.
-        if !junit::there() {
-            return Some(own::repeated(&history, BRANCH, &own::gaps(&found), &[]));
-        }
-        let tested = junit::tested(&own::ran_months(&format!("{day}T23:59:59Z")))?;
-        let runs: Vec<&crusti_junit::TestRun> = tested.runs().collect();
-        Some(own::repeated(&history, BRANCH, &own::gaps(&found), &runs))
-    });
-    let list = Memo::new(move |_| failed(&now(), repeats.get()?));
+    let repeats = Memo::new(|_| status::repeats(&super::day(), &Fetching));
+    let list = Memo::new(move |_| status::failed(&now(), repeats.get()?, &Fetching));
     provide_context(Failing { list });
 }
 
-/// What is failing, once what it is of is fetched, as of `now`, of which jobs failed twice in a
-/// row, `repeats`: the commits of the default branch which were not green lately, and those of
-/// what is failing still, whenever they were.
-fn failed(now: &str, repeats: Vec<own::Repeat>) -> Option<Failed> {
-    let months = model::failing_months(now);
-    let reports = fetch::reports(&months)?;
-    let found: Vec<&Report> = reports.found().into_iter().map(|(_, report)| report).collect();
-    let fetched: Vec<(&str, Option<&Report>)> = reports.months.iter().map(|(month, report)| (month.as_str(), report.as_deref())).collect();
-    let unrefreshed = |kind: model::Kind| move |month: &str| fetch::unrefreshed(kind, month);
-    let of_reports = own::of_failing_reports(&fetched, &reports.problems, now, FAILING_HOURS, unrefreshed(model::MONTHS), fetch::has_report);
-    // What the tests said, of the months of the last hours, and of the runs of the last days,
-    // once it is fetched, as until it is, what is failing still is not known; and nothing, if
-    // nothing failed, nor is failing.
-    let history = model::history_of(&found, BRANCH);
-    let (lately, recent) = (model::months_back(now, FAILING_HOURS), own::ran_months(now));
-    // Without JUnit, skip the test results: the list comes from the reports alone and names no
-    // failed tests.
-    let with_tests = junit::there();
-    let any = with_tests && !own::failing_commits(&history, now, FAILING_HOURS, &repeats).is_empty();
-    let (tested, ran) = if any { (Some(junit::tested(&lately)?), Some(junit::tested(&recent)?)) } else { (None, None) };
-    let runs: Vec<&crusti_junit::TestRun> = ran.iter().flat_map(|ran| ran.runs()).collect();
-    let repeated = repeats.iter().any(|repeat| repeat.latest);
-    // Which is failing still, as when the latest runs were made, which they say. Without test
-    // results there are no run times, so nothing is aged out: a repeat stays the latest.
-    let repeats = if with_tests { own::as_of(repeats, now, &runs) } else { repeats };
-    let commits = own::failing_commits(&history, now, FAILING_HOURS, &repeats);
-    let had = |problems: bool, missing: bool| match (problems, missing) {
-        (true, _) => Had::Failed,
-        (false, true) => Had::Missing,
-        (false, false) => Had::Loaded,
-    };
-    let old = |month: &str| unrefreshed(crusti_junit::TESTS)(month);
-    let of = |tested: &junit::Tested, months: &[String]| had(tested.problems || months.iter().any(|month| old(month)), tested.missing);
-    let of_tests = match (&tested, &ran) {
-        (Some(tested), Some(ran)) => own::of_failing_tests(of(tested, &lately), of(ran, &recent), repeated),
-        _ => Known::Complete,
-    };
-    let (all, said) = own::of_failing(of_reports, of_tests, repeated || !commits.is_empty());
-    // And those of the other months of the commits listed, each on its own, as which could not
-    // be had is said of the commits of it; of which those of the last days are had already.
-    let before: Vec<(String, Option<junit::Tested>)> = own::test_months(&commits, now, &lately)
-        .into_iter()
-        .filter(|_| with_tests)
-        .map(|month| {
-            let tested = junit::tested(std::slice::from_ref(&month));
-            (month, tested)
-        })
-        .collect();
-    let had: Vec<(String, Option<bool>)> = before.iter().map(|(month, tested)| (month.clone(), tested.as_ref().map(|tested| !tested.problems && !tested.missing && !old(month)))).collect();
-    let untested = own::untested(&commits, now, &had)?;
-    let earlier = before.iter().filter(|(month, _)| !recent.contains(month)).filter_map(|(_, tested)| tested.as_ref());
-    let runs: Vec<&crusti_junit::TestRun> = runs.into_iter().chain(earlier.flat_map(|tested| tested.runs())).collect();
-    let mut list = List::failing(&commits, BRANCH, FAILING_HOURS, now, with_tests.then_some(&runs), all, &repeats);
-    list.untested(&untested);
-    Some(Failed { list, known: all, said })
-}
-
-/// What is failing, as it is worked out once, once it is.
+/// What is failing, once it is worked out.
 fn failing() -> Option<Failed> {
     expect_context::<Failing>().list.get()
 }
 
-/// The lists of what is waiting, as what they are of was had, once it is: as they are worked out
-/// when the data is updated, and how much of that is known, and what was had of it, if anything.
-struct Waiting {
-    tasks: Option<std::sync::Arc<own::Tasks>>,
-    of_tasks: Known,
-    lists: Vec<List>,
-}
-
+/// The lists of what is waiting, once the task lists are fetched, or it is known they cannot
+/// be.
 fn waiting(now: &str) -> Option<Waiting> {
     let fetched = super::todo();
-    // That the lists of what is waiting could not be had, or are not there, or are not what was
-    // written, rather than that there is nothing in them; and, until they are had, nothing,
-    // rather than only some.
-    let tasks = fetched.loaded().cloned();
-    let had = match tasks.as_ref().map(|tasks| tasks.had()) {
-        // As they were, as they could not be had again, or read, when they changed.
-        Some(own::Had::Loaded) if fetch::unrefreshed(own::TASKS, "") => own::Had::Partial,
-        Some(had) => had,
-        None => super::had(&fetched),
-    };
-    let of_tasks = known(Source::Tasks, had, true);
-    if of_tasks == Known::Waiting {
-        return None;
-    }
-    // What is had of them, if anything, as is, or as it was, which none of is shown as clear.
-    let tasks = tasks.filter(|_| matches!(of_tasks, Known::Complete | Known::Partial(_)));
-    // Each list, even if what is in them is not known, as that is said of each.
-    let lists = match (&tasks, of_tasks.said()) {
-        // None empty of which is clear if they are old, as is said above them, with how old.
-        (Some(tasks), _) => own::as_known(tasks.lists(now), tasks.known_at(now, of_tasks)),
-        (None, said) => own::Tasks::unknown(now, said.unwrap_or_default()),
-    };
-    Some(Waiting { tasks, of_tasks, lists })
+    status::waiting(now, fetched.loaded().cloned(), super::had(&fetched), fetch::unrefreshed(own::TASKS, ""))
 }
 
-/// How on-call is going, overall, as the header says, as `oncall_status` has it, once the
-/// lists of what is waiting are had, or it is known that they cannot be; and of what is failing
-/// only once it is known.
+/// How on-call is going overall, as the header says, once the lists of what is waiting are
+/// known.
 pub fn overall() -> Option<own::Status> {
-    let mut lists = waiting(&now())?.lists;
-    let known = match failing() {
-        Some(failed) => {
-            lists.push(failed.list);
-            failed.known
-        }
-        None => Known::Waiting,
-    };
-    Some(own::oncall_status(&lists, known))
+    Some(status::overall(waiting(&now())?, failing()))
 }
 
 /// Which pull requests' changes have been looked at, from here, as they are kept in the browser,

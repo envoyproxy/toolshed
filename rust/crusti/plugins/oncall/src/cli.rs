@@ -2,6 +2,7 @@
 //! read of it, and changing who is in it, as it is kept as YAML. And what whoever is on-call has
 //! to do, as `tasks`.
 
+mod badge;
 mod tasks;
 
 use crate::Rotation;
@@ -55,6 +56,21 @@ Usage: oncall <command> ...
         --slo-hours <hours>              How long a review is due in (24),
         --slo-monday-hours <hours>       and on a Monday (72).
         --stalled-after-hours <hours>    How long after it is due it is stalled (36).
+  badge --rotation <rotation.yaml> --tasks <tasks.json> --reports <directory> --out <badge.svg>
+        [--tests <directory>] [--avatar <image> [--avatar-of <login>]]
+        [--now <YYYY-MM-DDTHH:MM:SSZ>]
+      Write who is on-call as an SVG image, for a page that can only show an image. The
+      image says `on-call` in the colour the site shows, then who it is. The reports and
+      the test results are each a directory of <YYYY-MM>.json files, as the site reads
+      them. The directories need this month and the month before. Give --tests if the site
+      has test results, or the colour may differ from the site's.
+      The avatar is a small PNG, JPEG or GIF (64 KiB at most), and the image holds a copy.
+      --avatar-of names whose picture it is: the badge leaves the picture out if somebody
+      else is on-call by then.
+      The command warns about each input it cannot use. Reports or test results it cannot
+      read are left out of the colour, as on the site. Task lists it cannot read make the
+      badge overdue, and task lists more than 6 hours old count as overdue where they are
+      empty, as on the site.
 ";
 
 /// What is said at the top of the rotation, as it is written.
@@ -172,6 +188,9 @@ fn shifts(rotation: &Rotation, today: &str) -> String {
 pub fn run(args: &[String], now: &str) -> Result<String, String> {
     if args.first().is_some_and(|command| command == "tasks") {
         return tasks::run(&args[1..], now);
+    }
+    if args.first().is_some_and(|command| command == "badge") {
+        return badge::run(&args[1..], now);
     }
     let today = crusti::model::day_of(now).ok_or_else(|| format!("\"{now}\" is not a time"))?;
     let args = Args::parse(args)?;
