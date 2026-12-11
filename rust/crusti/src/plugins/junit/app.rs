@@ -3,12 +3,12 @@
 //! said, and the commits found by a test which failed on them. A plugin: all that CI's pages have
 //! of it is what it has for their slots.
 
-use super::fetch::{self, Fetched, Of, has_report, report_months};
-use super::files;
-use super::pages::Section;
-use super::plugin::{BranchYear, Column, Commits, Period, Plugin, Searched};
-use super::ui::{self, svg};
-use super::{this_year, today};
+use crate::app::fetch::{self, Fetched, Of, has_report, report_months};
+use crate::app::files;
+use crate::app::pages::Section;
+use crate::app::plugin::{BranchYear, Column, Commits, Period, Plugin, Searched};
+use crate::app::ui::{self, svg};
+use crate::app::{this_year, today};
 use crate::chart::{self, Point};
 use crate::model::{self, Commit, TestFailure, TestMonth, TestRun, shards, when};
 use crate::route::{Claim, Route};

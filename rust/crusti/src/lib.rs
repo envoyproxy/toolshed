@@ -14,4 +14,5 @@ pub mod cli;
 pub mod config;
 pub mod favicon;
 pub mod model;
+pub mod plugins;
 pub mod route;
