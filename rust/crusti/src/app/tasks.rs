@@ -276,7 +276,7 @@ fn chip(list: &List, current: bool) -> impl IntoView + use<> {
 }
 
 fn row(item: &Item, columns: Columns, now: &str, looked: &Looked, changed: bool) -> impl IntoView + use<> {
-    // A commit as it is elsewhere, linked to it with GitHub's mark, then its title, or else the
+    // A commit as it is elsewhere, linked to it with the forge's mark, then its title, or else the
     // title, linked to what it is, marked as what it is: a pull request, or an issue; then its
     // changes, if they are linked to apart from it. Following that, in this tab or another, is
     // looking at them, if what is to be done of it waits on that.

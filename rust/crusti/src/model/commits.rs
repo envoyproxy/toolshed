@@ -280,7 +280,7 @@ mod tests {
         assert!(failing_months("now").is_empty());
         let found = not_green_since(&[&november, &december], "main", now, 24);
         assert_eq!(found.iter().map(|(_, c)| c.sha.as_str()).collect::<Vec<_>>(), vec!["new", "late"]);
-        assert_eq!(found[0].0.github().commit("new"), "https://github.com/envoyproxy/envoy/commit/new");
+        assert_eq!(found[0].0.links().commit("new"), "https://github.com/envoyproxy/envoy/commit/new");
         assert!(not_green_since(&[&december], "other", now, 24).is_empty());
         assert!(not_green_since(&[&december], "main", "now", 24).is_empty());
         // Of a commit in both, that of the report made last, whichever is first.

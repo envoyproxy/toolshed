@@ -37,7 +37,7 @@ fn nothing(on: &str, day: Option<&str>) -> impl IntoView + use<> {
 
 fn branch_page(report: &Report, month: &str, day: Option<&str>, branch: &str, runs: bool) -> AnyView {
     let link = ui::link_of(runs);
-    let github = report.github();
+    let links = report.links();
     let tabs = report
         .branch_names()
         .into_iter()
@@ -83,7 +83,7 @@ fn branch_page(report: &Report, month: &str, day: Option<&str>, branch: &str, ru
             {header}
             {if tally.with_ci > 0 { Some(ui::headline(tally, false)) } else { ui::no_headline(); None }}
             {days}
-            {runs_table(&github, &data.history, &data.failures, &[month.to_string()], day, branch)}
+            {runs_table(&links, &data.history, &data.failures, &[month.to_string()], day, branch)}
         }
         .into_any();
     }
@@ -118,7 +118,7 @@ fn branch_page(report: &Report, month: &str, day: Option<&str>, branch: &str, ru
         {failed.then(|| view! {
             <section id="failed-runs">
                 <h2 class="failed">"Failed runs"</h2>
-                {failure_table(&github, &failures, &allowed, filter)}
+                {failure_table(&links, &failures, &allowed, filter)}
             </section>
         })}
     }

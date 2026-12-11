@@ -2,7 +2,7 @@
 //! filters them by.
 
 use super::ui::{self, PAGE};
-use crate::model::{self, Allowed, Failure, FailureRow, GitHub};
+use crate::model::{self, Allowed, Failure, FailureRow, Links};
 use crate::route;
 use leptos::prelude::*;
 use std::sync::Arc;
@@ -109,7 +109,7 @@ pub fn most_failed_jobs(failures: &[&Failure], filter: Filter) -> impl IntoView 
 }
 
 /// The failed runs, filtered, and the controls of the filter.
-pub fn failure_table(github: &GitHub, failures: &[&Failure], allowed: &[&Failure], filter: Filter) -> AnyView {
+pub fn failure_table(links: &Links, failures: &[&Failure], allowed: &[&Failure], filter: Filter) -> AnyView {
     let rows = Arc::new(model::failure_rows(failures, allowed));
     if rows.is_empty() {
         return view! { <p class="note">"None."</p> }.into_any();
@@ -180,7 +180,7 @@ pub fn failure_table(github: &GitHub, failures: &[&Failure], allowed: &[&Failure
         </div>
     };
 
-    let github = github.clone();
+    let links = links.clone();
     let listed = move || {
         let allowed = filter.allowed.get();
         let matching: Vec<&FailureRow> = rows.iter().filter(|row| filter.matches(row)).collect();
@@ -202,10 +202,10 @@ pub fn failure_table(github: &GitHub, failures: &[&Failure], allowed: &[&Failure
                 view! {
                     <tr class=if row.is_failure { "" } else { "allowed" }>
                         <td class="muted">{row.when.clone()}</td>
-                        <td>{ui::sha_link(github.commit(&row.sha), &row.sha)}</td>
+                        <td>{ui::sha_link(links.commit(&row.sha), &row.sha)}</td>
                         <td>{row.workflow.clone()}</td>
                         <td class="jobs">{jobs}</td>
-                        <td>{github.run(&row.run_id).map(ui::run_link)}</td>
+                        <td>{links.run(&row.run_id).map(ui::run_link)}</td>
                     </tr>
                 }
             })
