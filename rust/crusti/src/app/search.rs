@@ -1,6 +1,7 @@
 //! The commits found by what is searched for.
 
 use super::fetch::{self, report_months};
+use super::plugin;
 use super::ui;
 use crate::model::{self, day_of, forge, when};
 use crate::route::{self, runs_href};
@@ -29,8 +30,11 @@ pub fn search_page(query: String) -> AnyView {
         let Some(reports) = fetch::reports(&keys) else {
             return ui::fetching(format!("the reports of {} months", keys.len()));
         };
-        let tests = fetch::tested(&keys);
-        let mut found = model::search(&reports.found(), tests.iter().flat_map(|t| t.runs()), &query);
+        // And by what the plugins find, as the tests which failed, once they have.
+        let more = plugin::search(&keys, &query);
+        let fetching: Vec<String> = more.iter().filter_map(|more| more.fetching.clone()).collect();
+        let problems: Vec<String> = more.iter().filter_map(|more| more.problem.clone()).collect();
+        let mut found = model::search(&reports.found(), more.into_iter().flat_map(|more| more.reasons), &query);
         let count = found.len();
         found.truncate(FOUND);
         let said = match count {
@@ -94,10 +98,8 @@ pub fn search_page(query: String) -> AnyView {
             .collect_view();
         view! {
             {ui::problems("reports", &reports.problems)}
-            {tests.is_none().then(|| ui::fetching("the test results".into()))}
-            {tests.as_ref().is_some_and(|t| t.problems).then(|| view! {
-                <p class="note problem">"Some of the test results could not be fetched or read, so tests which failed in them are not searched."</p>
-            })}
+            {fetching.into_iter().map(ui::fetching).collect_view()}
+            {problems.into_iter().map(|problem| view! { <p class="note problem">{problem}</p> }).collect_view()}
             <p class="note">{said}</p>
             {(count > 0).then(|| view! {
                 <table class="list found">
