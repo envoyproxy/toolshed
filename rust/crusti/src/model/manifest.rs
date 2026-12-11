@@ -15,7 +15,7 @@
 //! Without a manifest, a page does not look again.
 
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -24,6 +24,36 @@ pub struct Manifest {
     pub every: u64,
     pub site: String,
     pub files: BTreeMap<String, String>,
+}
+
+/// A kind of data which the pages have, by its name, which is all that is known of it by what
+/// reads it: where it is from, and how it is kept there, is its source's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Kind(pub &'static str);
+
+/// The report of a month.
+pub const MONTHS: Kind = Kind("reports");
+/// The test results of a month.
+pub const TESTS: Kind = Kind("tests");
+/// A badge of a branch, as `<branch>/<name>`.
+pub const BADGES: Kind = Kind("badges");
+/// Who is on-call, of which there is one.
+pub const ROTATION: Kind = Kind("rotation");
+/// What whoever is on-call has to do, of which there is one.
+pub const TASKS: Kind = Kind("tasks");
+
+/// Something of a kind: which kind, by its name, and what it is of, which of a kind there is one
+/// of is nothing. As plain text, as it is what a source is asked for, and says has changed.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct What {
+    pub kind: String,
+    pub key: String,
+}
+
+impl Kind {
+    pub fn of(&self, key: &str) -> What {
+        What { kind: self.0.into(), key: key.into() }
+    }
 }
 
 /// How the files of a kind are named, under where they are.
@@ -38,30 +68,27 @@ pub enum Named {
     EachOf,
 }
 
-/// A kind of file under the data which the page has: where its files are, and how they are
-/// named. Which kinds a page has is which are registered with what fetches them, and not a list
-/// which is kept here: those below are the ones there are so far.
+/// The files of a kind which is kept as files under the data: where they are, and how they are
+/// named.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Kind {
+pub struct Files {
     /// Where they are under the data: the directory, or the one file, without `.json`.
     pub at: &'static str,
     pub named: Named,
 }
 
-/// The report of a month.
-pub const MONTHS: Kind = Kind { at: "stats/month/", named: Named::Each };
-/// The test results of a month.
-pub const TESTS: Kind = Kind { at: "junit/months/", named: Named::Each };
-/// A badge of a branch, as `<branch>/<name>`.
-pub const BADGES: Kind = Kind { at: "stats/badge/", named: Named::EachOf };
-/// Who is on-call.
-pub const ROTATION: Kind = Kind { at: "oncall/rotation", named: Named::One };
-/// What whoever is on-call has to do.
-pub const TASKS: Kind = Kind { at: "oncall/tasks", named: Named::One };
+/// The files of the kinds there are so far, which are all kept as files.
+pub const FILES: [(Kind, Files); 5] = [
+    (MONTHS, Files { at: "stats/month/", named: Named::Each }),
+    (TESTS, Files { at: "junit/months/", named: Named::Each }),
+    (BADGES, Files { at: "stats/badge/", named: Named::EachOf }),
+    (ROTATION, Files { at: "oncall/rotation", named: Named::One }),
+    (TASKS, Files { at: "oncall/tasks", named: Named::One }),
+];
 
-impl Kind {
-    /// What a file is of, by its path under the data, if it is one of this kind, which of the
-    /// one file of a kind is nothing.
+impl Files {
+    /// What a file is of, by its path under the data, if it is one of these, which of the one
+    /// file of a kind is nothing.
     pub fn key(&self, path: &str) -> Option<String> {
         let json = path.strip_suffix(".json")?;
         match self.named {
@@ -71,11 +98,11 @@ impl Kind {
         }
     }
 
-    /// Whether a file could be of this kind and of another, as which of them it was would then
-    /// be whichever was asked first.
-    pub fn overlaps(&self, other: &Kind) -> bool {
+    /// Whether a file could be one of these and of those of another kind, as which of them it
+    /// was would then be whichever was asked first.
+    pub fn overlaps(&self, other: &Files) -> bool {
         // Whether the one file of a kind is among those of a directory.
-        let within = |file: &Kind, directory: &Kind| match file.at.strip_prefix(directory.at) {
+        let within = |file: &Files, directory: &Files| match file.at.strip_prefix(directory.at) {
             Some(key) => directory.named != Named::EachOf || key.contains('/'),
             None => false,
         };
@@ -97,23 +124,59 @@ impl Kind {
     }
 }
 
-/// Which of some kinds a file is, by its path under the data, and what it is of, if it is one
-/// of them.
-pub fn kind_of<'a>(kinds: impl IntoIterator<Item = &'a Kind>, path: &str) -> Option<(&'a Kind, String)> {
-    kinds.into_iter().find_map(|kind| Some((kind, kind.key(path)?)))
+/// What a file is, by its path under the data, if it is of one of the kinds which are kept as
+/// files.
+pub fn what_of<'a>(files: impl IntoIterator<Item = &'a (Kind, Files)>, path: &str) -> Option<What> {
+    files.into_iter().find_map(|(kind, files)| Some(kind.of(&files.key(path)?)))
+}
+
+/// The path under the data of the file of something, if its kind is one of those which are kept
+/// as files.
+pub fn path_of<'a>(files: impl IntoIterator<Item = &'a (Kind, Files)>, what: &What) -> Option<String> {
+    files.into_iter().find(|(kind, _)| kind.0 == what.kind).map(|(_, files)| files.path(&what.key))
+}
+
+/// What the JSON files a listing names are of, of those which are in a directory, `at`, and
+/// not under it: a bucket's, as its API lists it, in which each is named by its whole path, or a
+/// directory's, as a local server does, in which each is a link by its name. By the whole of
+/// its name, without `.json`, and not if that has to be escaped in a link, as no kind's so far
+/// is. Which of them are of a kind is for what reads that kind to say.
+pub fn listed_keys(listing: &str, at: &str) -> BTreeSet<String> {
+    let names: Vec<String> = match serde_json::from_str::<serde_json::Value>(listing) {
+        Ok(listing) => {
+            let items = listing.get("items").and_then(|items| items.as_array()).map(Vec::as_slice).unwrap_or_default();
+            let names = items.iter().filter_map(|item| item.get("name")?.as_str()?.strip_prefix(at));
+            names.map(String::from).collect()
+        }
+        Err(_) => listing.split("href=\"").skip(1).filter_map(|link| link.split_once('"')).map(|(name, _)| name.to_string()).collect(),
+    };
+    let plain = |key: &&str| !key.is_empty() && !key.contains(['/', '%', '?', '#']);
+    names.iter().filter_map(|name| name.strip_suffix(".json")).filter(plain).map(String::from).collect()
+}
+
+/// What the next page of a listing is asked for with, if a bucket lists more than it gave.
+pub fn next_page(listing: &str) -> Option<String> {
+    let listing: serde_json::Value = serde_json::from_str(listing).ok()?;
+    listing.get("nextPageToken")?.as_str().filter(|token| !token.is_empty()).map(String::from)
+}
+
+/// How often something is updated, which is every so many seconds, as it is said: `every 10
+/// minutes`, `every hour`, `every 2 hours`.
+pub fn cadence(every: u64) -> Option<String> {
+    let minutes = every.div_ceil(60);
+    Some(match minutes {
+        0 => return None,
+        1 => "every minute".to_string(),
+        60 => "every hour".to_string(),
+        m if m % 60 == 0 => format!("every {} hours", m / 60),
+        m => format!("every {m} minutes"),
+    })
 }
 
 impl Manifest {
-    /// How often it is updated, as it is said: `every 10 minutes`, `every hour`, `every 2 hours`.
+    /// How often it is updated, as it is said.
     pub fn cadence(&self) -> Option<String> {
-        let minutes = self.every.div_ceil(60);
-        Some(match minutes {
-            0 => return None,
-            1 => "every minute".to_string(),
-            60 => "every hour".to_string(),
-            m if m % 60 == 0 => format!("every {} hours", m / 60),
-            m => format!("every {m} minutes"),
-        })
+        cadence(self.every)
     }
 
     pub fn parse(text: &str) -> Option<Manifest> {
@@ -187,48 +250,77 @@ mod tests {
 
     #[test]
     fn files_are_what_the_page_has() {
-        const KINDS: [&Kind; 5] = [&MONTHS, &TESTS, &BADGES, &ROTATION, &TASKS];
-        let of = |path: &str| kind_of(KINDS, path).map(|(kind, key)| (*kind, key));
-        assert_eq!(of("stats/month/2026-12.json"), Some((MONTHS, "2026-12".into())));
-        assert_eq!(of("junit/months/2026-12.json"), Some((TESTS, "2026-12".into())));
-        assert_eq!(of("stats/badge/release/v1.40/week.json"), Some((BADGES, "release/v1.40/week".into())));
-        assert_eq!(of("oncall/rotation.json"), Some((ROTATION, String::new())));
-        assert_eq!(of("oncall/tasks.json"), Some((TASKS, String::new())));
+        let of = |path: &str| what_of(&FILES, path);
+        assert_eq!(of("stats/month/2026-12.json"), Some(MONTHS.of("2026-12")));
+        assert_eq!(of("junit/months/2026-12.json"), Some(TESTS.of("2026-12")));
+        assert_eq!(of("stats/badge/release/v1.40/week.json"), Some(BADGES.of("release/v1.40/week")));
+        assert_eq!(of("oncall/rotation.json"), Some(ROTATION.of("")));
+        assert_eq!(of("oncall/tasks.json"), Some(TASKS.of("")));
         assert_eq!(of("stats/badge/status.json"), None);
         assert_eq!(of("oncall/rotation.ics"), None);
         assert_eq!(of("oncall/rotation/more.json"), None);
         assert_eq!(of("junit/runs/2026-12-07/1.json"), None);
         for path in ["stats/month/2026-12.json", "junit/months/2026-12.json", "stats/badge/release/v1.40/week.json", "oncall/rotation.json", "oncall/tasks.json"] {
-            let (kind, key) = of(path).unwrap();
-            assert_eq!(kind.path(&key), path);
+            assert_eq!(path_of(&FILES, &of(path).unwrap()).as_deref(), Some(path));
         }
-        // Only of the kinds which it is asked of.
-        assert_eq!(kind_of([&MONTHS], "oncall/tasks.json"), None);
+        // Only of the kinds which it is asked of, and which are kept as files.
+        assert_eq!(what_of(&FILES[..1], "oncall/tasks.json"), None);
+        assert_eq!(path_of(&FILES, &Kind("other").of("x")), None);
     }
 
     #[test]
-    fn kinds_are_not_where_another_is() {
-        const KINDS: [&Kind; 5] = [&MONTHS, &TESTS, &BADGES, &ROTATION, &TASKS];
-        for (i, kind) in KINDS.iter().enumerate() {
-            for other in &KINDS[i + 1..] {
-                assert!(!kind.overlaps(other) && !other.overlaps(kind), "{} and {}", kind.at, other.at);
+    fn the_files_of_a_kind_are_not_where_those_of_another_are() {
+        for (i, (_, files)) in FILES.iter().enumerate() {
+            for (_, other) in &FILES[i + 1..] {
+                assert!(!files.overlaps(other) && !other.overlaps(files), "{} and {}", files.at, other.at);
             }
-            assert!(kind.overlaps(kind));
+            assert!(files.overlaps(files));
         }
-        let one = |at: &'static str| Kind { at, named: Named::One };
-        let each = |at: &'static str| Kind { at, named: Named::Each };
-        let both = |a: &Kind, b: &Kind| a.overlaps(b) && b.overlaps(a);
-        let neither = |a: &Kind, b: &Kind| !a.overlaps(b) && !b.overlaps(a);
+        let files = |kind: Kind| FILES.iter().find(|(k, _)| *k == kind).map(|(_, files)| *files).unwrap();
+        let (months, badges, rotation, tasks) = (files(MONTHS), files(BADGES), files(ROTATION), files(TASKS));
+        let one = |at: &'static str| Files { at, named: Named::One };
+        let each = |at: &'static str| Files { at, named: Named::Each };
+        let both = |a: &Files, b: &Files| a.overlaps(b) && b.overlaps(a);
+        let neither = |a: &Files, b: &Files| !a.overlaps(b) && !b.overlaps(a);
         // A directory under another, and a file in one.
-        assert!(both(&each("stats/month/2026/"), &MONTHS));
-        assert!(both(&one("stats/month/index"), &MONTHS));
-        assert_eq!(MONTHS.key("stats/month/index.json").as_deref(), Some("index"));
+        assert!(both(&each("stats/month/2026/"), &months));
+        assert!(both(&one("stats/month/index"), &months));
+        assert_eq!(months.key("stats/month/index.json").as_deref(), Some("index"));
         // A file is only of a directory of what is of something if it is that deep.
-        assert!(both(&one("stats/badge/main/status"), &BADGES));
-        assert!(neither(&one("stats/badge/status"), &BADGES));
+        assert!(both(&one("stats/badge/main/status"), &badges));
+        assert!(neither(&one("stats/badge/status"), &badges));
         // Named alike, but no file is of both.
-        assert!(neither(&one("oncall/tasks-done"), &TASKS));
-        assert!(neither(&each("oncall/rotation/"), &ROTATION));
+        assert!(neither(&one("oncall/tasks-done"), &tasks));
+        assert!(neither(&each("oncall/rotation/"), &rotation));
         assert_eq!(each("oncall/rotation/").key("oncall/rotation.json"), None);
     }
+
+    #[test]
+    fn a_listing_says_if_there_is_more() {
+        assert_eq!(next_page(r#"{"items":[{"name":"stats/month/2026-11.json"}],"nextPageToken":"Cg+x/y="}"#).as_deref(), Some("Cg+x/y="));
+        assert_eq!(next_page(r#"{"items":[{"name":"stats/month/2026-11.json"}]}"#), None);
+        assert_eq!(next_page(r#"{"nextPageToken":""}"#), None);
+        // A directory, as a local server lists it, is all there is of it.
+        assert_eq!(next_page(r#"<a href="2026-11.json">2026-11.json</a>"#), None);
+    }
+
+    #[test]
+    fn what_is_listed_is_found() {
+        let at = "stats/month/";
+        let keys = |listing: &str| listed_keys(listing, at).into_iter().collect::<Vec<_>>();
+        let api = r#"{"items": [{"name": "stats/month/2026-02.json"}, {"name": "stats/month/2026-11.json"}]}"#;
+        assert_eq!(keys(api), vec!["2026-02", "2026-11"]);
+        let dir = r#"<li><a href="2026-03.json">2026-03.json</a></li><li><a href="x12026-04.json">x</a></li>"#;
+        assert_eq!(keys(dir), vec!["2026-03", "x12026-04"]);
+        // Only by the whole of its name, and only in the directory, not under it or elsewhere.
+        let api = r#"{"items": [
+            {"name": "stats/month/archive/2025-01.json"}, {"name": "stats/other/2025-02.json"},
+            {"name": "stats/month/2025-03.json.bak"}, {"name": "stats/month/.json"}, {"name": "stats/month/2025-04.json"}
+        ]}"#;
+        assert_eq!(keys(api), vec!["2025-04"]);
+        let dir = r#"<a href="Copy%20of%202026-04.json">Copy of 2026-04.json</a><a href="sub/2026-05.json">2026-05.json</a><a href="2026-06.json?x">"#;
+        assert!(keys(dir).is_empty());
+        assert!(keys("").is_empty() && keys(".json x.jsonl 2026-01.json").is_empty() && keys("{}").is_empty());
+    }
+
 }
