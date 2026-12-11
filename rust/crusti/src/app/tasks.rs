@@ -66,8 +66,8 @@ fn failed(now: &str, repeats: Vec<model::Repeat>) -> Option<Failed> {
     let reports = fetch::reports(&months)?;
     let found: Vec<&Report> = reports.found().into_iter().map(|(_, report)| report).collect();
     let fetched: Vec<(&str, Option<&Report>)> = reports.months.iter().map(|(month, report)| (month.as_str(), report.as_deref())).collect();
-    let unrefreshed = |data: fn(String) -> model::Data| move |month: &str| fetch::unrefreshed(data(month.to_string()));
-    let of_reports = model::of_failing_reports(&fetched, &reports.problems, now, FAILING_HOURS, unrefreshed(model::Data::Month), fetch::has_report);
+    let unrefreshed = |kind: &'static model::Kind| move |month: &str| fetch::unrefreshed(kind, month);
+    let of_reports = model::of_failing_reports(&fetched, &reports.problems, now, FAILING_HOURS, unrefreshed(&model::MONTHS), fetch::has_report);
     // What the tests said, of the months of the last hours, and of the runs of the last days,
     // once it is fetched, as until it is, what is failing still is not known; and nothing, if
     // nothing failed, nor is failing.
@@ -85,7 +85,7 @@ fn failed(now: &str, repeats: Vec<model::Repeat>) -> Option<Failed> {
         (false, true) => Had::Missing,
         (false, false) => Had::Loaded,
     };
-    let old = |month: &str| unrefreshed(model::Data::Tests)(month);
+    let old = |month: &str| unrefreshed(&model::TESTS)(month);
     let of = |tested: &fetch::Tested, months: &[String]| had(tested.problems || months.iter().any(|month| old(month)), tested.missing);
     let of_tests = match (&tested, &ran) {
         (Some(tested), Some(ran)) => model::of_failing_tests(of(tested, &lately), of(ran, &recent), repeated),
@@ -131,7 +131,7 @@ fn waiting(now: &str) -> Option<Waiting> {
     let tasks = fetched.loaded().cloned();
     let had = match tasks.as_ref().map(|tasks| tasks.had()) {
         // As they were, as they could not be had again, or read, when they changed.
-        Some(model::Had::Loaded) if fetch::unrefreshed(model::Data::Tasks) => model::Had::Partial,
+        Some(model::Had::Loaded) if fetch::unrefreshed(&model::TASKS, "") => model::Had::Partial,
         Some(had) => had,
         None => fetched.had(),
     };
