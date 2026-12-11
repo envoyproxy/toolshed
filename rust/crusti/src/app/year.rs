@@ -2,7 +2,7 @@
 
 use super::fetch::{self, has_report};
 use super::flash::{self, flash};
-use super::tests::year_tests;
+use super::plugin;
 use super::ui::{self, svg};
 use super::today;
 use crate::chart::{self, Point};
@@ -236,7 +236,7 @@ pub fn branch_year_page(year: i32, branch: String) -> AnyView {
                 <thead><tr><th></th><th></th><th class="num">"Failed"</th><th class="num">"Times"</th><th>"By week"</th></tr></thead>
                 <tbody>{job_rows}</tbody>
             </table>
-            {year_tests(&keys, year, &branch)}
+            {plugin::year(&keys, year, &branch)}
         }
         .into_any()
     };

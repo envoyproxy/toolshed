@@ -7,13 +7,14 @@ mod files;
 mod flash;
 mod live;
 mod month;
+mod junit;
 mod oncall;
 mod pages;
+mod plugin;
 mod runs;
 mod search;
 mod source;
 mod tasks;
-mod tests;
 mod theme;
 mod ui;
 mod year;
@@ -106,7 +107,7 @@ fn this_year() -> i32 {
 fn app() -> impl IntoView {
     let stores = fetch::Stores::provide();
     // Before where the page is is first read, as what they claim is part of that.
-    pages::register(tests::section());
+    plugin::register(junit::plugin());
     pages::register(oncall::section());
     Day::provide();
     tasks::provide_viewed();

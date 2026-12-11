@@ -4,7 +4,7 @@
 
 use super::fetch;
 use super::flash::{self, flash};
-use super::tests;
+use super::junit;
 use super::ui;
 use crate::model::{self, Columns, Had, Item, Known, List, Report, Source, VIEWED_KEY, Viewed, chosen, known};
 use crate::route;
@@ -50,7 +50,7 @@ pub fn provide_failing() {
         if model::repeated(&history, BRANCH, &[], &[]).is_empty() {
             return Some(Vec::new());
         }
-        let tested = fetch::tested(&model::ran_months(&format!("{day}T23:59:59Z")))?;
+        let tested = junit::tested(&model::ran_months(&format!("{day}T23:59:59Z")))?;
         let runs: Vec<&model::TestRun> = tested.runs().collect();
         Some(model::repeated(&history, BRANCH, &model::gaps(&found), &runs))
     });
@@ -74,7 +74,7 @@ fn failed(now: &str, repeats: Vec<model::Repeat>) -> Option<Failed> {
     let history = model::history_of(&found, BRANCH);
     let (lately, recent) = (model::months_back(now, FAILING_HOURS), model::ran_months(now));
     let any = !model::failing_commits(&history, now, FAILING_HOURS, &repeats).is_empty();
-    let (tested, ran) = if any { (Some(fetch::tested(&lately)?), Some(fetch::tested(&recent)?)) } else { (None, None) };
+    let (tested, ran) = if any { (Some(junit::tested(&lately)?), Some(junit::tested(&recent)?)) } else { (None, None) };
     let runs: Vec<&model::TestRun> = ran.iter().flat_map(|ran| ran.runs()).collect();
     let repeated = repeats.iter().any(|repeat| repeat.latest);
     // Which is failing still, as when the latest runs were made, which they say.
@@ -86,7 +86,7 @@ fn failed(now: &str, repeats: Vec<model::Repeat>) -> Option<Failed> {
         (false, false) => Had::Loaded,
     };
     let old = |month: &str| unrefreshed(model::TESTS)(month);
-    let of = |tested: &fetch::Tested, months: &[String]| had(tested.problems || months.iter().any(|month| old(month)), tested.missing);
+    let of = |tested: &junit::Tested, months: &[String]| had(tested.problems || months.iter().any(|month| old(month)), tested.missing);
     let of_tests = match (&tested, &ran) {
         (Some(tested), Some(ran)) => model::of_failing_tests(of(tested, &lately), of(ran, &recent), repeated),
         _ => Known::Complete,
@@ -94,10 +94,10 @@ fn failed(now: &str, repeats: Vec<model::Repeat>) -> Option<Failed> {
     let (all, said) = model::of_failing(of_reports, of_tests, repeated || !commits.is_empty());
     // And those of the other months of the commits listed, each on its own, as which could not
     // be had is said of the commits of it; of which those of the last days are had already.
-    let before: Vec<(String, Option<fetch::Tested>)> = model::test_months(&commits, now, &lately)
+    let before: Vec<(String, Option<junit::Tested>)> = model::test_months(&commits, now, &lately)
         .into_iter()
         .map(|month| {
-            let tested = fetch::tested(std::slice::from_ref(&month));
+            let tested = junit::tested(std::slice::from_ref(&month));
             (month, tested)
         })
         .collect();
@@ -402,7 +402,7 @@ fn job_tests(job: &model::Note, opened: Option<(RwSignal<BTreeSet<String>>, Stri
     let count = job.tests.len() + job.more;
     (count > 0).then(|| {
         let tests = job.tests.iter().map(|test| (test.failure.clone(), test.aside.clone())).collect();
-        tests::failed_tests(tests, count, job.more(), opened)
+        junit::failed_tests(tests, count, job.more(), opened)
     })
 }
 

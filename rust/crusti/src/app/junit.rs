@@ -1,18 +1,131 @@
-//! The tests which failed, from the test results that are collected of runs: most failed over
-//! a month or year, and each time a test failed.
+//! The tests which failed, from the test results that are collected of runs, as JUnit has them:
+//! most failed over a month or year, each time a test failed, what the tests of each commit
+//! said, and the commits found by a test which failed on them. A plugin: all that CI's pages have
+//! of it is what it has for their slots.
 
-use super::fetch::{self, report_months};
+use super::fetch::{self, Fetched, Of, has_report, report_months};
+use super::files;
 use super::pages::Section;
+use super::plugin::{BranchYear, Column, Commits, Period, Plugin, Searched};
 use super::ui::{self, svg};
 use super::{this_year, today};
 use crate::chart::{self, Point};
-use crate::model::{self, TestFailure, TestRun, shards, when};
+use crate::model::{self, Commit, TestFailure, TestMonth, TestRun, shards, when};
 use crate::route::{Claim, Route};
 use leptos::prelude::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The test results of months.
+const TESTS: Of<TestMonth> = Of::new(model::TESTS);
+
+/// The plugin: the page of a test target, the tests which failed most under a month, a day and a
+/// year, what the tests of each commit said, and the commits which are found by them.
+pub fn plugin() -> Plugin {
+    Plugin {
+        name: "junit",
+        data: || fetch::register(TESTS, files::source()),
+        section: Some(section()),
+        period: Some(tests_summary),
+        year: Some(year_tests),
+        column: Some(Column { title: "Tests", class: "tests", cell: test_cell, shown: tests_shown }),
+        search: Some(search),
+    }
+}
+
+/// The test results of some months, once all of them are fetched, of those there are.
+pub struct Tested {
+    pub months: Vec<Arc<TestMonth>>,
+    /// Whether those of some months could not be had, or are not there.
+    pub problems: bool,
+    pub missing: bool,
+}
+
+impl Tested {
+    pub fn runs(&self) -> impl Iterator<Item = &TestRun> {
+        self.months.iter().flat_map(|m| &m.runs)
+    }
+}
+
+pub fn tested(months: &[String]) -> Option<Tested> {
+    // All of them are asked for, so that they are fetched at once, before any is waited for.
+    let fetched: Vec<Fetched<TestMonth>> = months.iter().map(|month| fetch::fetched(TESTS, month)).collect();
+    let mut found = Tested { months: Vec::new(), problems: false, missing: false };
+    for (month, fetched) in months.iter().zip(fetched) {
+        match fetched {
+            Fetched::Loading => return None,
+            Fetched::Loaded(tests) => found.months.push(tests),
+            // Not there, as it need not be, if there is no report of its month either, as then
+            // nothing of it is listed as having failed.
+            Fetched::Missing => found.missing |= has_report(month),
+            fetched => found.problems |= fetched.is_problem(),
+        }
+    }
+    Some(found)
+}
+
+/// The months whose test results a table of commits is of: its own, and the next, as a run may
+/// be after its commit, as that was when the table was made.
+fn months_of(commits: &Commits) -> Vec<String> {
+    model::months_and_next(&commits.months, &commits.today)
+}
+
+/// What the tests of a commit's runs said, once they are fetched.
+fn test_cell(commits: &Commits, commit: &Commit) -> AnyView {
+    let (months, branch, commit) = (months_of(commits), commits.branch.clone(), commit.clone());
+    (move || tested(&months).map(|found| tests_of(&commit, &model::runs_of_commit(found.runs(), &branch, &commit.sha)))).into_any()
+}
+
+fn tests_of(commit: &Commit, runs: &[TestRun]) -> AnyView {
+    if runs.is_empty() {
+        return view! { <span></span> }.into_any();
+    }
+    let failed: Vec<TestFailure> = runs.iter().flat_map(|r| r.failed.clone()).collect();
+    let targets: u32 = runs.iter().filter_map(|r| r.tests.as_ref()).map(|t| t.targets).sum();
+    let other = model::failed_without_tests(commit, runs);
+    let tag = (!other.is_empty()).then(|| {
+        view! {
+            <span class="tag" title=format!("{} failed, though none of its tests did", other.join(", "))>
+                "no test failed"
+            </span>
+        }
+    });
+    if failed.is_empty() {
+        let text = if targets > 0 { format!("{targets} passed") } else { String::new() };
+        return view! { <span class="muted">{text}</span>{tag} }.into_any();
+    }
+    let count = failed.len();
+    view! {
+        {failed_tests(failed.into_iter().map(|failure| (failure, None)).collect(), count, None, None)}
+        {tag}
+    }
+    .into_any()
+}
+
+/// A fingerprint of what the tests of each commit said, once they are fetched.
+fn tests_shown(commits: &Commits) -> Option<HashMap<String, u64>> {
+    let found = tested(&months_of(commits))?;
+    let runs: Vec<&TestRun> = found.runs().collect();
+    Some(model::tests_shown(&runs, &commits.branch))
+}
+
+/// The commits which are found by a test which failed on them, in the months there are reports
+/// of, once the test results of them are fetched.
+fn search(months: &[String], query: &str) -> Searched {
+    let Some(found) = tested(months) else {
+        return Searched { fetching: Some("the test results".into()), ..Searched::default() };
+    };
+    let problem = "Some of the test results could not be fetched or read, so tests which failed in them are not searched.";
+    Searched {
+        reasons: model::search_tests(found.runs(), query),
+        fetching: None,
+        problem: found.problems.then(|| problem.to_string()),
+    }
+}
 
 /// Where a test target is: `#/test/<package>:<target>`, which is its name as Bazel has it,
 /// without the `//` it starts with.
-pub const CLAIM: Claim = Claim { name: "test", rest: true };
+const CLAIM: Claim = Claim { name: "test", rest: true };
 
 /// The link to a test target, if it has a name.
 fn href(target: &str) -> Option<String> {
@@ -20,7 +133,7 @@ fn href(target: &str) -> Option<String> {
 }
 
 /// The tests, as a section of the site: the page of a test target.
-pub fn section() -> Section {
+fn section() -> Section {
     Section {
         claim: CLAIM,
         page: |rest| test_page(model::path_target(rest)),
@@ -36,7 +149,7 @@ pub fn section() -> Section {
     }
 }
 
-pub fn test_link(target: &str) -> impl IntoView + use<> {
+fn test_link(target: &str) -> impl IntoView + use<> {
     let href = href(target);
     view! { <a href=href title=target.to_string()><code>{target.to_string()}</code></a> }
 }
@@ -100,19 +213,19 @@ fn fetching() -> AnyView {
     ui::fetching("the test results".into())
 }
 
-pub(super) fn problem(tested: &fetch::Tested) -> Option<impl IntoView + use<>> {
+fn problem(tested: &Tested) -> Option<impl IntoView + use<>> {
     tested.problems.then(|| view! { <p class="note problem">"Some of the test results could not be fetched or read."</p> })
 }
 
 /// The tests which failed most, of a branch, or all of them, over a month or on a day, if any
 /// did in the runs whose tests were collected. Runs are by when they were, which may be after
 /// their commit.
-pub fn tests_summary(month: &str, day: Option<&str>, branch: &str) -> impl IntoView + use<> {
-    let months = vec![month.to_string()];
-    let period = day.unwrap_or(month).to_string();
-    let branch = branch.to_string();
-    move || {
-        let found = fetch::tested(&months)?;
+fn tests_summary(of: &Period) -> AnyView {
+    let months = vec![of.month.clone()];
+    let period = of.day.clone().unwrap_or_else(|| of.month.clone());
+    let branch = of.branch.clone();
+    (move || {
+        let found = tested(&months)?;
         let runs = model::runs_in(found.runs(), &branch, &period);
         let tallies = model::most_failed_tests(runs.iter().copied());
         if tallies.is_empty() {
@@ -147,7 +260,8 @@ pub fn tests_summary(month: &str, day: Option<&str>, branch: &str) -> impl IntoV
             }
             .into_any(),
         )
-    }
+    })
+    .into_any()
 }
 
 /// How many times a target failed, by week.
@@ -165,11 +279,10 @@ fn test_week_points(starts: &[String], runs: &[&TestRun], target: &str) -> Vec<P
 
 /// The tests which failed most, of a branch over a year, by week, if any did in the runs whose
 /// tests were collected.
-pub fn year_tests(months: &[String], year: i32, branch: &str) -> impl IntoView + use<> {
-    let months = months.to_vec();
-    let branch = branch.to_string();
-    move || {
-        let found = fetch::tested(&months)?;
+fn year_tests(of: &BranchYear) -> AnyView {
+    let (months, year, branch) = (of.months.clone(), of.year, of.branch.clone());
+    (move || {
+        let found = tested(&months)?;
         let runs = model::runs_in(found.runs(), &branch, "");
         let tallies: Vec<model::TestTally> = model::most_failed_tests(runs.iter().copied()).into_iter().take(20).collect();
         if tallies.is_empty() {
@@ -208,16 +321,17 @@ pub fn year_tests(months: &[String], year: i32, branch: &str) -> impl IntoView +
             }
             .into_any(),
         )
-    }
+    })
+    .into_any()
 }
 
 /// A test target, each time it failed, on any branch, in the test results there are.
-pub fn test_page(target: String) -> AnyView {
+fn test_page(target: String) -> AnyView {
     let year = this_year();
     let months = report_months();
     let shown = target.clone();
     let body = move || {
-        let Some(found) = fetch::tested(&months) else { return fetching() };
+        let Some(found) = tested(&months) else { return fetching() };
         let runs: Vec<&TestRun> = found.runs().collect();
         let seen = model::occurrences(runs.iter().copied(), &target);
         if seen.is_empty() {

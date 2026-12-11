@@ -1,8 +1,8 @@
 //! The test results of runs, as `ci/junit/index.py` in Envoy indexes them by month.
 
-use super::{Commit, string_or_number};
+use super::{Commit, Reason, fingerprint, string_or_number, words_match};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// The runs of a month whose test results are kept, as `junit/months/<month>.json`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -105,6 +105,39 @@ impl TestRun {
     pub fn short(&self) -> String {
         self.sha.chars().take(7).collect()
     }
+}
+
+/// Why commits are found by what is searched for, of the tests which failed on them: a test
+/// target, or the cases of it which did. Each by its branch and the first seven characters of
+/// its sha.
+pub fn search_tests<'a>(runs: impl IntoIterator<Item = &'a TestRun>, query: &str) -> Vec<((String, String), Reason)> {
+    let mut found = Vec::new();
+    for run in runs {
+        for failure in &run.failed {
+            let what = if words_match(&failure.target, query) {
+                failure.target.clone()
+            } else {
+                let cases: Vec<&str> = failure.cases.iter().filter(|c| words_match(c, query)).map(String::as_str).collect();
+                if cases.is_empty() {
+                    continue;
+                }
+                cases.join(", ")
+            };
+            let reason = Reason { place: format!("{}/{}", run.workflow, failure.job), what, url: run.run_url().map(String::from) };
+            found.push(((run.branch.clone(), run.short()), reason));
+        }
+    }
+    found
+}
+
+/// A fingerprint of what the tests of each commit of a branch said, by the first seven
+/// characters of its sha, of those which were tested, to tell which changed.
+pub fn tests_shown(runs: &[&TestRun], branch: &str) -> HashMap<String, u64> {
+    let mut tests: HashMap<String, Vec<&TestRun>> = HashMap::new();
+    for run in runs.iter().filter(|run| run.branch == branch) {
+        tests.entry(run.short()).or_default().push(run);
+    }
+    tests.into_iter().map(|(sha, runs)| (sha, fingerprint(&runs))).collect()
 }
 
 /// The runs which tested a commit of a branch, found by its first seven characters.
