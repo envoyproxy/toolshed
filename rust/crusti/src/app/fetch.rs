@@ -7,27 +7,20 @@
 
 use super::{flash, this_year, today, window};
 use crate::config::{Config, Where};
-use crate::model::{self, Badge, Data, Manifest, Report, Rotation, Tasks, TestMonth};
+use crate::model::{self, Badge, Kind, Manifest, Report, Rotation, Tasks, TestMonth};
 use crate::route;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::de::DeserializeOwned;
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::marker::PhantomData;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// What says where the data is, beside the site, if whoever serves it says.
 const CONFIG: &str = "config.json";
-/// Where the reports of months are, under the data.
-const MONTHS: &str = "stats/month/";
-/// Where the index of the test results of each month is.
-const TEST_MONTHS: &str = "junit/months/";
-/// Where the badges of branches are.
-const BADGES: &str = "stats/badge/";
-/// Where the rotation of who is on-call is.
-const ROTATION: &str = "oncall/rotation.json";
-/// Where what whoever is on-call has to do is.
-const TASKS: &str = "oncall/tasks.json";
 /// What says what there is under the data, as it is updated.
 const MANIFEST: &str = "manifest.json";
 
@@ -86,24 +79,153 @@ impl<T> Fetched<T> {
 
 /// What has been fetched of a kind, by what it is of, which the pages share. Each is a signal of
 /// its own, so that what reads one is told when it changes, and not when another does. The map is
-/// only told of when one is forgotten.
-pub type Store<T> = RwSignal<HashMap<String, ArcRwSignal<Fetched<T>>>>;
+/// only told of when one is forgotten. It is kept for as long as the site is open, whatever
+/// registered it, and not only for as long as that is there.
+pub type Store<T> = ArcRwSignal<HashMap<String, ArcRwSignal<Fetched<T>>>>;
 
 /// What is in a store of something, as it is fetched, which whoever reads it is told of when it
 /// changes.
-fn read<T: Send + Sync + 'static>(store: Store<T>, key: &str) -> Fetched<T> {
+fn read<T: Send + Sync + 'static>(store: &Store<T>, key: &str) -> Fetched<T> {
     store.with(|s| s.get(key).cloned()).map_or(Fetched::Loading, |entry| entry.get())
 }
 
-/// The stores, as the app has them.
+/// A kind of thing which is fetched, and what it is read as, by which its store is found. It is
+/// to be registered before it is first read, with `register`.
+pub struct Of<T> {
+    /// What it is known by, of those which are registered.
+    id: &'static str,
+    /// Which files under the data it is, if it is there, so that it is fetched again as they
+    /// change.
+    kind: Option<&'static Kind>,
+    read: PhantomData<fn() -> T>,
+}
+
+impl<T> Clone for Of<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Of<T> {}
+
+impl<T> Of<T> {
+    /// Of files under the data, which the manifest says of.
+    pub const fn under(kind: &'static Kind) -> Of<T> {
+        Of { id: kind.at, kind: Some(kind), read: PhantomData }
+    }
+
+    /// Of what is elsewhere, which nothing says has changed.
+    pub const fn elsewhere(id: &'static str) -> Of<T> {
+        Of { id, kind: None, read: PhantomData }
+    }
+}
+
+/// The reports of months.
+pub const MONTHS: Of<Report> = Of::under(&model::MONTHS);
+/// The test results of months.
+pub const TESTS: Of<TestMonth> = Of::under(&model::TESTS);
+/// The badges of branches.
+pub const BADGES: Of<Badge> = Of::under(&model::BADGES);
+/// The rotation of who is on-call.
+pub const ROTATION: Of<Rotation> = Of::under(&model::ROTATION);
+/// What whoever is on-call has to do.
+pub const TASKS: Of<Tasks> = Of::under(&model::TASKS);
+/// What the bucket lists of commits.
+const LISTINGS: Of<Listing> = Of::elsewhere("listings");
+
+/// The store of a kind, whatever it is read as, for what is done with all of them.
+trait Held {
+    fn id(&self) -> &'static str;
+    fn kind(&self) -> Option<&'static Kind>;
+    fn any(&self) -> &dyn Any;
+    /// Forgets what could not be fetched.
+    fn forget_failed(&self);
+    /// What it has, or is fetching.
+    fn keys(&self) -> Vec<String>;
+    /// Fetches again something it has, as `reload`.
+    fn reload(&self, unrefreshed: RwSignal<BTreeSet<String>>, key: String, url: String, path: String) -> Reload;
+}
+
+struct Holds<T: 'static> {
+    of: Of<T>,
+    store: Store<T>,
+}
+
+impl<T: DeserializeOwned + Send + Sync + 'static> Held for Holds<T> {
+    fn id(&self) -> &'static str {
+        self.of.id
+    }
+
+    fn kind(&self) -> Option<&'static Kind> {
+        self.of.kind
+    }
+
+    fn any(&self) -> &dyn Any {
+        self
+    }
+
+    fn forget_failed(&self) {
+        let failed = |f: &Fetched<T>| matches!(f, Fetched::Failed);
+        if self.store.with_untracked(|s| s.values().any(|entry| entry.with_untracked(failed))) {
+            // Those who read them are told, so that they fetch them again, even if the page
+            // is otherwise the same.
+            self.store.update(|s| s.retain(|_, entry| !entry.with_untracked(failed)));
+        }
+    }
+
+    fn keys(&self) -> Vec<String> {
+        self.store.with_untracked(|s| s.keys().cloned().collect())
+    }
+
+    fn reload(&self, unrefreshed: RwSignal<BTreeSet<String>>, key: String, url: String, path: String) -> Reload {
+        reload(&self.store, unrefreshed, key, url, path)
+    }
+}
+
+/// Registers a kind, with a store for it, which it then has for as long as the site is open:
+/// none is taken away. At any time before it is first read, as when the app starts, or by
+/// whatever reads it. To register it again as it is, is nothing, so that each of those which
+/// read it can. But not as something else, nor where the files of another kind are, as then
+/// which of them a file is would be whichever was registered first.
+pub fn register<T: DeserializeOwned + Send + Sync + 'static>(of: Of<T>) {
+    for held in held() {
+        if held.id() == of.id {
+            let same = held.kind() == of.kind && held.any().is::<Holds<T>>();
+            assert!(same, "{} is registered already, as something else", of.id);
+            return;
+        }
+        if let (Some(there), Some(kind)) = (held.kind(), of.kind) {
+            assert!(!kind.overlaps(there), "{} is where the files of {} are", kind.at, there.at);
+        }
+    }
+    let holds = Holds { of, store: ArcRwSignal::new(HashMap::new()) };
+    HELD.with_borrow_mut(|held| held.push(Rc::new(holds)));
+}
+
+/// Those which are registered.
+fn held() -> Vec<Rc<dyn Held>> {
+    HELD.with_borrow(Vec::clone)
+}
+
+/// The store of a kind, which is registered.
+fn store<T: 'static>(of: Of<T>) -> Store<T> {
+    // Found where they are kept, and not in a copy of them, as this is each time one is read.
+    HELD.with_borrow(|held| {
+        held.iter()
+            .find(|held| held.id() == of.id)
+            .and_then(|held| held.any().downcast_ref::<Holds<T>>().map(|holds| holds.store.clone()))
+    })
+    .unwrap_or_else(|| panic!("{} is not registered", of.id))
+}
+
+/// The URL of the file of something of a kind which is under the data.
+fn url_of(kind: &Kind, key: &str) -> String {
+    data(&route::encode(&kind.path(key), false))
+}
+
+/// What the app has of all that is fetched, beside the stores of each kind.
 #[derive(Clone, Copy)]
 pub struct Stores {
-    pub months: Store<Report>,
-    pub tests: Store<TestMonth>,
-    pub badges: Store<Badge>,
-    pub rotations: Store<Rotation>,
-    pub tasks: Store<Tasks>,
-    pub listings: Store<Listing>,
     /// The months there are reports of, once they are found, if they could be.
     pub known: RwSignal<Option<BTreeSet<String>>>,
     /// What could not be fetched again, or read, when it changed, by its path, so that what is
@@ -113,36 +235,22 @@ pub struct Stores {
 
 impl Stores {
     pub fn provide() -> Stores {
-        let stores = Stores {
-            months: RwSignal::new(HashMap::new()),
-            tests: RwSignal::new(HashMap::new()),
-            badges: RwSignal::new(HashMap::new()),
-            rotations: RwSignal::new(HashMap::new()),
-            tasks: RwSignal::new(HashMap::new()),
-            listings: RwSignal::new(HashMap::new()),
-            known: RwSignal::new(None),
-            unrefreshed: RwSignal::new(BTreeSet::new()),
-        };
+        register(MONTHS);
+        register(TESTS);
+        register(BADGES);
+        register(ROTATION);
+        register(TASKS);
+        register(LISTINGS);
+        let stores = Stores { known: RwSignal::new(None), unrefreshed: RwSignal::new(BTreeSet::new()) };
         provide_context(stores);
         stores
     }
 
     /// Forgets what could not be fetched, so that it is again, as a page is gone to.
     pub fn forget_failed(&self) {
-        fn forget<T: Send + Sync + 'static>(store: Store<T>) {
-            let failed = |f: &Fetched<T>| matches!(f, Fetched::Failed);
-            if store.with_untracked(|s| s.values().any(|entry| entry.with_untracked(failed))) {
-                // Those who read them are told, so that they fetch them again, even if the page
-                // is otherwise the same.
-                store.update(|s| s.retain(|_, entry| !entry.with_untracked(failed)));
-            }
+        for held in held() {
+            held.forget_failed();
         }
-        forget(self.months);
-        forget(self.tests);
-        forget(self.badges);
-        forget(self.rotations);
-        forget(self.tasks);
-        forget(self.listings);
     }
 }
 
@@ -171,7 +279,7 @@ async fn get<T: DeserializeOwned>(url: &str) -> Fetched<T> {
 }
 
 /// Fetches something into its store, if it is not there already.
-fn load<T: DeserializeOwned + Send + Sync + 'static>(store: Store<T>, key: &str, url: String) {
+fn load<T: DeserializeOwned + Send + Sync + 'static>(store: &Store<T>, key: &str, url: String) {
     if store.with_untracked(|s| s.contains_key(key)) {
         return;
     }
@@ -239,7 +347,7 @@ enum Reload {
 /// Fetches again something which is in its store, as it changed, and puts it there in place of
 /// what was, once it is there, so that what is shown of it is not gone meanwhile. Until it is, the
 /// file it is from is kept as stale, to be tried again.
-fn reload<T>(store: Store<T>, unrefreshed: RwSignal<BTreeSet<String>>, key: String, url: String, path: String) -> Reload
+fn reload<T>(store: &Store<T>, unrefreshed: RwSignal<BTreeSet<String>>, key: String, url: String, path: String) -> Reload
 where
     T: DeserializeOwned + Send + Sync + 'static,
 {
@@ -288,7 +396,7 @@ where
 /// gone.
 pub fn changed(stores: Stores, manifest: &Manifest, before: &Manifest) {
     for path in manifest.changed(before) {
-        if let Some(Data::Month(month)) = Data::of(path) {
+        if let Some(month) = model::MONTHS.key(path) {
             // Only if which there are changes, so that what reads them is not made again for nothing.
             let there = manifest.files.contains_key(path);
             let held = |known: &Option<BTreeSet<String>>| known.as_ref().map(|known| known.contains(&month));
@@ -323,29 +431,22 @@ pub fn reconcile(stores: Stores, manifest: &Manifest) {
     let months: BTreeSet<String> = manifest
         .files
         .keys()
-        .filter_map(|path| match Data::of(path) {
-            Some(Data::Month(month)) => Some(month),
-            _ => None,
-        })
+        .filter_map(|path| model::MONTHS.key(path))
         .collect();
     let months = Some(months);
     if stores.known.with_untracked(|known| *known != months) {
         stores.known.set(months);
     }
     changed(stores, manifest, &Manifest::default());
-    fn held<T: Send + Sync + 'static>(store: Store<T>, of: fn(String) -> Data) -> Vec<String> {
-        store.with_untracked(|s| s.keys().map(|key| of(key.clone()).path()).collect())
-    }
-    let paths = [
-        held(stores.months, Data::Month),
-        held(stores.tests, Data::Tests),
-        held(stores.badges, Data::Badge),
-        held(stores.rotations, |_| Data::Rotation),
-        held(stores.tasks, |_| Data::Tasks),
-    ];
+    // All that the page has of what is under the data, of every kind.
+    let paths: Vec<String> = held()
+        .iter()
+        .filter_map(|held| Some((held.kind()?, held.keys())))
+        .flat_map(|(kind, keys)| keys.into_iter().map(move |key| kind.path(&key)))
+        .collect();
     STALE.with(|stale| {
         let mut stale = stale.borrow_mut();
-        for path in paths.into_iter().flatten() {
+        for path in paths {
             stale.entry(path).or_default();
         }
     });
@@ -356,14 +457,15 @@ pub fn reconcile(stores: Stores, manifest: &Manifest) {
 pub fn refresh(stores: Stores) {
     let paths: Vec<String> =
         STALE.with(|stale| stale.borrow().iter().filter(|(_, this)| !this.fetching).map(|(p, _)| p.clone()).collect());
+    // By whichever kind each is of, of those which are registered.
+    let held = held();
+    let kinds: Vec<&Kind> = held.iter().filter_map(|held| held.kind()).collect();
     for path in paths {
         let url = data(&route::encode(&path, false));
-        let reload = match Data::of(&path) {
-            Some(Data::Month(month)) => reload(stores.months, stores.unrefreshed, month, url, path.clone()),
-            Some(Data::Tests(month)) => reload(stores.tests, stores.unrefreshed, month, url, path.clone()),
-            Some(Data::Badge(badge)) => reload(stores.badges, stores.unrefreshed, badge, url, path.clone()),
-            Some(Data::Rotation) => reload(stores.rotations, stores.unrefreshed, String::new(), url, path.clone()),
-            Some(Data::Tasks) => reload(stores.tasks, stores.unrefreshed, String::new(), url, path.clone()),
+        let of = model::kind_of(kinds.iter().copied(), &path)
+            .and_then(|(kind, key)| Some((held.iter().find(|held| held.kind() == Some(kind))?, key)));
+        let reload = match of {
+            Some((held, key)) => held.reload(stores.unrefreshed, key, url, path.clone()),
             None => Reload::NotHeld,
         };
         STALE.with(|stale| {
@@ -388,12 +490,12 @@ pub async fn manifest() -> Fetched<Manifest> {
 
 /// The report of a month, which is fetched if it has not been.
 pub fn report(month: &str) -> Fetched<Report> {
-    let months = stores().months;
+    let months = store(MONTHS);
     if !has_report(month) {
         return Fetched::Missing;
     }
-    load(months, month, data(&format!("{MONTHS}{month}.json")));
-    read(months, month)
+    load(&months, month, url_of(&model::MONTHS, month));
+    read(&months, month)
 }
 
 /// The reports of some months, once all of them are fetched, and the months whose could not be
@@ -439,13 +541,13 @@ impl Tested {
 }
 
 pub fn tested(months: &[String]) -> Option<Tested> {
-    let tests = stores().tests;
+    let tests = store(TESTS);
     for month in months {
-        load(tests, month, data(&format!("{TEST_MONTHS}{month}.json")));
+        load(&tests, month, url_of(&model::TESTS, month));
     }
     let mut found = Tested { months: Vec::new(), problems: false, missing: false };
     for month in months {
-        match read(tests, month) {
+        match read(&tests, month) {
             Fetched::Loading => return None,
             Fetched::Loaded(tests) => found.months.push(tests),
             // Not there, as it need not be, if there is no report of its month either, as then
@@ -459,31 +561,31 @@ pub fn tested(months: &[String]) -> Option<Tested> {
 
 /// A badge of a branch, `status`, `week` or `month`.
 pub fn badge(branch: &str, name: &str) -> Fetched<Badge> {
-    let badges = stores().badges;
+    let badges = store(BADGES);
     let key = format!("{branch}/{name}");
-    load(badges, &key, data(&format!("{BADGES}{}/{name}.json", route::encode(branch, false))));
-    read(badges, &key)
+    load(&badges, &key, url_of(&model::BADGES, &key));
+    read(&badges, &key)
 }
 
 /// The rotation of who is on-call, of which there is one.
 pub fn rotation() -> Fetched<Rotation> {
-    let rotations = stores().rotations;
-    load(rotations, "", data(ROTATION));
-    read(rotations, "")
+    let rotations = store(ROTATION);
+    load(&rotations, "", url_of(&model::ROTATION, ""));
+    read(&rotations, "")
 }
 
-/// What whoever is on-call has to do, of which there is one.
-/// Whether what is had of something is as it was before it changed, as it could not be fetched
-/// again, or read, since; which whoever reads it is told of when it changes.
-pub fn unrefreshed(data: Data) -> bool {
-    let path = data.path();
+/// Whether what is had of something of a kind is as it was before it changed, as it could not
+/// be fetched again, or read, since; which whoever reads it is told of when it changes.
+pub fn unrefreshed(kind: &Kind, key: &str) -> bool {
+    let path = kind.path(key);
     stores().unrefreshed.with(|u| u.contains(&path))
 }
 
+/// What whoever is on-call has to do, of which there is one.
 pub fn tasks() -> Fetched<Tasks> {
-    let tasks = stores().tasks;
-    load(tasks, "", data(TASKS));
-    read(tasks, "")
+    let tasks = store(TASKS);
+    load(&tasks, "", url_of(&model::TASKS, ""));
+    read(&tasks, "")
 }
 
 /// What the bucket has under a prefix, as its API lists it.
@@ -498,9 +600,9 @@ pub struct Listing {
 pub fn artifacts(short: &str) -> Vec<String> {
     let prefix = format!("{}/", route::encode(short, true));
     let Some(url) = WHERE.with(|w| w.borrow().listing(&prefix, true)) else { return Vec::new() };
-    let listings = stores().listings;
-    load(listings, short, url);
-    read(listings, short).loaded().map_or_else(Vec::new, |listing| {
+    let listings = store(LISTINGS);
+    load(&listings, short, url);
+    read(&listings, short).loaded().map_or_else(Vec::new, |listing| {
         listing
             .prefixes
             .iter()
@@ -512,6 +614,8 @@ pub fn artifacts(short: &str) -> Vec<String> {
 thread_local! {
     /// Where the data is, once the site is configured.
     static WHERE: RefCell<Where> = RefCell::new(Where::default());
+    /// The stores of the kinds which are registered.
+    static HELD: RefCell<Vec<Rc<dyn Held>>> = const { RefCell::new(Vec::new()) };
     /// The files under the data which changed, and which the page may have, until they are
     /// fetched again.
     static STALE: RefCell<BTreeMap<String, Stale>> = const { RefCell::new(BTreeMap::new()) };
@@ -561,7 +665,8 @@ pub async fn configure() {
 /// Finds which months there are reports of: from the bucket's listing, where there is a bucket,
 /// or else from the directory's, as a local server lists it.
 pub async fn find_reports(stores: Stores) {
-    let url = WHERE.with(|w| w.borrow().listing(MONTHS, false)).unwrap_or_else(|| data(MONTHS));
+    let at = model::MONTHS.at;
+    let url = WHERE.with(|w| w.borrow().listing(at, false)).unwrap_or_else(|| data(at));
     let found = match request(&url).send().await {
         Ok(response) if response.ok() => response.text().await.ok().map(|text| model::report_months(&text)),
         _ => None,
