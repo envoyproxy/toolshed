@@ -32,7 +32,7 @@ leptos = { version = "0.8", features = ["csr"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["Document", "DomTokenList", "Element", "Event", "EventTarget", "History", "HtmlSelectElement", "Location", "MouseEvent", "Node", "RequestCache", "Storage", "Window"] }
+web-sys = { version = "0.3", features = ["Document", "DomTokenList", "Element", "Event", "EventTarget", "History", "HtmlSelectElement", "Location", "MouseEvent", "Node", "NodeList", "RequestCache", "Storage", "Window"] }
 
 # The site is only built for the web.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

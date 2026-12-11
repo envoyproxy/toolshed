@@ -200,7 +200,7 @@ pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], month
             .take(filter.shown.get())
             .map(|commit| {
                 let short = commit.short();
-                let more = columns.iter().map(|column| view! { <td class=column.class>{(column.cell)(&of, commit)}</td> }).collect_view();
+                let more = columns.iter().map(|column| view! { <td class=column.class>{plugin::cell(*column, &of, commit)}</td> }).collect_view();
                 let kept = short.clone();
                 let artifacts = move || {
                     fetch::artifacts(&kept)

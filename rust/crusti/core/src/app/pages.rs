@@ -5,6 +5,7 @@
 //! where the page is is first read.
 
 use crate::route::Claim;
+use crate::view::View;
 use leptos::prelude::*;
 use std::cell::RefCell;
 
@@ -14,11 +15,13 @@ pub type Crumb = (String, Option<String>);
 #[derive(Clone, Copy)]
 pub struct Section {
     pub claim: Claim,
-    /// The page, at what is after its name.
-    pub page: fn(&str) -> AnyView,
+    /// The page, at what is after its name. It is asked again when what the plugin read
+    /// changes.
+    pub page: fn(&str) -> View,
     /// The steps to it.
     pub crumbs: fn(&str) -> Vec<Crumb>,
-    /// What it has in the header of every page.
+    /// What it has in the header of every page. The plugin still draws this itself: it is
+    /// not a `View` yet, and moves with on-call.
     pub header: Option<fn() -> AnyView>,
 }
 
@@ -48,7 +51,9 @@ pub fn claims() -> Vec<Claim> {
 
 /// The page of a section, at what is after its name, or nothing if there is no such section.
 pub fn page(name: &str, rest: &str) -> AnyView {
-    section(name).map_or_else(|| ().into_any(), |section| (section.page)(rest))
+    let Some(page) = section(name).map(|section| section.page) else { return ().into_any() };
+    let rest = rest.to_string();
+    super::render::live(move || page(&rest)).into_any()
 }
 
 /// The steps to a page of a section.

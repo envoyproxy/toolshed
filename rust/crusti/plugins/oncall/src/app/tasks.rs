@@ -4,6 +4,7 @@
 
 use crusti::app::fetch;
 use crusti::app::flash::{self, flash};
+use crusti::app::render;
 use crusti::app::ui;
 use crusti::model::{self, Report};
 use crusti_junit::app as junit;
@@ -11,7 +12,6 @@ use crate as own;
 use crate::{Columns, Had, Item, Known, List, Source, VIEWED_KEY, Viewed, chosen, known};
 use crusti::route;
 use leptos::prelude::*;
-use std::collections::BTreeSet;
 
 /// The default branch, as the site has it elsewhere.
 const BRANCH: &str = "main";
@@ -236,9 +236,6 @@ struct Looked {
     /// What is waiting, if it is all known, as it is not if GitHub did not give all of it.
     waiting: Option<Vec<String>>,
     as_of: String,
-    /// Which of the tests which failed are unfolded, by what they are under, so they stay so as
-    /// the page is drawn again, as it is each minute.
-    opened: RwSignal<BTreeSet<String>>,
 }
 
 impl Looked {
@@ -372,8 +369,9 @@ fn row(item: &Item, columns: Columns, now: &str, looked: &Looked, changed: bool)
                     let class = format!("mark {}", status.text_class());
                     view! { <span class=class title=why></span><span class="visually-hidden">{format!("{why}: ")}</span> }
                 });
-                let opened = item.sha.as_ref().map(|sha| (looked.opened, format!("{sha} {} {}", note.text, note.href.as_deref().unwrap_or_default())));
-                view! { <div>{mark}{text}{aside}{job_tests(note, opened)}</div> }
+                // The fold stays open when the page is drawn again, as it is each minute.
+                let key = item.sha.as_ref().map(|sha| format!("oncall/{sha} {} {}", note.text, note.href.as_deref().unwrap_or_default()));
+                view! { <div>{mark}{text}{aside}{job_tests(note, key)}</div> }
             })
             .collect_view();
         view! { <td class="notes">{notes}</td> }
@@ -409,11 +407,11 @@ fn row(item: &Item, columns: Columns, now: &str, looked: &Looked, changed: bool)
 
 /// The tests which failed of a job, if any did, as they are shown wherever they are, with
 /// whether they failed of other commits, and whether it is open kept as it is looked at.
-fn job_tests(job: &own::Note, opened: Option<(RwSignal<BTreeSet<String>>, String)>) -> Option<impl IntoView + use<>> {
+fn job_tests(job: &own::Note, key: Option<String>) -> Option<impl IntoView + use<>> {
     let count = job.tests.len() + job.more;
     (count > 0).then(|| {
         let tests = job.tests.iter().map(|test| (test.failure.clone(), test.aside.clone())).collect();
-        junit::failed_tests(tests, count, job.more(), opened)
+        render::view(vec![crusti_junit::views::failed_tests(tests, count, job.more(), key)])
     })
 }
 
@@ -455,7 +453,7 @@ fn table(list: &List, shown: RwSignal<usize>, now: &str, looked: &Looked) -> Any
 
 /// What there is to do, as lists to choose from, and the one which is chosen: the one `asked`
 /// for, or else the first which has anything in it.
-pub fn tasks(asked: Option<String>, shown: RwSignal<usize>, viewed: RwSignal<Viewed>, opened: RwSignal<BTreeSet<String>>) -> AnyView {
+pub fn tasks(asked: Option<String>, shown: RwSignal<usize>, viewed: RwSignal<Viewed>) -> AnyView {
     let now = now();
     // Nor until what failed is known, so that its chip is not left out, as if it were clear.
     let (Some(Waiting { tasks, of_tasks, mut lists }), Some(Failed { list: failing, said: failing_said, .. })) = (waiting(&now), failing()) else {
@@ -478,7 +476,7 @@ pub fn tasks(asked: Option<String>, shown: RwSignal<usize>, viewed: RwSignal<Vie
     // and never as of lists which could not be, lest all that was looked at be forgotten.
     let deploys = lists.iter().find(|list| list.key == "deploys" && !list.unknown);
     let waiting = deploys.map(List::to_look_at).filter(|_| all_waiting);
-    let looked = Looked { viewed, waiting, as_of, opened };
+    let looked = Looked { viewed, waiting, as_of };
     if deploys.is_some() {
         looked.keep(None);
     }

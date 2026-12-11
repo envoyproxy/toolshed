@@ -1,10 +1,12 @@
 //! Charts, as SVG, which the pages put in as they are.
 
+use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
 /// A week, or whatever a chart is of: its value, if there is one, what is said of it on hover,
 /// and where it links to, if anywhere.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Point {
     pub value: Option<f64>,
     pub tip: String,

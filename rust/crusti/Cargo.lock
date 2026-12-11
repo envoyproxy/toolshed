@@ -267,11 +267,8 @@ name = "crusti-junit"
 version = "0.4.0"
 dependencies = [
  "crusti",
- "leptos",
  "serde",
  "serde_json",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]

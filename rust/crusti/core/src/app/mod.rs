@@ -9,6 +9,7 @@ mod live;
 mod month;
 pub mod pages;
 pub mod plugin;
+pub mod render;
 mod runs;
 mod search;
 mod source;
@@ -131,6 +132,7 @@ fn app(plugins: Vec<plugin::Plugin>) -> impl IntoView {
     let go = move || {
         // As does going to another page, or another view of one, which is drawn afresh.
         flash::left_page();
+        render::left_page();
         fetch::forget_listed();
         stores.forget_failed();
         route.set(current_route());
