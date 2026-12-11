@@ -3,6 +3,7 @@
 //! said, and the commits found by a test which failed on them. A plugin: all that CI's pages have
 //! of it is what it has for their slots.
 
+use super::{TestFailure, TestMonth, TestRun, shards};
 use crate::app::fetch::{self, Fetched, Of, has_report, report_months};
 use crate::app::files;
 use crate::app::pages::Section;
@@ -10,7 +11,7 @@ use crate::app::plugin::{self, BranchYear, Column, Commits, Period, Plugin, Sear
 use crate::app::ui::{self, svg};
 use crate::app::{this_year, today};
 use crate::chart::{self, Point};
-use crate::model::{self, Commit, TestFailure, TestMonth, TestRun, shards, when};
+use crate::model::{self, Commit, when};
 use crate::route::{Claim, Route};
 use leptos::prelude::*;
 use std::collections::HashMap;
@@ -26,14 +27,19 @@ pub fn there() -> bool {
 }
 
 /// The test results of months.
-const TESTS: Of<TestMonth> = Of::new(model::TESTS);
+const TESTS: Of<TestMonth> = Of::new(super::TESTS);
 
 /// The plugin: the page of a test target, the tests which failed most under a month, a day and a
 /// year, what the tests of each commit said, and the commits which are found by them.
 pub fn plugin() -> Plugin {
     Plugin {
         name: NAME,
-        data: || fetch::register(TESTS, files::source()),
+        data: || {
+            for (kind, at) in super::KEPT {
+                files::keep(kind, at);
+            }
+            fetch::register(TESTS, files::source());
+        },
         fills: || {},
         provides: || {},
         section: Some(section()),
@@ -84,7 +90,7 @@ fn months_of(commits: &Commits) -> Vec<String> {
 /// What the tests of a commit's runs said, once they are fetched.
 fn test_cell(commits: &Commits, commit: &Commit) -> AnyView {
     let (months, branch, commit) = (months_of(commits), commits.branch.clone(), commit.clone());
-    (move || tested(&months).map(|found| tests_of(&commit, &model::runs_of_commit(found.runs(), &branch, &commit.sha)))).into_any()
+    (move || tested(&months).map(|found| tests_of(&commit, &super::runs_of_commit(found.runs(), &branch, &commit.sha)))).into_any()
 }
 
 fn tests_of(commit: &Commit, runs: &[TestRun]) -> AnyView {
@@ -93,7 +99,7 @@ fn tests_of(commit: &Commit, runs: &[TestRun]) -> AnyView {
     }
     let failed: Vec<TestFailure> = runs.iter().flat_map(|r| r.failed.clone()).collect();
     let targets: u32 = runs.iter().filter_map(|r| r.tests.as_ref()).map(|t| t.targets).sum();
-    let other = model::failed_without_tests(commit, runs);
+    let other = super::failed_without_tests(commit, runs);
     let tag = (!other.is_empty()).then(|| {
         view! {
             <span class="tag" title=format!("{} failed, though none of its tests did", other.join(", "))>
@@ -117,7 +123,7 @@ fn tests_of(commit: &Commit, runs: &[TestRun]) -> AnyView {
 fn tests_shown(commits: &Commits) -> Option<HashMap<String, u64>> {
     let found = tested(&months_of(commits))?;
     let runs: Vec<&TestRun> = found.runs().collect();
-    Some(model::tests_shown(&runs, &commits.branch))
+    Some(super::tests_shown(&runs, &commits.branch))
 }
 
 /// The commits which are found by a test which failed on them, in the months there are reports
@@ -128,7 +134,7 @@ fn search(months: &[String], query: &str) -> Searched {
     };
     let problem = "Some of the test results could not be fetched or read, so tests which failed in them are not searched.";
     Searched {
-        reasons: model::search_tests(found.runs(), query),
+        reasons: super::search_tests(found.runs(), query),
         fetching: None,
         problem: found.problems.then(|| problem.to_string()),
     }
@@ -140,20 +146,20 @@ const CLAIM: Claim = Claim { name: "test", rest: true };
 
 /// The link to a test target, if it has a name.
 fn href(target: &str) -> Option<String> {
-    CLAIM.href(model::target_path(target))
+    CLAIM.href(super::target_path(target))
 }
 
 /// The tests, as a section of the site: the page of a test target.
 fn section() -> Section {
     Section {
         claim: CLAIM,
-        page: |rest| test_page(model::path_target(rest)),
+        page: |rest| test_page(super::path_target(rest)),
         crumbs: |rest| {
             let year = this_year();
             vec![
                 (year.to_string(), Some(Route::Year(Some(year)).href())),
                 ("tests".into(), None),
-                (model::path_target(rest), None),
+                (super::path_target(rest), None),
             ]
         },
         header: None,
@@ -215,7 +221,7 @@ pub fn failed_tests(
     let more = more.map(|more| view! { <li class="muted">{more}</li> });
     view! {
         <details class="failed-tests" open=open on:toggle=toggled>
-            <summary class="tests-failed">{model::failed_count(count)}</summary>
+            <summary class="tests-failed">{super::failed_count(count)}</summary>
             <ul class="tests">{items}{more}</ul>
         </details>
     }
@@ -238,8 +244,8 @@ fn tests_summary(of: &Period) -> AnyView {
     let branch = of.branch.clone();
     (move || {
         let found = tested(&months)?;
-        let runs = model::runs_in(found.runs(), &branch, &period);
-        let tallies = model::most_failed_tests(runs.iter().copied());
+        let runs = super::runs_in(found.runs(), &branch, &period);
+        let tallies = super::most_failed_tests(runs.iter().copied());
         if tallies.is_empty() {
             return problem(&found).map(IntoAny::into_any);
         }
@@ -263,7 +269,7 @@ fn tests_summary(of: &Period) -> AnyView {
                 <section>
                     <h2 class="failed">"Failed tests"</h2>
                     {problem(&found)}
-                    <p class="note">{format!("Of {} runs whose tests were collected.", model::with_tests(&runs))}</p>
+                    <p class="note">{format!("Of {} runs whose tests were collected.", super::with_tests(&runs))}</p>
                     <table class="list">
                         <thead><tr><th></th><th class="num">"Failed"</th><th>"In"</th><th>"Last (UTC)"</th></tr></thead>
                         <tbody>{rows}</tbody>
@@ -280,7 +286,7 @@ fn tests_summary(of: &Period) -> AnyView {
 fn test_week_points(starts: &[String], runs: &[&TestRun], target: &str) -> Vec<Point> {
     starts
         .iter()
-        .zip(model::failed_by_week(starts, runs, target))
+        .zip(super::failed_by_week(starts, runs, target))
         .map(|(start, failed)| Point {
             value: Some(f64::from(failed)),
             tip: format!("Week of {start}: failed {failed} times"),
@@ -295,8 +301,8 @@ fn year_tests(of: &BranchYear) -> AnyView {
     let (months, year, branch) = (of.months.clone(), of.year, of.branch.clone());
     (move || {
         let found = tested(&months)?;
-        let runs = model::runs_in(found.runs(), &branch, "");
-        let tallies: Vec<model::TestTally> = model::most_failed_tests(runs.iter().copied()).into_iter().take(20).collect();
+        let runs = super::runs_in(found.runs(), &branch, "");
+        let tallies: Vec<super::TestTally> = super::most_failed_tests(runs.iter().copied()).into_iter().take(20).collect();
         if tallies.is_empty() {
             return problem(&found).map(IntoAny::into_any);
         }
@@ -323,7 +329,7 @@ fn year_tests(of: &BranchYear) -> AnyView {
                 <h2 class="failed">"Failed tests"</h2>
                 {problem(&found)}
                 <p class="note">
-                    {format!("Of {} runs whose tests were collected, since {first}. ", model::with_tests(&runs))}
+                    {format!("Of {} runs whose tests were collected, since {first}. ", super::with_tests(&runs))}
                     {format!("The bars are how many times, by week, and share a scale, up to {max:.0}.")}
                 </p>
                 <table class="list trends">
@@ -345,7 +351,7 @@ fn test_page(target: String) -> AnyView {
     let body = move || {
         let Some(found) = tested(&months) else { return fetching() };
         let runs: Vec<&TestRun> = found.runs().collect();
-        let seen = model::occurrences(runs.iter().copied(), &target);
+        let seen = super::occurrences(runs.iter().copied(), &target);
         if seen.is_empty() {
             return view! {
                 {problem(&found)}

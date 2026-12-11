@@ -16,23 +16,21 @@ pub(crate) mod theme;
 pub(crate) mod ui;
 mod year;
 
-use crate::plugins::engflow::app as engflow;
-use crate::plugins::junit::app as junit;
-use crate::plugins::oncall::app as oncall;
 use crate::route::Route;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
-pub fn start() {
+/// Starts the site with these plugins, registered in this order.
+pub fn start(plugins: Vec<plugin::Plugin>) {
     console_error_panic_hook::set_once();
     // Where the data is is found first, as all that is on the page, the header too, is fetched
     // from there, from as soon as it is. Not with leptos' `spawn_local`, as what that runs on is
     // only started once something is mounted.
-    wasm_bindgen_futures::spawn_local(async {
+    wasm_bindgen_futures::spawn_local(async move {
         files::configure().await;
-        mount_to_body(app);
+        mount_to_body(move || app(plugins));
     });
 }
 
@@ -104,14 +102,14 @@ pub(crate) fn this_year() -> i32 {
     today().get(..4).and_then(|year| year.parse().ok()).unwrap_or(2026)
 }
 
-fn app() -> impl IntoView {
+fn app(plugins: Vec<plugin::Plugin>) -> impl IntoView {
     let stores = fetch::Stores::provide();
     Day::provide();
     // Plugins register before the route is first read, because their claims are part of
     // parsing it, and after the day is provided, because a `provides` hook may read it.
-    plugin::register(junit::plugin());
-    plugin::register(engflow::plugin());
-    plugin::register(oncall::plugin());
+    for plugin in plugins {
+        plugin::register(plugin);
+    }
     let route = RwSignal::new(current_route());
     ui::open_elsewhere();
     let ready = RwSignal::new(false);

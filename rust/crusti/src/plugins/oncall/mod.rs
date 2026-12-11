@@ -2,8 +2,8 @@
 //! are kept beside the site as `oncall/rotation.json`, and what is worked out from them.
 //!
 //! This module is the on-call plugin. It also holds the on-call task lists. `app` is the page
-//! and the header badge, and `cli` is the `oncall` command. The core only registers it, apart
-//! from the table of file paths in `model::manifest`, which still lists on-call's two kinds.
+//! and the header badge, and `cli` is the `oncall` command. The core does not name it: the
+//! site passes it in at startup, and it tells the file source where its two kinds are kept.
 //!
 //! It uses JUnit's test results to name the tests that failed. If JUnit is not registered it
 //! works from the reports alone.
@@ -30,9 +30,20 @@ pub mod app;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
 
-use crate::model::{day_number, day_numbered};
+use crate::model::{Files, Kind, Named, day_number, day_numbered};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+
+/// The on-call rotation, as a kind of data.
+pub const ROTATION: Kind = Kind("rotation");
+/// Where the rotation is kept: one file.
+pub const ROTATION_FILES: Files = Files { at: "oncall/rotation", named: Named::One };
+/// The on-call task list, as a kind of data.
+pub const TASKS: Kind = Kind("tasks");
+/// Where the task list is kept: one file.
+pub const TASKS_FILES: Files = Files { at: "oncall/tasks", named: Named::One };
+/// Every kind the plugin keeps as files, with where. The plugin registers exactly these.
+pub const KEPT: [(Kind, Files); 2] = [(ROTATION, ROTATION_FILES), (TASKS, TASKS_FILES)];
 
 /// The most days an override may be for, which is a year: more than that is of the rotation.
 pub const LONGEST_OVERRIDE: i64 = 366;

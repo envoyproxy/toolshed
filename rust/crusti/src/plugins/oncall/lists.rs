@@ -3,7 +3,8 @@
 //! green lately, from the reports.
 
 use super::{Ci, Decision, Deploy, Issue, Known, Pull, Tasks, Viewed, is_branch, viewed_key};
-use crate::model::{Commit, Report, TestFailure, TestRun, age_since, failed_count, failure_of, is_failed, job_label, job_labels, runs_of_commit, seconds_of};
+use crate::model::{Commit, Report, age_since, failure_of, is_failed, job_label, job_labels, seconds_of};
+use crate::plugins::junit::{TestFailure, TestRun, failed_count, runs_of_commit};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many of the tests which failed of a commit are named.

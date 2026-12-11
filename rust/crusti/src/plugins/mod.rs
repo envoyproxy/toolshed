@@ -13,3 +13,19 @@ pub mod engflow;
 pub mod junit;
 pub mod oncall;
 pub mod slot;
+
+#[cfg(test)]
+mod tests {
+    use super::{junit, oncall};
+    use crate::model::{FILES, add_files};
+
+    // The file source builds this table as the plugins register, from each plugin's `KEPT`. A
+    // clash panics the site at startup, so check the real paths here.
+    #[test]
+    fn the_files_of_the_plugins_do_not_overlap() {
+        let mut table = FILES.to_vec();
+        for (kind, files) in junit::KEPT.into_iter().chain(oncall::KEPT) {
+            assert_eq!(add_files(&mut table, kind, files), Ok(()));
+        }
+    }
+}

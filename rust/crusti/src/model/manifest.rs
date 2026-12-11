@@ -34,14 +34,8 @@ pub struct Kind(pub &'static str);
 
 /// The report of a month.
 pub const MONTHS: Kind = Kind("reports");
-/// The test results of a month.
-pub const TESTS: Kind = Kind("tests");
 /// A badge of a branch, as `<branch>/<name>`.
 pub const BADGES: Kind = Kind("badges");
-/// Who is on-call, of which there is one.
-pub const ROTATION: Kind = Kind("rotation");
-/// What whoever is on-call has to do, of which there is one.
-pub const TASKS: Kind = Kind("tasks");
 
 /// Something of a kind: which kind, by its name, and what it is of, which of a kind there is one
 /// of is nothing. As plain text, as it is what a source is asked for, and says has changed.
@@ -78,14 +72,10 @@ pub struct Files {
     pub named: Named,
 }
 
-/// The files of the kinds there are so far, which are all kept as files.
-pub const FILES: [(Kind, Files); 5] = [
-    (MONTHS, Files { at: "stats/month/", named: Named::Each }),
-    (TESTS, Files { at: "junit/months/", named: Named::Each }),
-    (BADGES, Files { at: "stats/badge/", named: Named::EachOf }),
-    (ROTATION, Files { at: "oncall/rotation", named: Named::One }),
-    (TASKS, Files { at: "oncall/tasks", named: Named::One }),
-];
+/// Where the core's own kinds are kept. A plugin says where its kinds are when it registers
+/// them with the file source.
+pub const FILES: [(Kind, Files); 2] =
+    [(MONTHS, Files { at: "stats/month/", named: Named::Each }), (BADGES, Files { at: "stats/badge/", named: Named::EachOf })];
 
 impl Files {
     /// What a file is of, by its path under the data, if it is one of these, which of the one
@@ -123,6 +113,20 @@ impl Files {
             Named::Each | Named::EachOf => format!("{}{key}.json", self.at),
         }
     }
+}
+
+/// Adds a kind to a table of where kinds are kept. Adding a kind again at the same place does
+/// nothing. Fails if the kind is already kept somewhere else, or if its files would overlap
+/// another kind's, because a file could then belong to either.
+pub fn add_files(table: &mut Vec<(Kind, Files)>, kind: Kind, files: Files) -> Result<(), String> {
+    if let Some((_, at)) = table.iter().find(|(of, _)| *of == kind) {
+        return if *at == files { Ok(()) } else { Err(format!("{} is already kept as {at:?}, not {files:?}", kind.0)) };
+    }
+    if let Some((other, at)) = table.iter().find(|(_, at)| files.overlaps(at)) {
+        return Err(format!("the files of {} ({}) overlap those of {} ({})", kind.0, files.at, other.0, at.at));
+    }
+    table.push((kind, files));
+    Ok(())
 }
 
 /// What a file is, by its path under the data, if it is of one of the kinds which are kept as
@@ -265,9 +269,24 @@ mod tests {
         assert_eq!(Manifest::parse("nope"), None);
     }
 
+    // Kinds like those the plugins add, to test the table with more than the core's two.
+    const TESTS: Kind = Kind("tests");
+    const ROTATION: Kind = Kind("rotation");
+    const TASKS: Kind = Kind("tasks");
+
+    fn all() -> Vec<(Kind, Files)> {
+        let more = [
+            (TESTS, Files { at: "junit/months/", named: Named::Each }),
+            (ROTATION, Files { at: "oncall/rotation", named: Named::One }),
+            (TASKS, Files { at: "oncall/tasks", named: Named::One }),
+        ];
+        FILES.into_iter().chain(more).collect()
+    }
+
     #[test]
     fn files_are_what_the_page_has() {
-        let of = |path: &str| what_of(&FILES, path);
+        let files = all();
+        let of = |path: &str| what_of(&files, path);
         assert_eq!(of("stats/month/2026-12.json"), Some(MONTHS.of("2026-12")));
         assert_eq!(of("junit/months/2026-12.json"), Some(TESTS.of("2026-12")));
         assert_eq!(of("stats/badge/release/v1.40/week.json"), Some(BADGES.of("release/v1.40/week")));
@@ -278,23 +297,24 @@ mod tests {
         assert_eq!(of("oncall/rotation/more.json"), None);
         assert_eq!(of("junit/runs/2026-12-07/1.json"), None);
         for path in ["stats/month/2026-12.json", "junit/months/2026-12.json", "stats/badge/release/v1.40/week.json", "oncall/rotation.json", "oncall/tasks.json"] {
-            assert_eq!(path_of(&FILES, &of(path).unwrap()).as_deref(), Some(path));
+            assert_eq!(path_of(&files, &of(path).unwrap()).as_deref(), Some(path));
         }
         // Only of the kinds which it is asked of, and which are kept as files.
-        assert_eq!(what_of(&FILES[..1], "oncall/tasks.json"), None);
-        assert_eq!(path_of(&FILES, &Kind("other").of("x")), None);
+        assert_eq!(what_of(&files[..1], "oncall/tasks.json"), None);
+        assert_eq!(path_of(&files, &Kind("other").of("x")), None);
     }
 
     #[test]
     fn the_files_of_a_kind_are_not_where_those_of_another_are() {
-        for (i, (_, files)) in FILES.iter().enumerate() {
-            for (_, other) in &FILES[i + 1..] {
-                assert!(!files.overlaps(other) && !other.overlaps(files), "{} and {}", files.at, other.at);
+        let files = all();
+        for (i, (_, one)) in files.iter().enumerate() {
+            for (_, other) in &files[i + 1..] {
+                assert!(!one.overlaps(other) && !other.overlaps(one), "{} and {}", one.at, other.at);
             }
-            assert!(files.overlaps(files));
+            assert!(one.overlaps(one));
         }
-        let files = |kind: Kind| FILES.iter().find(|(k, _)| *k == kind).map(|(_, files)| *files).unwrap();
-        let (months, badges, rotation, tasks) = (files(MONTHS), files(BADGES), files(ROTATION), files(TASKS));
+        let of = |kind: Kind| files.iter().find(|(k, _)| *k == kind).map(|(_, files)| *files).unwrap();
+        let (months, badges, rotation, tasks) = (of(MONTHS), of(BADGES), of(ROTATION), of(TASKS));
         let one = |at: &'static str| Files { at, named: Named::One };
         let each = |at: &'static str| Files { at, named: Named::Each };
         let both = |a: &Files, b: &Files| a.overlaps(b) && b.overlaps(a);
@@ -310,6 +330,23 @@ mod tests {
         assert!(neither(&one("oncall/tasks-done"), &tasks));
         assert!(neither(&each("oncall/rotation/"), &rotation));
         assert_eq!(each("oncall/rotation/").key("oncall/rotation.json"), None);
+    }
+
+    #[test]
+    fn a_kind_is_added_once_and_not_over_another() {
+        let mut table = FILES.to_vec();
+        let tests = Files { at: "junit/months/", named: Named::Each };
+        assert_eq!(add_files(&mut table, TESTS, tests), Ok(()));
+        assert_eq!(add_files(&mut table, TESTS, tests), Ok(()));
+        assert_eq!(table.len(), 3);
+        let moved = add_files(&mut table, TESTS, Files { at: "junit/weeks/", named: Named::Each });
+        let said = r#"tests is already kept as Files { at: "junit/months/", named: Each }, not Files { at: "junit/weeks/", named: Each }"#;
+        assert_eq!(moved, Err(said.into()));
+        // Also at the same place, if it is named differently.
+        assert!(add_files(&mut table, TESTS, Files { named: Named::EachOf, ..tests }).is_err());
+        let over = add_files(&mut table, TASKS, Files { at: "stats/month/tasks", named: Named::One });
+        assert_eq!(over, Err("the files of tasks (stats/month/tasks) overlap those of reports (stats/month/)".into()));
+        assert_eq!(table.len(), 3);
     }
 
     #[test]

@@ -57,7 +57,7 @@ pub fn provide_failing() {
             return Some(own::repeated(&history, BRANCH, &own::gaps(&found), &[]));
         }
         let tested = junit::tested(&own::ran_months(&format!("{day}T23:59:59Z")))?;
-        let runs: Vec<&model::TestRun> = tested.runs().collect();
+        let runs: Vec<&crate::plugins::junit::TestRun> = tested.runs().collect();
         Some(own::repeated(&history, BRANCH, &own::gaps(&found), &runs))
     });
     let list = Memo::new(move |_| failed(&now(), repeats.get()?));
@@ -84,7 +84,7 @@ fn failed(now: &str, repeats: Vec<own::Repeat>) -> Option<Failed> {
     let with_tests = junit::there();
     let any = with_tests && !own::failing_commits(&history, now, FAILING_HOURS, &repeats).is_empty();
     let (tested, ran) = if any { (Some(junit::tested(&lately)?), Some(junit::tested(&recent)?)) } else { (None, None) };
-    let runs: Vec<&model::TestRun> = ran.iter().flat_map(|ran| ran.runs()).collect();
+    let runs: Vec<&crate::plugins::junit::TestRun> = ran.iter().flat_map(|ran| ran.runs()).collect();
     let repeated = repeats.iter().any(|repeat| repeat.latest);
     // Which is failing still, as when the latest runs were made, which they say. Without test
     // results there are no run times, so nothing is aged out: a repeat stays the latest.
@@ -95,7 +95,7 @@ fn failed(now: &str, repeats: Vec<own::Repeat>) -> Option<Failed> {
         (false, true) => Had::Missing,
         (false, false) => Had::Loaded,
     };
-    let old = |month: &str| unrefreshed(model::TESTS)(month);
+    let old = |month: &str| unrefreshed(crate::plugins::junit::TESTS)(month);
     let of = |tested: &junit::Tested, months: &[String]| had(tested.problems || months.iter().any(|month| old(month)), tested.missing);
     let of_tests = match (&tested, &ran) {
         (Some(tested), Some(ran)) => own::of_failing_tests(of(tested, &lately), of(ran, &recent), repeated),
@@ -115,7 +115,7 @@ fn failed(now: &str, repeats: Vec<own::Repeat>) -> Option<Failed> {
     let had: Vec<(String, Option<bool>)> = before.iter().map(|(month, tested)| (month.clone(), tested.as_ref().map(|tested| !tested.problems && !tested.missing && !old(month)))).collect();
     let untested = own::untested(&commits, now, &had)?;
     let earlier = before.iter().filter(|(month, _)| !recent.contains(month)).filter_map(|(_, tested)| tested.as_ref());
-    let runs: Vec<&model::TestRun> = runs.into_iter().chain(earlier.flat_map(|tested| tested.runs())).collect();
+    let runs: Vec<&crate::plugins::junit::TestRun> = runs.into_iter().chain(earlier.flat_map(|tested| tested.runs())).collect();
     let mut list = List::failing(&commits, BRANCH, FAILING_HOURS, now, with_tests.then_some(&runs), all, &repeats);
     list.untested(&untested);
     Some(Failed { list, known: all, said })
@@ -142,7 +142,7 @@ fn waiting(now: &str) -> Option<Waiting> {
     let tasks = fetched.loaded().cloned();
     let had = match tasks.as_ref().map(|tasks| tasks.had()) {
         // As they were, as they could not be had again, or read, when they changed.
-        Some(own::Had::Loaded) if fetch::unrefreshed(model::TASKS, "") => own::Had::Partial,
+        Some(own::Had::Loaded) if fetch::unrefreshed(own::TASKS, "") => own::Had::Partial,
         Some(had) => had,
         None => super::had(&fetched),
     };
