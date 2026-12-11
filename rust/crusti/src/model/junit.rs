@@ -40,6 +40,19 @@ pub struct TestCounts {
     pub failed: u32,
 }
 
+/// What a test target is in a link to it: its name, as Bazel has it, without the `//` it starts
+/// with, if it does, which one of another repository (`@repo//pkg:name`) does not.
+pub fn target_path(target: &str) -> &str {
+    target.strip_prefix("//").unwrap_or(target)
+}
+
+/// The test target which a link to it is to, as `target_path` has it: one of another
+/// repository as it is, which is what starts with `@` and has the `//` of its own, as a package
+/// of this one whose name starts with `@` does not.
+pub fn path_target(path: &str) -> String {
+    if path.starts_with('@') && path.contains("//") { path.to_string() } else { format!("//{path}") }
+}
+
 /// A target which failed in a job, in some or all of its shards.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -219,6 +232,15 @@ pub fn shards(failure: &TestFailure) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_target_is_what_its_link_is_to() {
+        for target in ["//test/integration:some_test", "//:top", "@envoy_api//test:foo", "@repo//:x", "//@scope/pkg:t", "//@scope:t"] {
+            assert_eq!(path_target(target_path(target)), target);
+        }
+        assert_eq!(target_path("//test/integration:some_test"), "test/integration:some_test");
+        assert_eq!(target_path("@envoy_api//test:foo"), "@envoy_api//test:foo");
+    }
 
     #[test]
     fn engflow_logs_are_known() {
