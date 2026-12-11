@@ -12,11 +12,15 @@
 //! The rotation, its overrides, and that changing it should not change who is on-call soon are
 //! as Raven Black proposed them for Envoy (envoyproxy/envoy#43771).
 
+// Only the `oncall` command makes the image, so it is not built for the web.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod badge;
 mod edit;
 mod ical;
 mod known;
 mod lists;
 mod reviews;
+pub mod status;
 mod tasks;
 mod viewed;
 pub mod views;

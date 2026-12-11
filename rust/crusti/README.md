@@ -119,10 +119,29 @@ oncall remove <rotation.yaml> <login> [--substitute <login>] [--dirty]
 oncall tasks --repo <owner/name> --pulls <json> --issues <json> --deploys <json>
              --maintainers <file> --out <tasks.json> [--reviews <json>] [<rules>]
              [--now <YYYY-MM-DDTHH:MM:SSZ>]
+oncall badge --rotation <rotation.yaml> --tasks <tasks.json> --reports <directory>
+             --out <badge.svg> [--tests <directory>]
+             [--avatar <image> [--avatar-of <login>]] [--now <YYYY-MM-DDTHH:MM:SSZ>]
 ```
 
 - `publish` writes `rotation.json`, which the site reads, and `rotation.ics`, a calendar to
   subscribe to. `--source` is where the rotation is kept, which the site links to.
+- `badge` writes who is on-call as an SVG image, for a page that can only show an image,
+  such as a README. It looks like the badge in the site's header and is the same colour,
+  because it reads what the site reads and works it out the same way. The reports and the
+  test results are each a directory of `<YYYY-MM>.json`, as they are kept under `stats/month/`
+  and `junit/months/`. The directories need this month and the month before. Give `--tests`
+  if the site has test results, or the colour may differ from the site's. The image follows
+  the light or dark theme of the reader's system. Its title says when it was made: an image keeps its
+  colour if the job that makes it stops, so run the command as often as the data changes.
+  - The avatar is a small PNG, JPEG or GIF of whoever is on-call (64 KiB at most, for example
+    `https://github.com/<login>.png?size=64`). The image holds a copy. `--avatar-of` names
+    whose picture it is, and the badge leaves the picture out if somebody else is on-call by
+    then. A picture that cannot be used, or was cut short, is also left out.
+  - The command warns about each input it cannot use. Reports or test results it cannot read
+    are left out of the colour, as on the site. Task lists it cannot read make the
+    badge overdue, and task lists more than 6 hours old count as overdue where they are empty,
+    as on the site.
 - `tasks` writes `tasks.json`: the pull requests no maintainer is assigned, those whose review
   is stalled, the issues to triage, and the runs waiting to be approved. It fetches nothing:
   each `<json>` is as `gh api --paginate` gives it, `--reviews` as `gh api graphql --paginate`
