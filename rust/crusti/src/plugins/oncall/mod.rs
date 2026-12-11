@@ -1,6 +1,13 @@
 //! Who is on-call: the rotation of maintainers, a week each, and the overrides of it, as they
 //! are kept beside the site as `oncall/rotation.json`, and what is worked out from them.
 //!
+//! This module is the on-call plugin. It also holds the on-call task lists. `app` is the page
+//! and the header badge, and `cli` is the `oncall` command. The core only registers it, apart
+//! from the table of file paths in `model::manifest`, which still lists on-call's two kinds.
+//!
+//! It uses JUnit's test results to name the tests that failed. If JUnit is not registered it
+//! works from the reports alone.
+//!
 //! The rotation, its overrides, and that changing it should not change who is on-call soon are
 //! as Raven Black proposed them for Envoy (envoyproxy/envoy#43771).
 

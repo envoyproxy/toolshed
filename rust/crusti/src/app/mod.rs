@@ -18,7 +18,7 @@ mod year;
 
 use crate::plugins::engflow::app as engflow;
 use crate::plugins::junit::app as junit;
-use crate::plugins::oncall::app::{self as oncall, tasks};
+use crate::plugins::oncall::app as oncall;
 use crate::route::Route;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -106,13 +106,12 @@ pub(crate) fn this_year() -> i32 {
 
 fn app() -> impl IntoView {
     let stores = fetch::Stores::provide();
-    // Before where the page is is first read, as what they claim is part of that.
+    Day::provide();
+    // Plugins register before the route is first read, because their claims are part of
+    // parsing it, and after the day is provided, because a `provides` hook may read it.
     plugin::register(junit::plugin());
     plugin::register(engflow::plugin());
-    pages::register(oncall::section());
-    Day::provide();
-    tasks::provide_viewed();
-    tasks::provide_failing();
+    plugin::register(oncall::plugin());
     let route = RwSignal::new(current_route());
     ui::open_elsewhere();
     let ready = RwSignal::new(false);

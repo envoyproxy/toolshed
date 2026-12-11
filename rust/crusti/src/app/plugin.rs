@@ -71,6 +71,10 @@ pub struct Plugin {
     pub data: fn(),
     /// Fills the slots which other plugins have, with `plugins::slot::fill`.
     pub fills: fn(),
+    /// Runs once at startup, to set up state that the plugin's pages share. It must not ask
+    /// `has` about other plugins directly, only from code that runs later, because plugins that
+    /// register after it are not there yet.
+    pub provides: fn(),
     /// The section of the site which is its own, if it has one.
     pub section: Option<Section>,
     /// What it has under a branch over a month or on a day.
@@ -88,7 +92,7 @@ thread_local! {
 }
 
 /// Registers a plugin, which is then there for as long as the site is open, with its data and
-/// its section, and has it fill the slots of others, which is done here only, and once. Not
+/// its section. It also runs the plugin's `fills` and `provides` hooks, once, here only. Not
 /// one of a name which another has.
 pub fn register(plugin: Plugin) {
     let name = plugin.name;
@@ -98,9 +102,17 @@ pub fn register(plugin: Plugin) {
     });
     (plugin.data)();
     (plugin.fills)();
+    (plugin.provides)();
     if let Some(section) = plugin.section {
         pages::register(section);
     }
+}
+
+/// Whether a plugin with this name is registered. A plugin that optionally depends on another
+/// uses this to work without it. Only plugins registered so far count, so ask after startup,
+/// not from `data`, `fills` or `provides`.
+pub fn has(name: &str) -> bool {
+    PLUGINS.with_borrow(|plugins| plugins.iter().any(|plugin| plugin.name == name))
 }
 
 /// What each plugin has for a slot, in the order they were registered.

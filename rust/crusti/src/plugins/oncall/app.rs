@@ -1,9 +1,13 @@
 //! Who is on-call, and who will be: as a calendar of a month, or as a list of shifts.
 
-use crate::app::fetch;
+use crate::app::fetch::{self, Fetched, Of};
+use crate::app::flash::{self, flash};
 use crate::app::pages::Section;
-use crate::app::{day, ui};
-use crate::model::{self, Rotation, Shift, Turn, is_month, month_step, period_name, short_day};
+use crate::app::plugin::Plugin;
+use crate::app::{day, files, ui};
+use crate::model::{self, is_month, month_step, period_name, short_day};
+use crate::plugins::oncall as own;
+use crate::plugins::oncall::{Rotation, Shift, Turn};
 use crate::route::{self, Claim};
 use leptos::prelude::*;
 
@@ -200,13 +204,91 @@ pub fn href() -> String {
     CLAIM.href("").unwrap_or_default()
 }
 
+/// The on-call rotation.
+const ROTATION: Of<Rotation> = Of::new(model::ROTATION);
+/// The on-call task list.
+const TASKS: Of<own::Tasks> = Of::new(model::TASKS);
+
+/// The on-call plugin. It registers the on-call page, the header badge, and its two data kinds.
+/// At startup it sets up the "viewed" and "failing" state that its pages share. It fills none
+/// of the slots on CI's pages.
+pub fn plugin() -> Plugin {
+    Plugin {
+        name: "oncall",
+        data: || {
+            fetch::register(ROTATION, files::source());
+            fetch::register(TASKS, files::source());
+        },
+        fills: || {},
+        provides: || {
+            tasks::provide_viewed();
+            tasks::provide_failing();
+        },
+        section: Some(section()),
+        period: None,
+        year: None,
+        column: None,
+        search: None,
+    }
+}
+
+/// Converts a fetch result into `Had`, which on-call uses to say how much it knows.
+fn had<T>(fetched: &Fetched<T>) -> own::Had {
+    match fetched {
+        Fetched::Loading => own::Had::Loading,
+        Fetched::Missing => own::Had::Missing,
+        Fetched::Unreadable => own::Had::Unreadable,
+        Fetched::Failed => own::Had::Failed,
+        Fetched::Loaded(_) => own::Had::Loaded,
+    }
+}
+
+/// The on-call rotation. There is only one.
+fn rotation() -> Fetched<Rotation> {
+    fetch::fetched(ROTATION, "")
+}
+
+/// The on-call task list. There is only one.
+fn todo() -> Fetched<own::Tasks> {
+    fetch::fetched(TASKS, "")
+}
+
+/// Who is on-call today, linked to the rotation, if there is one; "on-call" coloured by how it is
+/// going, as `oncall_status` says, once that is known: green, amber or red, which is
+/// said too, not only by its colour. Only that is drawn again as it changes, so that whoever is
+/// on-call flashing as they change is not undone by what is fetched for it.
+fn badge() -> impl IntoView {
+    let state = Memo::new(move |_| tasks::overall());
+    let shown = move || {
+        let fetched = rotation();
+        if fetched.is_loading() {
+            return None;
+        }
+        // Noted as nobody, if nobody is, so whoever is next flashes.
+        let who = fetched.loaded().and_then(|rotation| rotation.oncall(&day()).map(String::from));
+        let changed = flash::value("on-call", who.as_deref().unwrap_or_default());
+        let who = who?;
+        let class = move || state.get().map_or_else(|| "state".to_string(), |status| format!("state {}", status.text_class()));
+        let title = move || state.get().map(|status| format!("On-call: {}", status.oncall_said()));
+        let said = move || state.get().map(|status| format!(": {}", status.oncall_said()));
+        Some(view! {
+            <a class="badge rate-none" href=href() title="Who is on-call, and what is to be done" use:flash=changed>
+                <span class=class title=title>"on-call"</span>
+                <span class="visually-hidden">{said}</span>
+                " " {ui::avatar(&who)} {who.clone()}
+            </a>
+        })
+    };
+    view! { <div class="badges oncall">{shown}</div> }
+}
+
 /// On-call, as a section of the site: its page, and who is on-call in the header of every page.
-pub fn section() -> Section {
+fn section() -> Section {
     Section {
         claim: CLAIM,
         page: |_| oncall_page(),
         crumbs: |_| vec![("on-call".into(), None)],
-        header: Some(|| ui::oncall().into_any()),
+        header: Some(|| badge().into_any()),
     }
 }
 
@@ -218,15 +300,15 @@ pub fn oncall_page() -> AnyView {
     let viewed = tasks::viewed_here();
     // Who is on-call, then what they have to do, or the rotation, as a calendar or a list.
     let headline_of = move || {
-        let fetched = fetch::rotation();
+        let fetched = rotation();
         let Some(rotation) = fetched.loaded() else {
-            let Some(said) = model::known(model::Source::Rotation, fetched.had(), true).said() else {
+            let Some(said) = own::known(own::Source::Rotation, had(&fetched), true).said() else {
                 return ui::fetching("the rotation".into());
             };
             return view! { <p class="note nothing">{said}</p> }.into_any();
         };
         // That it is as it was, if it could not be had again, or read, when it changed.
-        let old = fetch::unrefreshed(model::ROTATION, "").then(|| model::known(model::Source::Rotation, model::Had::Partial, true).said()).flatten();
+        let old = fetch::unrefreshed(model::ROTATION, "").then(|| own::known(own::Source::Rotation, own::Had::Partial, true).said()).flatten();
         let problems = old
             .into_iter()
             .map(String::from)
@@ -257,8 +339,8 @@ pub fn oncall_page() -> AnyView {
             Showing::Calendar(month) => Some(calendar(rotation, month, &today)),
             Showing::Shifts => Some(shifts(rotation, shown, &today)),
         };
-        let of_rotation = fetch::rotation().loaded().cloned().and_then(|rotation| {
-            let source = rotation.source.clone().filter(|source| model::is_web(source)).map(|source| view! { " It is changed " <a href=source>"where it is kept"</a> "." });
+        let of_rotation = rotation().loaded().cloned().and_then(|rotation| {
+            let source = rotation.source.clone().filter(|source| own::is_web(source)).map(|source| view! { " It is changed " <a href=source>"where it is kept"</a> "." });
             shown_of(&rotation).map(|shown| view! {
                 {shown}
                 <p class="note">

@@ -32,6 +32,8 @@ pub const UNSTARTED: &str = "Didn't start, and not run again";
 pub const REPEATED: &str = "Failed on consecutive runs";
 pub const TESTS_FAILED: &str = "Tests failed";
 pub const ONCE: &str = "Failed once, with no failed tests";
+/// As `ONCE`, when there are no test results to check, so nothing is claimed about tests.
+pub const ONCE_UNTESTED: &str = "Failed once";
 pub const CANCELLED: &str = "Cancelled";
 pub const DID_NOT_START: &str = "Didn't start";
 
@@ -404,7 +406,8 @@ impl List {
     /// last `hours`, and those of what is failing: each job which failed in them marked red if
     /// tests failed in it, or it failed in two runs of its workflow in a row, whenever that was,
     /// as `repeated` finds them, and orange if it failed once, otherwise than of its tests:
-    /// `runs` are the test results there are, if they are fetched. The list is red only if a
+    /// `runs` are the test results there are, or `None` if there are none to be had, in
+    /// which case a job which failed once is not said to have had no failed tests. The list is red only if a
     /// job failed in the latest two runs of its workflow, whatever else is in it, and else
     /// orange if anything failed, or was cancelled and not run again on its commit to a pass, as
     /// it has not passed either, or, as of `now`, is still queued so long after it was queued that
@@ -435,11 +438,12 @@ impl List {
         };
         // How a job, or a workflow whose jobs are not known, `job`, failed in a run of it, `run`,
         // if that is known, on a commit.
+        let once = if runs.is_some() { ONCE } else { ONCE_UNTESTED };
         let how = |workflow: &str, job: Option<&str>, run: Option<&str>, sha: &str| {
             let of_run = |(of, id): &(String, Option<String>)| of == sha && (run.is_none() || id.is_none() || id.as_deref() == run);
             let of_job = |repeat: &Repeat| job.is_none_or(|job| repeat.job.is_empty() || job_label(&repeat.job) == job);
             let repeated = |repeat: &Repeat| repeat.workflow == workflow && of_job(repeat) && repeat.runs.iter().any(of_run);
-            if repeats.iter().any(repeated) { (Status::Overdue, REPEATED) } else { (Status::Soon, ONCE) }
+            if repeats.iter().any(repeated) { (Status::Overdue, REPEATED) } else { (Status::Soon, once) }
         };
         let item = |((report, commit), failed): (&(&Report, &Commit), &Vec<FailedTest>)| {
             let links = report.links();
@@ -522,7 +526,7 @@ impl List {
             let worst = notes.iter().rev().filter_map(|note| note.failed).max_by_key(|(status, _)| *status);
             let otherwise = || {
                 let of = |repeat: &&Repeat| repeat.runs.iter().any(|(sha, _)| *sha == commit.sha);
-                repeats.iter().find(of).map_or((Status::Soon, ONCE), |repeat| how(&repeat.workflow, None, None, &commit.sha))
+                repeats.iter().find(of).map_or((Status::Soon, once), |repeat| how(&repeat.workflow, None, None, &commit.sha))
             };
             Item {
                 href: Some(links.commit(&commit.sha)),
@@ -1062,7 +1066,7 @@ mod tests {
             assert_eq!((list.status, list.why, list.count(), list.empty()), (Status::Overdue, said, "?".to_string(), said));
         }
         // As they were, if they could not be had again, of which none empty is clear.
-        let stale = crate::model::known(crate::model::Source::Tasks, crate::model::Had::Partial, true);
+        let stale = crate::plugins::oncall::known(crate::plugins::oncall::Source::Tasks, crate::plugins::oncall::Had::Partial, true);
         let was = as_known(tasks().lists(NOW), stale);
         let fresh = tasks().lists(NOW);
         assert_eq!((fresh[1].status, was[1].status, was[1].why, was[1].empty()), (Status::Clear, Status::Overdue, stale.said().unwrap(), stale.said().unwrap()));
@@ -1085,21 +1089,21 @@ mod tests {
         assert_eq!((lists[0].count(), lists[1].count()), ("1".to_string(), "0".to_string()));
         assert_eq!(lists[1].empty(), "Nothing to do.");
         // Read, as it was written, only if when it was worked out is a time.
-        assert_eq!(tasks().had(), crate::model::Had::Loaded);
+        assert_eq!(tasks().had(), crate::plugins::oncall::Had::Loaded);
         let lists = r#""unassigned": [], "stalled": [], "triage": [], "deploys": []"#;
         let empty: Tasks = serde_json::from_str(&format!("{{{lists}}}")).unwrap();
-        assert_eq!(empty.had(), crate::model::Had::Unreadable);
+        assert_eq!(empty.had(), crate::plugins::oncall::Had::Unreadable);
         // Nor if any of the lists is not there, as it may be named otherwise, rather than empty.
         let at = r#""generated": "2026-12-07T12:00:00Z""#;
         let all: Tasks = serde_json::from_str(&format!("{{{at}, {lists}}}")).unwrap();
-        assert_eq!(all.had(), crate::model::Had::Loaded);
+        assert_eq!(all.had(), crate::plugins::oncall::Had::Loaded);
         for key in ["unassigned", "stalled", "triage", "deploys"] {
             let without = format!("{{{at}, {}}}", lists.replace(&format!(r#""{key}": [], "#), "").replace(&format!(r#", "{key}": []"#), ""));
             assert!(!without.contains(key), "{without}");
             assert!(serde_json::from_str::<Tasks>(&without).is_err(), "{without}");
         }
         assert!(serde_json::from_str::<Tasks>("{}").is_err());
-        assert_eq!(Tasks { generated: "yesterday".into(), ..tasks() }.had(), crate::model::Had::Unreadable);
+        assert_eq!(Tasks { generated: "yesterday".into(), ..tasks() }.had(), crate::plugins::oncall::Had::Unreadable);
     }
 
     #[test]
@@ -1194,7 +1198,7 @@ mod tests {
               "failures": [{"sha": "0123456789", "workflow": "Build", "run_id": 5, "jobs": ["compile"]}]}}}"#,
         );
         let commits = not_green_since(&[&main], "main", NOW, 24);
-        let list = List::failing(&commits, "main", 24, NOW, None, Known::Complete, &[]);
+        let list = List::failing(&commits, "main", 24, NOW, Some(&[]), Known::Complete, &[]);
         assert_eq!((list.key, list.short.as_str()), ("failing", "Failing on main"));
         let item = &list.items[0];
         assert_eq!(item.href.as_deref(), Some("https://github.com/envoyproxy/envoy/commit/abcdef0123"));
@@ -1224,6 +1228,9 @@ mod tests {
         let (once, earlier) = ((Status::Soon, ONCE), (Status::Soon, FAILED_EARLIER));
         assert_eq!(((list.status, list.why), list.items[0].failed, list.items[1].failed), (earlier, Some(once), Some(once)));
         assert_eq!(list.items[0].aged(NOW), ("2h 0m".to_string(), None));
+        // Without test results, nothing is claimed about tests.
+        let untested = List::failing(&commits, "main", 24, NOW, None, Known::Complete, &[]);
+        assert_eq!(untested.items[0].failed, Some((Status::Soon, ONCE_UNTESTED)));
         // Red, of each job which failed twice in a row, of its run, if that is known, and of the
         // commit; and the list too, if it is the latest two runs, whatever is in it.
         let build = |job: &str, runs: [(&str, Option<&str>); 2], latest: bool| Repeat {
@@ -1234,18 +1241,18 @@ mod tests {
             latest,
         };
         let red = (Status::Overdue, REPEATED);
-        let twice = List::failing(&commits, "main", 24, NOW, None, Known::Complete, &[build("compile", [("0123456789", Some("5")), ("older", None)], false)]);
+        let twice = List::failing(&commits, "main", 24, NOW, Some(&[]), Known::Complete, &[build("compile", [("0123456789", Some("5")), ("older", None)], false)]);
         assert_eq!(((twice.status, twice.why), twice.items[0].failed, twice.items[1].failed), (earlier, Some(once), Some(red)));
         assert_eq!(twice.items[1].notes[0].failed, Some(red));
-        let latest = List::failing(&commits, "main", 24, NOW, None, Known::Complete, &[build("compile", [("0123456789", None), ("older", None)], true)]);
+        let latest = List::failing(&commits, "main", 24, NOW, Some(&[]), Known::Complete, &[build("compile", [("0123456789", None), ("older", None)], true)]);
         assert_eq!((latest.status, latest.why), (Status::Overdue, FAILING_LATEST));
-        assert_eq!(List::failing(&[], "main", 24, NOW, None, Known::Complete, &[build("", [("a", None), ("b", None)], true)]).status, Status::Overdue);
+        assert_eq!(List::failing(&[], "main", 24, NOW, Some(&[]), Known::Complete, &[build("", [("a", None), ("b", None)], true)]).status, Status::Overdue);
         // Not of another run, nor job.
-        let other = List::failing(&commits, "main", 24, NOW, None, Known::Complete, &[build("compile", [("0123456789", Some("4")), ("older", None)], false)]);
-        let lint = List::failing(&commits, "main", 24, NOW, None, Known::Complete, &[build("lint", [("0123456789", None), ("older", None)], false)]);
+        let other = List::failing(&commits, "main", 24, NOW, Some(&[]), Known::Complete, &[build("compile", [("0123456789", Some("4")), ("older", None)], false)]);
+        let lint = List::failing(&commits, "main", 24, NOW, Some(&[]), Known::Complete, &[build("lint", [("0123456789", None), ("older", None)], false)]);
         assert_eq!((other.items[1].failed, lint.items[1].failed), (Some(once), Some(once)));
         // Of the workflow, as one job, if which jobs failed is not known, of either.
-        let both = List::failing(&commits, "main", 24, NOW, None, Known::Complete, &[build("", [("abcdef0123", Some("7")), ("0123456789", None)], true)]);
+        let both = List::failing(&commits, "main", 24, NOW, Some(&[]), Known::Complete, &[build("", [("abcdef0123", Some("7")), ("0123456789", None)], true)]);
         assert_eq!((both.items[0].failed, both.items[1].failed), (Some(red), Some(red)));
         // The tests which failed are named under the workflows, and jobs, they failed in, linked
         // to their pages, with how many other commits each failed on, up to so many.
@@ -1395,7 +1402,7 @@ mod tests {
         assert_eq!((none.status, none.why), (Status::Clear, "Nothing failing"));
         // Unless some of the reports could not be had, when it is not known: orange, not red, as
         // red is only of what is known to be failing.
-        let missing = crate::model::known(crate::model::Source::Report, crate::model::Had::Missing, true);
+        let missing = crate::plugins::oncall::known(crate::plugins::oncall::Source::Report, crate::plugins::oncall::Had::Missing, true);
         let unknown = List::failing(&[], "main", 24, NOW, Some(&[]), missing, &[]);
         let not_known = (Status::Soon, "Some reports couldn't be fetched, so tests may have failed that aren't shown.");
         assert_eq!((unknown.status, unknown.why), not_known);
@@ -1682,7 +1689,7 @@ mod tests {
             main.branches.get_mut("main").unwrap().history.iter_mut().filter(|c| c.sha == "c0").for_each(|c| c.queued = vec!["Build".into()]);
             let runs: Vec<&TestRun> = runs.iter().collect();
             let history = crate::model::history_of(&[&main], "main");
-            let list = List::failing(&crate::model::failing_commits(&history, now, 24, &[]), "main", 24, now, Some(&runs), known, &[]);
+            let list = List::failing(&crate::plugins::oncall::failing_commits(&history, now, 24, &[]), "main", 24, now, Some(&runs), known, &[]);
             let items = list.items.iter().map(|item| (item.title.clone(), item.failed, item.notes.iter().map(|note| note.failed).collect::<Vec<_>>())).collect::<Vec<_>>();
             (list.status, list.why, items)
         };
@@ -1691,7 +1698,7 @@ mod tests {
             let runs: Vec<&TestRun> = runs.iter().collect();
             let history = crate::model::history_of(&[&main], "main");
             let repeats = as_of(repeated(&history, "main", &[], &runs), now, &runs);
-            let list = List::failing(&crate::model::failing_commits(&history, now, 24, &repeats), "main", 24, now, Some(&runs), known, &repeats);
+            let list = List::failing(&crate::plugins::oncall::failing_commits(&history, now, 24, &repeats), "main", 24, now, Some(&runs), known, &repeats);
             let items = list.items.iter().map(|item| (item.title.clone(), item.failed, item.notes.iter().map(|note| note.failed).collect::<Vec<_>>())).collect::<Vec<_>>();
             (list.status, list.why, items)
         };
@@ -1771,7 +1778,7 @@ mod tests {
         // Of which the test results are those of the months of the days before.
         assert_eq!(ran_months("2026-12-03T12:00:00Z"), vec!["2026-11", "2026-12"]);
         assert_eq!(ran_months("2026-12-20T12:00:00Z"), vec!["2026-12"]);
-        let rows = List::failing(&history, "main", 24, NOW, None, Known::Complete, &repeats);
+        let rows = List::failing(&history, "main", 24, NOW, Some(&[]), Known::Complete, &repeats);
         assert_eq!((rows.status, rows.items[0].failed), (Status::Soon, Some(red)));
         // Each commit listed whose test results could not all be had says so.
         let mut some = rows.clone();
@@ -1783,7 +1790,7 @@ mod tests {
         assert_eq!(none, rows);
         // Nor red, if not all of what it is of is known, as some test results were not had,
         // though each run is still marked as it is known to have failed.
-        let partly = crate::model::known(crate::model::Source::TestResults, crate::model::Had::Failed, true);
+        let partly = crate::plugins::oncall::known(crate::plugins::oncall::Source::TestResults, crate::plugins::oncall::Had::Failed, true);
         let unsure = listed(&[&[failed(2, &["compile"])], &[failed(1, &["compile"])]], partly, NOW);
         assert_eq!(unsure, (Status::Soon, partly.said().unwrap(), vec![item("c0", red), item("c1", red)]));
     }
@@ -1824,7 +1831,7 @@ mod tests {
         // Of what is failing, in the header, only if all it is of is known: else it is as the
         // rest are.
         let lists = |waiting: Status, failing: Status| [list("triage", waiting), list(FAILING, failing)];
-        let missing = crate::model::known(crate::model::Source::Report, crate::model::Had::Failed, true);
+        let missing = crate::plugins::oncall::known(crate::plugins::oncall::Source::Report, crate::plugins::oncall::Had::Failed, true);
         assert_eq!(oncall_status(&lists(Status::Soon, Status::Clear), Known::Complete), Status::Soon);
         assert_eq!(oncall_status(&lists(Status::Clear, Status::Overdue), Known::Complete), Status::Overdue);
         assert_eq!(oncall_status(&lists(Status::Clear, Status::Overdue), missing), Status::Clear);

@@ -1,9 +1,13 @@
-//! What is added to the site, beside CI's own pages: each in a directory of its own. What is
-//! in it has nothing of the browser in it, so that it is tested without one: what it reads,
-//! the slots it has for other plugins, and what it fills those of others with. But for its
-//! `app`, which is of the browser only: what it shows, what it has for the slots of CI's pages,
-//! and the plugin itself, as it is registered. What a plugin is, and how it is registered, is
-//! `app::plugin`, and what a slot of a plugin's is, `slot`.
+//! Plugins: what is added to the site beside CI's own pages. Each has a directory of its own.
+//!
+//! A plugin's root module is browser-free, so it is tested natively. It holds what the plugin
+//! reads, the slots it offers other plugins, and what it fills other plugins' slots with. Its
+//! `app` module is browser-only: the pages, what it has for the slots on CI's pages, and the
+//! `Plugin` it registers. A plugin with a command has it as `cli`, which is not built for the
+//! web.
+//!
+//! `app::plugin` defines what a plugin is and how it is registered. `slot` defines the slots
+//! plugins offer each other.
 
 pub mod engflow;
 pub mod junit;

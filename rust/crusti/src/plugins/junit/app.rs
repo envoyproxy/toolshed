@@ -6,7 +6,7 @@
 use crate::app::fetch::{self, Fetched, Of, has_report, report_months};
 use crate::app::files;
 use crate::app::pages::Section;
-use crate::app::plugin::{BranchYear, Column, Commits, Period, Plugin, Searched};
+use crate::app::plugin::{self, BranchYear, Column, Commits, Period, Plugin, Searched};
 use crate::app::ui::{self, svg};
 use crate::app::{this_year, today};
 use crate::chart::{self, Point};
@@ -16,6 +16,15 @@ use leptos::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// The plugin's name.
+pub const NAME: &str = "junit";
+
+/// Whether JUnit is registered. Code that can work without test results must check this
+/// first, because asking for them when JUnit is not registered panics.
+pub fn there() -> bool {
+    plugin::has(NAME)
+}
+
 /// The test results of months.
 const TESTS: Of<TestMonth> = Of::new(model::TESTS);
 
@@ -23,9 +32,10 @@ const TESTS: Of<TestMonth> = Of::new(model::TESTS);
 /// year, what the tests of each commit said, and the commits which are found by them.
 pub fn plugin() -> Plugin {
     Plugin {
-        name: "junit",
+        name: NAME,
         data: || fetch::register(TESTS, files::source()),
         fills: || {},
+        provides: || {},
         section: Some(section()),
         period: Some(tests_summary),
         year: Some(year_tests),

@@ -1,7 +1,7 @@
 //! `oncall tasks`: what whoever is on-call has to do, worked out from what GitHub's API gave, which
 //! is fetched by whatever runs it, as it fetches nothing itself.
 
-use crate::model::{Given, Rules, Tasks};
+use crate::plugins::oncall::{Given, Rules, Tasks};
 use std::path::Path;
 
 /// The options, each of which has a value.
@@ -171,7 +171,7 @@ mod tests {
         std::fs::write(kept.path("reviews.json"), reviews).unwrap();
         kept.run(&["--reviews", &kept.path("reviews.json")]).unwrap();
         let written: Tasks = serde_json::from_str(&std::fs::read_to_string(kept.path("out/tasks.json")).unwrap()).unwrap();
-        assert_eq!((written.stalled[0].comments, written.stalled[0].review), (Some(2), Some(crate::model::Decision::Approved)));
+        assert_eq!((written.stalled[0].comments, written.stalled[0].review), (Some(2), Some(crate::plugins::oncall::Decision::Approved)));
     }
 
     #[test]

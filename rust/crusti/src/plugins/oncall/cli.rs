@@ -4,7 +4,7 @@
 
 mod tasks;
 
-use crate::model::Rotation;
+use crate::plugins::oncall::Rotation;
 use std::path::Path;
 
 pub const USAGE: &str = "\
@@ -203,7 +203,7 @@ pub fn run(args: &[String], now: &str) -> Result<String, String> {
             let directory = Path::new(args.rest(1, 1)?[0]);
             checked(&rotation, path)?;
             // Which the site links to, so it is to somewhere on the web, and nothing else.
-            if let Some(source) = args.source.filter(|source| !crate::model::is_web(source)) {
+            if let Some(source) = args.source.filter(|source| !crate::plugins::oncall::is_web(source)) {
                 return Err(format!("\"{source}\" is not an https URL"));
             }
             rotation.source = args.source.map(String::from);
@@ -356,7 +356,7 @@ overrides:
             start_date: "2026-11-29".into(),
             updated: "2026-12-01".into(),
             rotation: vec!["ann".into(), "no".into(), "123".into(), "a b: c".into()],
-            overrides: vec![crate::model::Override {
+            overrides: vec![crate::plugins::oncall::Override {
                 start_date: "2026-12-08".into(),
                 duration_days: 3,
                 oncall: "dan".into(),
