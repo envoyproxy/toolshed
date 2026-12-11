@@ -102,7 +102,7 @@ A cargo workspace of five crates:
 
 In a plugin, the crate root is browser-free and tested natively. Its `app` module is the browser part: it fetches the plugin's data and holds the `Plugin` it registers. `crusti::app::plugin` defines what a plugin is, and `crusti::slot` the slots plugins offer each other.
 
-A plugin does not draw. It returns a `crusti::view::View`, which is plain data naming components the core has (tables, links, charts, folds), and the core renders it. JUnit and EngFlow work this way. For what the components cannot express, a view can name a widget (`Node::Widget`) that the plugin registered and draws itself. On-call's page is one widget for now, and moves to components next.
+A plugin does not draw. It returns a `crusti::view::View`, which is plain data naming components the core has (tables, links, charts, folds), and the core renders it. JUnit and EngFlow work this way. For what the components cannot express, a view can name a widget (`Node::Widget`) that the plugin registered and draws itself. On-call's page is built from components, apart from its task lists and its calendar, which are widgets.
 
 ## oncall
 

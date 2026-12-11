@@ -103,7 +103,7 @@ pub fn summary(runs: &[&TestRun], problems: bool) -> View {
         .flatten()
         .chain([
             Node::note(format!("Of {} runs whose tests were collected.", super::with_tests(runs))),
-            Node::Table(Table { look: TableLook::Plain, head: vec![Head::text(""), Head::number("Failed"), Head::text("In"), Head::text("Last (UTC)")], rows }),
+            Node::Table(Table { look: TableLook::Plain, head: vec![Head::text(""), Head::number("Failed"), Head::text("In"), Head::text("Last (UTC)")], rows, ..Table::default() }),
         ])
         .collect()
 }
@@ -145,7 +145,7 @@ pub fn year(runs: &[&TestRun], starts: &[String], problems: bool) -> View {
         .flatten()
         .chain([
             Node::note(note),
-            Node::Table(Table { look: TableLook::Trends, head: vec![Head::text(""), Head::number("Failed"), Head::text("By week")], rows }),
+            Node::Table(Table { look: TableLook::Trends, head: vec![Head::text(""), Head::number("Failed"), Head::text("By week")], rows, ..Table::default() }),
         ])
         .collect()
 }
@@ -194,11 +194,11 @@ pub fn page(target: &str, runs: &[&TestRun], year: i32, starts: &[String], probl
     problem(problems)
         .into_iter()
         .chain([
-            Node::Table(Table { look: TableLook::Plain, head: vec![Head::text(""), Head::number("Failed")], rows: by_branch }),
+            Node::Table(Table { look: TableLook::Plain, head: vec![Head::text(""), Head::number("Failed")], rows: by_branch, ..Table::default() }),
             Node::Heading { text: format!("By week, in {year}"), tone: Tone::Plain },
             Node::Columns { name: "How many times it failed, by week".into(), points, labels },
             Node::Heading { text: "Each time".into(), tone: Tone::Plain },
-            Node::Table(Table { look: TableLook::Events, head, rows }),
+            Node::Table(Table { look: TableLook::Events, head, rows, ..Table::default() }),
         ])
         .collect()
 }

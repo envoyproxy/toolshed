@@ -376,7 +376,7 @@ h2.failed { color: var(--bad-text); }
    if they are long, and how long each has been always there. */
 /* Who is on-call, then what is shown of it, then, of the tasks, which list, as a step down
    from what is shown, then the list, each with room of its own. */
-.views.oncall { margin: 1.25em 0 1em; }
+.views.tabs { margin: 1.25em 0 1em; }
 .tasks .tabs { justify-content: center; gap: 0.5em 1.2em; margin: 0 0 1.75em; font-size: 0.9em; }
 /* The title, as it is the link to each, is never squeezed out: the table is as wide as its
    columns, with their padding, and so much for the title, at least, and scrolls if it must. */

@@ -269,7 +269,7 @@ impl Looked {
 
 /// A list to choose, with how many are in it.
 fn chip(list: &List, current: bool) -> impl IntoView + use<> {
-    let href = route::with_query(&super::href(), &[("list", list.key.into())]);
+    let href = route::with_query(&crate::views::href(), &[("list", list.key.into())]);
     let class = format!("tab {}{}", list.status.class(), if current { " current" } else { "" });
     // Only the count flashes, as the chip's colour says how the list is going.
     let count = list.count();

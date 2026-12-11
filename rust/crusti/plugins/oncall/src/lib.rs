@@ -1,8 +1,9 @@
 //! Who is on-call: the rotation of maintainers, a week each, and the overrides of it, as they
 //! are kept beside the site as `oncall/rotation.json`, and what is worked out from them.
 //!
-//! This crate is the on-call plugin. It also holds the on-call task lists. `app` is the page
-//! and the header badge, and `cli` is the `oncall` command. The core does not name it: the
+//! This crate is the on-call plugin. It also holds the on-call task lists. `views` says what
+//! the page and the header badge show, `app` fetches what they are of and draws the widgets,
+//! and `cli` is the `oncall` command. The core does not name it: the
 //! site passes it in at startup, and it tells the file source where its two kinds are kept.
 //!
 //! It uses JUnit's test results to name the tests that failed. If JUnit is not registered it
@@ -18,6 +19,7 @@ mod lists;
 mod reviews;
 mod tasks;
 mod viewed;
+pub mod views;
 
 pub use known::{Had, Known, Source, known, of_failing, of_failing_reports, of_failing_tests, of_reports_at};
 pub use lists::*;
