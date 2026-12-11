@@ -8,7 +8,7 @@
 
 use super::source::{Got, Source, Told};
 use super::{files, flash, this_year, today};
-use crate::model::{self, Badge, Kind, Report, Rotation, Tasks, TestMonth, What};
+use crate::model::{self, Badge, Kind, Report, Rotation, Tasks, What};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::de::DeserializeOwned;
@@ -117,8 +117,6 @@ impl<T> Of<T> {
 
 /// The reports of months.
 pub const MONTHS: Of<Report> = Of::new(model::MONTHS).listed(model::is_month);
-/// The test results of months.
-pub const TESTS: Of<TestMonth> = Of::new(model::TESTS);
 /// The badges of branches.
 pub const BADGES: Of<Badge> = Of::new(model::BADGES);
 /// The rotation of who is on-call.
@@ -254,7 +252,6 @@ pub struct Stores {
 impl Stores {
     pub fn provide() -> Stores {
         register(MONTHS, files::source());
-        register(TESTS, files::source());
         register(BADGES, files::source());
         register(ROTATION, files::source());
         register(TASKS, files::source());
@@ -300,7 +297,7 @@ async fn get<T: DeserializeOwned>(source: Rc<dyn Source>, what: What) -> Fetched
 
 /// Something of a kind, which is fetched into its store if it is not there already, and which
 /// whoever reads it is told of when it changes.
-fn fetched<T: DeserializeOwned + Send + Sync + 'static>(of: Of<T>, key: &str) -> Fetched<T> {
+pub fn fetched<T: DeserializeOwned + Send + Sync + 'static>(of: Of<T>, key: &str) -> Fetched<T> {
     let (store, source) = holds(of, |holds| (holds.store.clone(), holds.source.clone()));
     if let Some(entry) = store.with(|s| s.get(key).cloned()) {
         return entry.get();
@@ -658,37 +655,6 @@ pub fn reports(months: &[String]) -> Option<Reports> {
         problems: fetched.iter().filter(|(_, f)| f.is_problem()).map(|(m, _)| m.clone()).collect(),
         months: fetched.into_iter().map(|(m, f)| (m, f.loaded().cloned())).collect(),
     })
-}
-
-/// The test results of some months, once all of them are fetched, of those there are.
-pub struct Tested {
-    pub months: Vec<Arc<TestMonth>>,
-    /// Whether those of some months could not be had, or are not there.
-    pub problems: bool,
-    pub missing: bool,
-}
-
-impl Tested {
-    pub fn runs(&self) -> impl Iterator<Item = &model::TestRun> {
-        self.months.iter().flat_map(|m| &m.runs)
-    }
-}
-
-pub fn tested(months: &[String]) -> Option<Tested> {
-    // All of them are asked for, so that they are fetched at once, before any is waited for.
-    let fetched: Vec<Fetched<TestMonth>> = months.iter().map(|month| fetched(TESTS, month)).collect();
-    let mut found = Tested { months: Vec::new(), problems: false, missing: false };
-    for (month, fetched) in months.iter().zip(fetched) {
-        match fetched {
-            Fetched::Loading => return None,
-            Fetched::Loaded(tests) => found.months.push(tests),
-            // Not there, as it need not be, if there is no report of its month either, as then
-            // nothing of it is listed as having failed.
-            Fetched::Missing => found.missing |= has_report(month),
-            fetched => found.problems |= fetched.is_problem(),
-        }
-    }
-    Some(found)
 }
 
 /// A badge of a branch, `status`, `week` or `month`.

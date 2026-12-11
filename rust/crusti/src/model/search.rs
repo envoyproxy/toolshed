@@ -1,7 +1,7 @@
 //! Finding commits: by their sha or title, or by a workflow, job, test or test case which failed
 //! on them.
 
-use super::{Commit, Links, Report, TestRun, failure_of, job_labels};
+use super::{Commit, Links, Report, failure_of, job_labels};
 use std::collections::{BTreeMap, HashMap};
 
 /// Whether every word searched for is in a text, whatever their case.
@@ -44,12 +44,11 @@ pub struct Found {
     pub reasons: Vec<Reason>,
 }
 
-/// The commits, of these reports, on any branch, which match what is searched for, newest first.
-pub fn search<'a>(
-    reports: &[(&str, &Report)],
-    runs: impl IntoIterator<Item = &'a TestRun>,
-    query: &str,
-) -> Vec<Found> {
+/// The commits, of these reports, on any branch, which match what is searched for, newest first:
+/// by themselves, by what failed on them, as the reports have it, or by `more`, which is why
+/// else a commit is found, by its branch and the first seven characters of its sha, as whatever
+/// else is searched says.
+pub fn search(reports: &[(&str, &Report)], more: impl IntoIterator<Item = ((String, String), Reason)>, query: &str) -> Vec<Found> {
     // Each commit, by its branch and short sha, as the test results know them, and why it was
     // found: by itself, or by what failed on it.
     let mut commits: HashMap<(String, String), (&str, &Report, &Commit)> = HashMap::new();
@@ -97,25 +96,8 @@ pub fn search<'a>(
             }
         }
     }
-    for run in runs {
-        // A test target which failed, or the cases of it which did.
-        for failure in &run.failed {
-            let what = if words_match(&failure.target, query) {
-                failure.target.clone()
-            } else {
-                let cases: Vec<&str> =
-                    failure.cases.iter().filter(|c| words_match(c, query)).map(String::as_str).collect();
-                if cases.is_empty() {
-                    continue;
-                }
-                cases.join(", ")
-            };
-            why.entry((run.branch.clone(), run.short())).or_default().push(Reason {
-                place: format!("{}/{}", run.workflow, failure.job),
-                what,
-                url: run.run_url().map(String::from),
-            });
-        }
+    for (id, reason) in more {
+        why.entry(id).or_default().push(reason);
     }
     let mut found: Vec<Found> = why
         .into_iter()
@@ -139,7 +121,7 @@ pub fn search<'a>(
 #[cfg(test)]
 mod tests {
     use super::super::tests::report;
-    use super::super::TestMonth;
+    use super::super::{TestMonth, TestRun};
     use super::*;
 
     #[test]
@@ -179,7 +161,7 @@ mod tests {
 
     fn found(query: &str, runs: &[TestRun]) -> Vec<(String, Vec<Reason>)> {
         let november = november();
-        search(&[("2026-11", &november)], runs, query).into_iter().map(|f| (f.commit.short(), f.reasons)).collect()
+        search(&[("2026-11", &november)], crate::model::search_tests(runs, query), query).into_iter().map(|f| (f.commit.short(), f.reasons)).collect()
     }
 
     fn reason(place: &str, what: &str, run: Option<&str>) -> Reason {

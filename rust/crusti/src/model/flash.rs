@@ -5,7 +5,7 @@
 //! that is different, a row that is new, or a row whose fingerprint is different. Drawing for
 //! any other reason, such as going to another page or the clock moving on, flashes nothing.
 
-use super::{Commit, Failure, TestRun};
+use super::{Commit, Failure};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Debug;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -108,18 +108,16 @@ pub fn fingerprint(shown: &impl Debug) -> u64 {
 }
 
 /// The rows of a table of commits, by their shas, with fingerprints of what each shows: its
-/// runs, what was not green, and what its tests said, of the `runs` of tests of the `branch`.
-/// They are of all the commits, whichever are shown, so that one revealed later, as a filter
-/// changes, is not new then. None while the tests load, as the rows are not all drawn until
-/// they have: so that, when they come, the rows are drawn for the first time.
-pub fn commit_rows<'a>(commits: &'a [Commit], failures: &[Failure], runs: Option<&[&TestRun]>, branch: &str) -> Option<Vec<(&'a str, u64)>> {
-    let mut tests: HashMap<String, Vec<&TestRun>> = HashMap::new();
-    for run in runs?.iter().filter(|run| run.branch == branch) {
-        tests.entry(run.sha.chars().take(7).collect()).or_default().push(run);
-    }
+/// runs, what was not green, and `more`, which is a fingerprint of what else is shown of each,
+/// by the first seven characters of its sha, as its tests. They are of all the commits,
+/// whichever are shown, so that one revealed later, as a filter changes, is not new then. None
+/// while what else is shown is not known, as the rows are not all drawn until it is: so that,
+/// when it is, the rows are drawn for the first time.
+pub fn commit_rows<'a>(commits: &'a [Commit], failures: &[Failure], more: Option<&HashMap<String, u64>>) -> Option<Vec<(&'a str, u64)>> {
+    let more = more?;
     let row = |commit: &'a Commit| {
         let failed: Vec<&Failure> = failures.iter().filter(|failure| failure.sha == commit.sha).collect();
-        (commit.sha.as_str(), fingerprint(&(commit, failed, tests.get(&commit.short()))))
+        (commit.sha.as_str(), fingerprint(&(commit, failed, more.get(&commit.short()))))
     };
     Some(commits.iter().map(row).collect())
 }
@@ -127,7 +125,7 @@ pub fn commit_rows<'a>(commits: &'a [Commit], failures: &[Failure], runs: Option
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::TestCounts;
+    use crate::model::{TestCounts, TestRun, tests_shown};
 
     fn keys(keys: &[&str]) -> BTreeSet<String> {
         keys.iter().map(|key| key.to_string()).collect()
@@ -241,14 +239,15 @@ mod tests {
 
     #[test]
     fn all_commits_are_noted_so_none_revealed_later_flash() {
+        let none = HashMap::new();
         let list = on_page("commits", "#/runs/2026-12/main");
         let mut changes = Changes::default();
         let before = [commit("aaaaaaa1"), commit("bbbbbbb1")];
-        changes.rows(&list, commit_rows(&before, &[], Some(&[]), "main").unwrap(), 0.0);
+        changes.rows(&list, commit_rows(&before, &[], Some(&none)).unwrap(), 0.0);
         // A commit comes with data, while a filter hides it: its row is noted all the same.
         changes.arrived(100.0);
         let now = [commit("aaaaaaa1"), commit("bbbbbbb1"), commit("ccccccc1")];
-        let rows = commit_rows(&now, &[], Some(&[]), "main").unwrap();
+        let rows = commit_rows(&now, &[], Some(&none)).unwrap();
         assert_eq!(rows.iter().map(|(sha, _)| *sha).collect::<Vec<_>>(), ["aaaaaaa1", "bbbbbbb1", "ccccccc1"]);
         assert_eq!(changes.rows(&list, rows.clone(), 110.0), keys(&["ccccccc1"]));
         // So when the filter changes, still just after the data came, it is not new.
@@ -262,32 +261,33 @@ mod tests {
         let mut changes = Changes::default();
         changes.arrived(100.0);
         // While the tests load, there are no rows to note.
-        assert_eq!(commit_rows(&commits, &[], None, "main"), None);
+        assert_eq!(commit_rows(&commits, &[], None), None);
         // When they come, just after other data arrived, the rows are drawn for the first time.
         let passed = tested("aaaaaaa", 0);
-        assert!(changes.rows(&list, commit_rows(&commits, &[], Some(&[&passed]), "main").unwrap(), 110.0).is_empty());
+        assert!(changes.rows(&list, commit_rows(&commits, &[], Some(&tests_shown(&[&passed], "main"))).unwrap(), 110.0).is_empty());
         // And a row flashes when its tests then change, but not for those of another branch.
         changes.arrived(200.0);
         let failed = tested("aaaaaaa", 1);
         let elsewhere = TestRun { branch: "release/v1".into(), ..tested("aaaaaaa", 2) };
-        let rows = commit_rows(&commits, &[], Some(&[&failed, &elsewhere]), "main").unwrap();
+        let rows = commit_rows(&commits, &[], Some(&tests_shown(&[&failed, &elsewhere], "main"))).unwrap();
         assert_eq!(changes.rows(&list, rows, 210.0), keys(&["aaaaaaa1"]));
-        assert!(changes.rows(&list, commit_rows(&commits, &[], Some(&[&failed]), "main").unwrap(), 220.0).is_empty());
+        assert!(changes.rows(&list, commit_rows(&commits, &[], Some(&tests_shown(&[&failed], "main"))).unwrap(), 220.0).is_empty());
     }
 
     #[test]
     fn commit_rows_flash_when_a_run_changes_or_fails() {
+        let none = HashMap::new();
         let list = on_page("commits", "#/runs/2026-12/main");
         let mut changes = Changes::default();
-        changes.rows(&list, commit_rows(&[commit("aaaaaaa1")], &[], Some(&[]), "main").unwrap(), 0.0);
+        changes.rows(&list, commit_rows(&[commit("aaaaaaa1")], &[], Some(&none)).unwrap(), 0.0);
         changes.arrived(100.0);
         let mut failing = commit("aaaaaaa1");
         failing.checks.insert("CI".into(), vec!["failure".into()]);
         let failure = Failure { sha: "aaaaaaa1".into(), workflow: "CI".into(), ..Failure::default() };
         let failed = [failing];
-        assert_eq!(changes.rows(&list, commit_rows(&failed, &[], Some(&[]), "main").unwrap(), 110.0), keys(&["aaaaaaa1"]));
+        assert_eq!(changes.rows(&list, commit_rows(&failed, &[], Some(&none)).unwrap(), 110.0), keys(&["aaaaaaa1"]));
         changes.arrived(200.0);
-        assert_eq!(changes.rows(&list, commit_rows(&failed, &[failure], Some(&[]), "main").unwrap(), 210.0), keys(&["aaaaaaa1"]));
+        assert_eq!(changes.rows(&list, commit_rows(&failed, &[failure], Some(&none)).unwrap(), 210.0), keys(&["aaaaaaa1"]));
     }
 
     #[test]

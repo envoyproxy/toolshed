@@ -1,11 +1,12 @@
 //! The commits of a branch in a month or on a day, with how the runs of each workflow went, what
-//! failed, what the tests said, and what is kept of them in the bucket.
+//! failed, what the plugins have of each, as what its tests said, and what is kept of them in
+//! the bucket.
 
 use super::fetch;
 use super::flash::{self, flash};
-use super::tests::failed_tests;
+use super::plugin::{self, Commits};
 use super::ui::{self, PAGE};
-use crate::model::{self, Commit, Failure, Links, TestFailure, TestRun, when};
+use crate::model::{self, Commit, Failure, Links, when};
 use crate::route;
 use leptos::prelude::*;
 use std::sync::Arc;
@@ -63,33 +64,6 @@ fn outcome_class(outcome: &str) -> &'static str {
         "pending" => "run pending",
         _ => "run other",
     }
-}
-
-/// What the tests of a commit's runs said.
-fn test_cell(commit: &Commit, runs: &[TestRun]) -> AnyView {
-    if runs.is_empty() {
-        return view! { <span></span> }.into_any();
-    }
-    let failed: Vec<TestFailure> = runs.iter().flat_map(|r| r.failed.clone()).collect();
-    let targets: u32 = runs.iter().filter_map(|r| r.tests.as_ref()).map(|t| t.targets).sum();
-    let other = model::failed_without_tests(commit, runs);
-    let tag = (!other.is_empty()).then(|| {
-        view! {
-            <span class="tag" title=format!("{} failed, though none of its tests did", other.join(", "))>
-                "no test failed"
-            </span>
-        }
-    });
-    if failed.is_empty() {
-        let text = if targets > 0 { format!("{targets} passed") } else { String::new() };
-        return view! { <span class="muted">{text}</span>{tag} }.into_any();
-    }
-    let count = failed.len();
-    view! {
-        {failed_tests(failed.into_iter().map(|failure| (failure, None)).collect(), count, None, None)}
-        {tag}
-    }
-    .into_any()
 }
 
 /// A square of each workflow, coloured by how its latest run went and linked to it.
@@ -151,7 +125,7 @@ fn not_green(links: &Links, commit: &Commit, workflows: &[String], failures: &[F
         .collect_view()
 }
 
-/// The commits, of `months`, whose tests are looked for in those and the month after.
+/// The commits, of `months`, with what the plugins have of each.
 pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], months: &[String], day: Option<&str>, branch: &str) -> AnyView {
     let commits = model::commits_on(history, day);
     if commits.is_empty() {
@@ -164,8 +138,9 @@ pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], month
     let failures: Arc<Vec<Failure>> = Arc::new(failures.to_vec());
     let filter = CommitFilter::from_url();
     let known_runs = commits.iter().any(|c| !c.runs.is_empty());
-    let test_months = model::months_and_next(months, &super::today());
-    let branch = branch.to_string();
+    // What the plugins have of each commit.
+    let columns = plugin::columns();
+    let of = Arc::new(Commits { months: months.to_vec(), branch: branch.to_string(), today: super::today() });
 
     let workflow_options = ui::named(&workflows, &filter.workflow.get_untracked().unwrap_or_default());
     let statuses = ui::options(
@@ -210,10 +185,9 @@ pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], month
     let links = links.clone();
     let listed = move || {
         // Whether each row changed with new data, of all the commits, whichever are shown, and
-        // once the tests have loaded.
-        let tested = fetch::tested(&test_months);
-        let runs = tested.as_ref().map(|tested| tested.runs().collect::<Vec<_>>());
-        let changed = model::commit_rows(&commits, &failures, runs.as_deref(), &branch).map(|rows| flash::rows(&flash::on_page("commits"), rows));
+        // once what the plugins show of them is known.
+        let more = plugin::shown(&columns, &of);
+        let changed = model::commit_rows(&commits, &failures, more.as_ref()).map(|rows| flash::rows(&flash::on_page("commits"), rows));
         let matching: Vec<&Commit> = commits.iter().filter(|c| filter.matches(c)).collect();
         let count = matching.len();
         // The workflows shown for each commit: the one chosen, or all of them.
@@ -226,13 +200,7 @@ pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], month
             .take(filter.shown.get())
             .map(|commit| {
                 let short = commit.short();
-                let tested_commit: Commit = (*commit).clone();
-                let (months, branch) = (test_months.clone(), branch.clone());
-                let tested = move || {
-                    fetch::tested(&months).map(|found| {
-                        test_cell(&tested_commit, &model::runs_of_commit(found.runs(), &branch, &tested_commit.sha))
-                    })
-                };
+                let more = columns.iter().map(|column| view! { <td class=column.class>{(column.cell)(&of, commit)}</td> }).collect_view();
                 let kept = short.clone();
                 let artifacts = move || {
                     fetch::artifacts(&kept)
@@ -250,7 +218,7 @@ pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], month
                         <td class="title" title=commit.title.clone()>{commit.title.clone()}</td>
                         <td class="dots">{dots(&links, commit, &shown_workflows, &failures)}</td>
                         <td class="not-green">{not_green(&links, commit, &shown_workflows, &failures)}</td>
-                        <td class="tests">{tested}</td>
+                        {more}
                         <td class="artifacts">{artifacts}</td>
                     </tr>
                 }
@@ -260,7 +228,7 @@ pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], month
             <table class="list commits">
                 <thead><tr>
                     <th>"When (UTC)"</th><th>"Commit"</th><th></th><th>"Workflows"</th>
-                    <th>"Not green"</th><th>"Tests"</th><th>"In the bucket"</th>
+                    <th>"Not green"</th>{columns.iter().map(|column| view! { <th>{column.title}</th> }).collect_view()}<th>"In the bucket"</th>
                 </tr></thead>
                 <tbody>{rows}</tbody>
             </table>

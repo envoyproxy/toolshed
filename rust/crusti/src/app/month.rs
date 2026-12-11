@@ -5,7 +5,7 @@ use super::failures::{Filter, failure_table, most_failed_jobs};
 use super::fetch::{self, Fetched};
 use super::flash::{self, flash};
 use super::runs::runs_table;
-use super::tests::tests_summary;
+use super::plugin;
 use super::ui::{self, Link, Tab};
 use crate::model::{self, Counts, Report, Tally, month_name, period_name, rate_class, rate_text};
 use crate::route::{month_href, runs_href};
@@ -91,7 +91,7 @@ fn branch_page(report: &Report, month: &str, day: Option<&str>, branch: &str, ru
     // of earlier commits which failed on it.
     if tally.with_ci == 0 {
         ui::no_headline();
-        return view! { {header} {days} {nothing(branch, day)} {tests_summary(month, day, branch)} }.into_any();
+        return view! { {header} {days} {nothing(branch, day)} {plugin::period(month, day, branch)} }.into_any();
     }
 
     let workflows = data.workflows_on(day);
@@ -113,7 +113,7 @@ fn branch_page(report: &Report, month: &str, day: Option<&str>, branch: &str, ru
         </div>
         // The tests which failed, which is by when their runs were, and may be when no commit
         // failed, as a rerun of an earlier one may be.
-        {tests_summary(month, day, branch)}
+        {plugin::period(month, day, branch)}
         // The runs which failed, when any did.
         {failed.then(|| view! {
             <section id="failed-runs">
@@ -199,7 +199,7 @@ fn all_branches(report: &Report, month: &str, day: Option<&str>, link: Link) -> 
     let new = flash::rows(&flash::on_page("branches"), names.iter().map(|name| (name.as_str(), 0)));
     if tally.with_ci == 0 {
         ui::no_headline();
-        return view! { {days} {nothing("any branch", day)} {tests_summary(month, day, "")} }.into_any();
+        return view! { {days} {nothing("any branch", day)} {plugin::period(month, day, "")} }.into_any();
     }
     let dates = model::days_of(month);
     let head = dates
@@ -259,7 +259,7 @@ fn all_branches(report: &Report, month: &str, day: Option<&str>, link: Link) -> 
             <thead><tr><th></th>{head}<th>{day.map_or_else(|| month_name(month).to_string(), |d| d[8..].to_string())}</th></tr></thead>
             <tbody>{rows}</tbody>
         </table>
-        {tests_summary(month, day, "")}
+        {plugin::period(month, day, "")}
     }
     .into_any()
 }
