@@ -1,11 +1,13 @@
 //! Who is on-call, and who will be: as a calendar of a month, or as a list of shifts.
 
-use super::fetch;
-use super::pages::Section;
-use super::{day, ui};
+use crate::app::fetch;
+use crate::app::pages::Section;
+use crate::app::{day, ui};
 use crate::model::{self, Rotation, Shift, Turn, is_month, month_step, period_name, short_day};
 use crate::route::{self, Claim};
 use leptos::prelude::*;
+
+pub mod tasks;
 
 /// The rotation as a calendar, which is kept beside it, under the data.
 const CALENDAR: &str = "oncall/rotation.ics";
@@ -213,7 +215,7 @@ pub fn oncall_page() -> AnyView {
     // Which of the tests which failed are unfolded, while the page is.
     let opened = RwSignal::new(std::collections::BTreeSet::new());
     // Which pull requests' changes have been looked at, as the site has it.
-    let viewed = super::tasks::viewed_here();
+    let viewed = tasks::viewed_here();
     // Who is on-call, then what they have to do, or the rotation, as a calendar or a list.
     let headline_of = move || {
         let fetched = fetch::rotation();
@@ -268,7 +270,7 @@ pub fn oncall_page() -> AnyView {
         let asked = query.iter().find(|(name, _)| name == "list").map(|(_, list)| list.clone());
         view! {
             <nav class="views oncall">{views}</nav>
-            {(showing == Showing::Tasks).then(|| super::tasks::tasks(asked, shown, viewed, opened))}
+            {(showing == Showing::Tasks).then(|| tasks::tasks(asked, shown, viewed, opened))}
             {of_rotation}
         }
     };

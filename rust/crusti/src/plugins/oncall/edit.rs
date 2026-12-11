@@ -225,7 +225,7 @@ impl Rotation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::oncall::tests::rotation;
+    use crate::plugins::oncall::tests::rotation;
 
     /// Who is on-call on the first day of each of some weeks from that of a day.
     fn weeks(rotation: &Rotation, from: &str, weeks: i64) -> String {

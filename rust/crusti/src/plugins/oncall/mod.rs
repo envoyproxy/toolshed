@@ -18,7 +18,12 @@ pub use reviews::{Ci, Decision, Review};
 pub use tasks::*;
 pub use viewed::*;
 
-use super::{day_number, day_numbered};
+#[cfg(target_arch = "wasm32")]
+pub mod app;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod cli;
+
+use crate::model::{day_number, day_numbered};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -173,7 +178,7 @@ impl Rotation {
     /// it is from, and the shifts of each, which are of those of its days from which the
     /// rotation is known.
     pub fn calendar(&self, month: &str) -> Vec<(String, Vec<Shift>)> {
-        let days = super::days_of(month);
+        let days = crate::model::days_of(month);
         let (Some(first), Some(last)) =
             (days.first().and_then(|day| day_number(day)), days.last().and_then(|day| day_number(day)))
         else {
