@@ -7,7 +7,7 @@ use super::flash::{self, flash};
 use super::tests;
 use super::ui;
 use crate::model::{self, Columns, Had, Item, Known, List, Report, Source, VIEWED_KEY, Viewed, chosen, known};
-use crate::route::{self, Route};
+use crate::route;
 use leptos::prelude::*;
 use std::collections::BTreeSet;
 
@@ -261,7 +261,7 @@ impl Looked {
 
 /// A list to choose, with how many are in it.
 fn chip(list: &List, current: bool) -> impl IntoView + use<> {
-    let href = route::with_query(&Route::Oncall.href(), &[("list", list.key.into())]);
+    let href = route::with_query(&super::oncall::href(), &[("list", list.key.into())]);
     let class = format!("tab {}{}", list.status.class(), if current { " current" } else { "" });
     // Only the count flashes, as the chip's colour says how the list is going.
     let count = list.count();

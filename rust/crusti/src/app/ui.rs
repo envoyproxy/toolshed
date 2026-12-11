@@ -381,13 +381,7 @@ pub fn crumbs(route: &Route) -> AnyView {
             steps.push((window.to(end), None));
         }
         Route::Search { .. } => steps.push(("commits found".into(), None)),
-        Route::Oncall => steps.push(("on-call".into(), None)),
-        Route::Test { target } => {
-            let year = this_year();
-            steps.push((year.to_string(), Some(Route::Year(Some(year)).href())));
-            steps.push(("tests".into(), None));
-            steps.push((target.clone(), None));
-        }
+        Route::Section { name, rest } => steps = super::pages::crumbs(name, rest),
     }
     steps
         .into_iter()
@@ -485,7 +479,7 @@ pub fn oncall() -> impl IntoView {
         let title = move || state.get().map(|status| format!("On-call: {}", status.oncall_said()));
         let said = move || state.get().map(|status| format!(": {}", status.oncall_said()));
         Some(view! {
-            <a class="badge rate-none" href=Route::Oncall.href() title="Who is on-call, and what is to be done" use:flash=changed>
+            <a class="badge rate-none" href=super::oncall::href() title="Who is on-call, and what is to be done" use:flash=changed>
                 <span class=class title=title>"on-call"</span>
                 <span class="visually-hidden">{said}</span>
                 " " {avatar(&who)} {who.clone()}

@@ -16,7 +16,7 @@ Routes are in the URL fragment (`src/route.rs`), as the site is served as files.
 | `#/runs/2026-11/main`, `#/runs/2026-11-05/main` | The commits of a branch, with their runs and tests. |
 | `#/week/2026-11-05/main`, `#/30-days/2026-11-05/main` | A branch over the 7 or 30 days to a day: its pass rate, each day, and the commits with their runs and tests. |
 | `#/this-year/main`, `#/this-month/main`, `#/runs/this-month/main`, `#/this-week/main`, `#/last-30-days/main` | As those of the year, the month, or the 7 or 30 days it is today, which they stay as the date changes: to link to from where the date cannot be written. Also without the branch, but for `this-week` and `last-30-days`. |
-| `#/test/<package>:<target>` | A test target: when it failed, by week. |
+| `#/test/<package>:<target>` | A test target: when it failed, by week. One of another repository is `#/test/@<repo>//<package>:<target>`. What in its name is not a letter, a digit or one of `-_.~/():@` is percent-encoded. |
 | `#/search?q=<sha or words>` | Commits by the start of their sha, or words of their title. |
 | `#/oncall` | Who is on-call, and what is to be done (`?list=<list>`); the rotation as a calendar (`?view=calendar`, or `?month=2027-01`), or the shifts (`?view=shifts`). |
 

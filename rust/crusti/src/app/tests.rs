@@ -2,15 +2,42 @@
 //! a month or year, and each time a test failed.
 
 use super::fetch::{self, report_months};
+use super::pages::Section;
 use super::ui::{self, svg};
 use super::{this_year, today};
 use crate::chart::{self, Point};
 use crate::model::{self, TestFailure, TestRun, shards, when};
-use crate::route::Route;
+use crate::route::{Claim, Route};
 use leptos::prelude::*;
 
+/// Where a test target is: `#/test/<package>:<target>`, which is its name as Bazel has it,
+/// without the `//` it starts with.
+pub const CLAIM: Claim = Claim { name: "test", rest: true };
+
+/// The link to a test target, if it has a name.
+fn href(target: &str) -> Option<String> {
+    CLAIM.href(model::target_path(target))
+}
+
+/// The tests, as a section of the site: the page of a test target.
+pub fn section() -> Section {
+    Section {
+        claim: CLAIM,
+        page: |rest| test_page(model::path_target(rest)),
+        crumbs: |rest| {
+            let year = this_year();
+            vec![
+                (year.to_string(), Some(Route::Year(Some(year)).href())),
+                ("tests".into(), None),
+                (model::path_target(rest), None),
+            ]
+        },
+        header: None,
+    }
+}
+
 pub fn test_link(target: &str) -> impl IntoView + use<> {
-    let href = Route::Test { target: target.to_string() }.href();
+    let href = href(target);
     view! { <a href=href title=target.to_string()><code>{target.to_string()}</code></a> }
 }
 
@@ -131,7 +158,7 @@ fn test_week_points(starts: &[String], runs: &[&TestRun], target: &str) -> Vec<P
         .map(|(start, failed)| Point {
             value: Some(f64::from(failed)),
             tip: format!("Week of {start}: failed {failed} times"),
-            href: Some(Route::Test { target: target.to_string() }.href()),
+            href: href(target),
         })
         .collect()
 }
