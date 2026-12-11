@@ -25,6 +25,7 @@ pub fn plugin() -> Plugin {
     Plugin {
         name: "junit",
         data: || fetch::register(TESTS, files::source()),
+        fills: || {},
         section: Some(section()),
         period: Some(tests_summary),
         year: Some(year_tests),
@@ -154,10 +155,11 @@ fn test_link(target: &str) -> impl IntoView + use<> {
     view! { <a href=href title=target.to_string()><code>{target.to_string()}</code></a> }
 }
 
-/// Where why it failed can be read, if that is known, marked as where it is, if that is EngFlow.
+/// Where why it failed can be read, if that is known, marked as where it is, if whatever fills
+/// `LogMark` knows that.
 fn log_link(failure: &TestFailure) -> Option<impl IntoView + use<>> {
     failure.log.clone().map(|log| {
-        let mark = model::on_engflow(&log).then(|| ui::icon(ui::ENGFLOW_MARK));
+        let mark = super::log_mark(&log).map(ui::icon);
         view! { <a class="log" href=log title="Test log">{mark}"log"</a> }
     })
 }

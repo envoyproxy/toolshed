@@ -17,7 +17,10 @@ pub use failures::*;
 pub use flash::*;
 pub use crate::forge::*;
 // What the test results are, which is JUnit's, as it is still read by its name here.
-pub use crate::plugins::junit::*;
+pub use crate::plugins::junit::{
+    TestCounts, TestFailure, TestMonth, TestRun, TestTally, failed_by_week, failed_count, failed_without_tests, most_failed_tests, occurrences,
+    path_target, runs_in, runs_of_commit, search_tests, shards, target_path, tests_shown, with_tests,
+};
 pub use manifest::*;
 pub use oncall::*;
 pub use search::*;
