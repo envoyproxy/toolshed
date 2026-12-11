@@ -1,0 +1,20 @@
+# The on-call plugin: the rotation, the task lists and the `oncall` command.
+[package]
+name = "crusti-oncall"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+crusti.workspace = true
+crusti-junit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+leptos.workspace = true
+web-sys.workspace = true
+
+# What `oncall` needs, which is not built for the web.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+serde_yaml = "0.9"

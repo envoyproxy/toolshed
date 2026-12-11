@@ -5,7 +5,7 @@ reads the JSON reports of postsubmit CI from a bucket, and is served from beside
 
 ## Pages
 
-Routes are in the URL fragment (`src/route.rs`), as the site is served as files.
+Routes are in the URL fragment (`core/src/route.rs`), as the site is served as files.
 
 | Route | Page |
 | --- | --- |
@@ -53,7 +53,7 @@ permafailing, or not all known, play no part. It has no colour while the lists a
 
 ## Data
 
-The site reads `config.json` beside it, if there is one (`src/config.rs`):
+The site reads `config.json` beside it, if there is one (`core/src/config.rs`):
 
 ```json
 {"data": "data/", "bucket": "<bucket>"}
@@ -70,7 +70,7 @@ Under the data:
 - `stats/badge/<branch>/<name>.json`: the badges of a branch.
 - `<short sha>/`: what is kept of a commit.
 - `oncall/rotation.json`, `oncall/rotation.ics`, `oncall/tasks.json`: written by `oncall`.
-- `manifest.json`: what keeps an open page up to date (`src/model/manifest.rs`):
+- `manifest.json`: what keeps an open page up to date (`core/src/model/manifest.rs`):
 
 ```json
 {"updated": "2026-12-07T20:26:00Z", "every": 900, "site": "<release>",
@@ -79,7 +79,7 @@ Under the data:
 
 `updated` is when the data was last updated, and `every` how often it is, in seconds, as the
 page says. An open page looks at the manifest every 30 seconds (`LOOK_MS` in
-`src/app/live.rs`), as the data may be updated at any time, shown or not, so its icon keeps up;
+`core/src/app/live.rs`), as the data may be updated at any time, shown or not, so its icon keeps up;
 a browser may let a page that is not shown look less often. It looks at once when it is shown
 again, and what was drawn changed while it was not, and has not been drawn again since, flashes
 then. `site` is the release of the site, so a page can say there is a newer one. `files` is a
@@ -88,9 +88,23 @@ Without a manifest, a page does not look again.
 
 Whatever updates the data writes the manifest; crusti does not.
 
+## Layout
+
+A cargo workspace of five crates:
+
+| Crate | Path | What it is |
+|---|---|---|
+| `crusti` | `core/` | The core: CI's own pages, the data and routing, and what plugins are built against. |
+| `crusti-junit` | `plugins/junit/` | Test results. |
+| `crusti-engflow` | `plugins/engflow/` | Marks links to logs on EngFlow. Needs `crusti-junit`. |
+| `crusti-oncall` | `plugins/oncall/` | The on-call rotation and task lists, and the `oncall` command. Needs `crusti-junit`. |
+| `crusti-site` | `.` | The site: `src/main.rs` starts the core with the plugins, and trunk builds it from `index.html`. |
+
+In a plugin, the crate root is browser-free and tested natively. Its `app` module is the browser part: the pages and the `Plugin` it registers. `crusti::app::plugin` defines what a plugin is, and `crusti::slot` the slots plugins offer each other.
+
 ## oncall
 
-`oncall` (`src/bin/oncall.rs`) is the rotation from the command line, and what whoever is
+`oncall` (`plugins/oncall/src/bin/oncall.rs`) is the rotation from the command line, and what whoever is
 on-call has to do. It is a separate binary, not for the web. The rotation is kept as YAML.
 
 ```

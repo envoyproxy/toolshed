@@ -1,0 +1,16 @@
+# The JUnit plugin: the test results of runs.
+[package]
+name = "crusti-junit"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+crusti.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+leptos.workspace = true
+wasm-bindgen.workspace = true
+web-sys.workspace = true
