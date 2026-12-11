@@ -4,8 +4,24 @@
 pub mod app;
 
 use crate::model::{Commit, Reason, bad_runs, fingerprint, forge, string_or_number, week_of, words_match};
+use crate::plugins::slot::{self, Slot};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
+
+/// A slot, for whoever knows where logs are: what the link to a log is marked with, an icon,
+/// if the log is somewhere that it knows. The icon is an SVG, which is put in the page as it
+/// is, and not escaped: so it is to be one which is written with what fills this, and never
+/// made of the log, or of anything else which is read. Nothing holds whoever fills this to
+/// that but this.
+pub struct LogMark(pub fn(&str) -> Option<&'static str>);
+
+impl Slot for LogMark {}
+
+/// What the link to a log is marked with, by the first of whatever fills `LogMark` to know
+/// where it is, if any does.
+pub fn log_mark(log: &str) -> Option<&'static str> {
+    slot::first(|mark: &LogMark| (mark.0)(log))
+}
 
 /// The runs of a month whose test results are kept, as `junit/months/<month>.json`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -239,16 +255,6 @@ pub fn failed_by_week(starts: &[String], runs: &[&TestRun], target: &str) -> Vec
     counts
 }
 
-/// Whether a log is on EngFlow, as it is marked if it is.
-pub fn on_engflow(log: &str) -> bool {
-    // Of its authority, up to where its path is, as a browser has it, the host, after who it
-    // is as and before its port.
-    let authority = log.strip_prefix("https://").and_then(|rest| rest.split(['/', '?', '#', '\\']).next()).unwrap_or_default();
-    let host = authority.rsplit('@').next().unwrap_or_default();
-    let host = host.split(':').next().unwrap_or_default().trim_end_matches('.').to_ascii_lowercase();
-    host == "engflow.com" || host.ends_with(".engflow.com")
-}
-
 /// How many tests failed, as it is said wherever they are listed.
 pub fn failed_count(n: usize) -> String {
     format!("{n} failed")
@@ -270,23 +276,6 @@ mod tests {
         }
         assert_eq!(target_path("//test/integration:some_test"), "test/integration:some_test");
         assert_eq!(target_path("@envoy_api//test:foo"), "@envoy_api//test:foo");
-    }
-
-    #[test]
-    fn engflow_logs_are_known() {
-        assert!(on_engflow("https://envoy.cluster.engflow.com/invocations/default/abc?testReportRun=1"));
-        assert!(on_engflow("https://engflow.com/x"));
-        assert!(on_engflow("https://user:pw@X.EngFlow.com.:443/1"));
-        for not in [
-            "https://logs.example/1",
-            "https://notengflow.com/1",
-            "https://engflow.com.example/1",
-            "http://envoy.cluster.engflow.com/1",
-            "https://engflow.com:x@evil.example/",
-            "https://evil.example\\.engflow.com/",
-        ] {
-            assert!(!on_engflow(not), "{not}");
-        }
     }
 
     #[test]

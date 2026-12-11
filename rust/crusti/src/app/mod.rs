@@ -18,6 +18,7 @@ mod theme;
 pub(crate) mod ui;
 mod year;
 
+use crate::plugins::engflow::app as engflow;
 use crate::plugins::junit::app as junit;
 use crate::route::Route;
 use leptos::prelude::*;
@@ -108,6 +109,7 @@ fn app() -> impl IntoView {
     let stores = fetch::Stores::provide();
     // Before where the page is is first read, as what they claim is part of that.
     plugin::register(junit::plugin());
+    plugin::register(engflow::plugin());
     pages::register(oncall::section());
     Day::provide();
     tasks::provide_viewed();

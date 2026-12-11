@@ -40,6 +40,12 @@ testyear:
 test:
   route: 'test/test/integration:multiplexed_upstream_integration_test'
   has: 'class="list occurrences"'
+# That EngFlow is there, and fills what JUnit has for it: a log on it has its mark. Of a test
+# whose logs of December 2026 are on it, which is for as long as that month's results are kept
+# as they are.
+logmark:
+  route: 'test/test/extensions/dynamic_modules:abi_exports_test'
+  has: '<a class="log"[^>]*engflow\.com/[^>]*>\(<!---->\)*<span class="icon"><svg viewBox="0 120 700 460"'
 testweeks:
   route: 'test/test/integration:multiplexed_upstream_integration_test'
   has: '<svg class="columns"'

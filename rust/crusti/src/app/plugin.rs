@@ -7,6 +7,10 @@
 //! what is found, and nothing of a plugin's own is known to the page. So that one which is not
 //! built with the site could fill it too. Plugins are registered as the app starts, before
 //! where the page is is first read.
+//!
+//! A plugin can have slots of its own, for others to fill, as CI's pages do, which are not
+//! known here: `plugins::slot` is what they are. A plugin fills those of others as it is
+//! registered.
 
 use super::pages::{self, Section};
 use crate::model::{Commit, Reason};
@@ -65,6 +69,8 @@ pub struct Plugin {
     pub name: &'static str,
     /// Registers the kinds of data which it reads, and where each is from.
     pub data: fn(),
+    /// Fills the slots which other plugins have, with `plugins::slot::fill`.
+    pub fills: fn(),
     /// The section of the site which is its own, if it has one.
     pub section: Option<Section>,
     /// What it has under a branch over a month or on a day.
@@ -82,7 +88,8 @@ thread_local! {
 }
 
 /// Registers a plugin, which is then there for as long as the site is open, with its data and
-/// its section. Not one of a name which another has.
+/// its section, and has it fill the slots of others, which is done here only, and once. Not
+/// one of a name which another has.
 pub fn register(plugin: Plugin) {
     let name = plugin.name;
     PLUGINS.with_borrow_mut(|plugins| {
@@ -90,6 +97,7 @@ pub fn register(plugin: Plugin) {
         plugins.push(plugin);
     });
     (plugin.data)();
+    (plugin.fills)();
     if let Some(section) = plugin.section {
         pages::register(section);
     }
