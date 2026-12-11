@@ -5,6 +5,7 @@ mod commits;
 mod dates;
 mod failures;
 mod flash;
+mod forge;
 mod junit;
 mod manifest;
 mod oncall;
@@ -16,6 +17,7 @@ pub use commits::*;
 pub use dates::*;
 pub use failures::*;
 pub use flash::*;
+pub use forge::*;
 pub use junit::*;
 pub use manifest::*;
 pub use oncall::*;
@@ -122,33 +124,10 @@ pub struct Report {
     pub branches: BTreeMap<String, Branch>,
 }
 
-/// A repository on GitHub, as links to what is in it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct GitHub(String);
-
-impl GitHub {
-    pub fn new(repo: &str) -> GitHub {
-        GitHub(format!("https://github.com/{repo}"))
-    }
-
-    pub fn commit(&self, sha: &str) -> String {
-        format!("{}/commit/{sha}", self.0)
-    }
-
-    /// The checks of a commit, which is where its runs are if which they were is not known.
-    pub fn checks(&self, sha: &str) -> String {
-        format!("{}/commit/{sha}/checks", self.0)
-    }
-
-    /// A run, if its id is known, as some in the reports are not.
-    pub fn run(&self, id: &str) -> Option<String> {
-        (!id.is_empty()).then(|| format!("{}/actions/runs/{id}", self.0))
-    }
-}
-
 impl Report {
-    pub fn github(&self) -> GitHub {
-        GitHub::new(&self.repo)
+    /// Its repository on the forge, as links to what is in it.
+    pub fn links(&self) -> Links {
+        Links::new(&self.repo)
     }
 
     /// The branches CI ran on, `main` first, then the newest release.
@@ -237,15 +216,6 @@ pub(crate) mod tests {
         assert_eq!(report.tally(Some("main"), Some("2026-11-02")), Tally { with_ci: 1, not_green: 1 });
         assert_eq!(report.tally(Some("main"), Some("2026-11-03")), Tally::default());
         assert_eq!(report.tally(Some("other"), None), Tally::default());
-    }
-
-    #[test]
-    fn links_to_github() {
-        let github = GitHub::new("envoyproxy/envoy");
-        assert_eq!(github.commit("abc"), "https://github.com/envoyproxy/envoy/commit/abc");
-        assert_eq!(github.checks("abc"), "https://github.com/envoyproxy/envoy/commit/abc/checks");
-        assert_eq!(github.run("1").unwrap(), "https://github.com/envoyproxy/envoy/actions/runs/1");
-        assert_eq!(github.run(""), None);
     }
 
     #[test]

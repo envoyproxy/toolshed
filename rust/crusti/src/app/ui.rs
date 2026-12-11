@@ -1,19 +1,15 @@
 //! What the pages have in common: the header, the steps between periods, tabs, the days of a
-//! month, charts, links to GitHub, and how many of a list are shown.
+//! month, charts, links to the forge, and how many of a list are shown.
 
 use super::fetch::{self, Fetched, has_report, has_year};
 use super::flash::{self, flash};
 use super::{day, this_year, today, window};
 use crate::chart::{self, Point};
-use crate::model::{self, Tally, month_name, period_name, rate_class, rate_text};
+use crate::model::{self, Tally, forge, month_name, period_name, rate_class, rate_text};
 use crate::route::{self, Route, Window, month_href, runs_href};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-
-/// GitHub's mark, from its Octicons: Copyright (c) GitHub Inc., MIT licensed. As GitHub's logo
-/// guidelines have it, it is only used to link to GitHub.
-pub const GITHUB_MARK: &str = r#"<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>"#;
 
 /// A magnifying glass, for the search box.
 const LENS: &str = r#"<svg viewBox="0 0 16 16" width="14" height="14"><circle cx="6.5" cy="6.5" r="4.75" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 10l4.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>"#;
@@ -46,7 +42,7 @@ pub fn svg(class: &'static str, svg: String) -> impl IntoView {
     view! { <div class=class inner_html=svg></div> }
 }
 
-/// What a link to GitHub is to, or does, as it is marked, from GitHub's Octicons: Copyright (c)
+/// What a link of on-call's is to, or does, as it is marked, from GitHub's Octicons: Copyright (c)
 /// GitHub Inc., MIT licensed, as `git-pull-request`, `issue-opened` and `play` (now
 /// `triangle-circle`) are, of the same size as its mark.
 pub const PULL_ICON: &str = r#"<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z"/></svg>"#;
@@ -57,42 +53,43 @@ pub const PLAY_ICON: &str = r#"<svg viewBox="0 0 16 16" width="14" height="14" a
 /// What a link to a log on EngFlow is marked with: its mark, as it has it for pinned tabs.
 pub const ENGFLOW_MARK: &str = r#"<svg viewBox="0 120 700 460" width="16" height="11" aria-hidden="true"><path fill="currentColor" d="M104 156c-.4.3-2.8 8.4-5.4 18-2.5 9.6-6.1 23-7.9 29.7-2.2 7.8-3 12.3-2.3 12.4 3.1.4 246.4.4 247.9.1.9-.2 1.7-1 1.7-1.7 0-.8 1.6-7.3 3.6-14.7 1.9-7.3 3.7-14 3.9-14.8.2-.8 1.3-5.1 2.4-9.5 1.2-4.4 2.3-8.7 2.6-9.6.2-.9.8-3.4 1.4-5.5.6-2.1.8-4 .6-4.3-.7-.6-247.5-.7-248.5-.1zM451 158c-.6.4-8.8 29.1-10.5 37-.5 2.1-17.2 64.3-18.9 70.5-.8 2.7-8.5 31.3-17.1 63.5-8.6 32.2-17.4 65.2-19.7 73.5-2.2 8.2-4.1 15.7-4.3 16.5-.2.8-1 4-1.9 7.1-.9 3.1-1.8 6.5-2.1 7.5-.6 2.7-10.3 39.2-11.5 43.4-3.8 12.8-17.8 66.6-17.4 66.9.5.5 245.1.8 247.6.3.9-.2 2-1.8 2.4-3.6.3-1.7 2.8-11.3 5.5-21.3 2.8-10 5.2-19 5.4-20 .2-1 1.1-4.4 2-7.7.9-3.2 1.4-6.3 1.2-7-.3-.8-24.4-1.1-91.7-1.1-50.1 0-91.4-.3-91.6-.6-.2-.3 2.2-9.8 5.2-21 7.8-28.8 17.5-65.1 17.9-66.9.2-.8 1.5-5.8 3-11.1l2.7-9.6h75.9c41.8 0 76.2-.2 76.4-.5.4-.4 16.5-59.3 16.5-60.2 0-.1-33.6 0-74.7 0-41.2.1-75.5 0-76.4-.2-1.5-.4-1.6-.9-.2-5.2.7-2.6 4.5-16.6 8.4-31.2 5.9-22.2 13.6-50.7 15.5-57.1.4-1.5 8.7-1.6 91.2-1.7 49.9 0 91.5-.1 92.4-.1 1.1-.1 2-1.2 2.4-2.9.3-1.5 2.1-8.3 4-15.2 1.9-6.9 4.3-15.9 5.4-20 1.2-4.1 2.3-8.4 2.5-9.5.2-1.1 1.1-4.4 1.9-7.3.8-2.8 1.3-5.3 1.3-5.3-.6-.4-248-.3-248.7.1zM157.5 314c-1.1 1.9-15.7 59.2-15.2 59.7.4.3 34.5.6 75.9.6h75.3l1.7-5.1c1-2.8 2-6.1 2.2-7.4.3-1.3 3.2-12.4 6.6-24.8 3.3-12.3 6-22.7 6-23 0-.6-152.1-.7-152.5 0zM16 484.6c0 .6-1.7 7.4-3.8 15C5 525.3.7 541.5.6 542.9c-.1 1.2 17.9 1.4 123.2 1.5 67.9.1 123.7-.1 124.2-.4.4-.3 4.4-13.4 8.9-29.3 4.5-15.8 8.4-29.3 8.6-30 .4-.9-25.4-1.2-124.5-1.2-91.1 0-125 .3-125 1.1z"/></svg>"#;
 
-/// An icon, of those above, before what it marks, as GitHub's mark is.
+/// An icon, of those above, or the mark of the forge, before what it marks.
 pub fn icon(svg: &'static str) -> impl IntoView + use<> {
-    view! { <span class="github" inner_html=svg></span> }
+    view! { <span class="icon" inner_html=svg></span> }
 }
 
-/// A link to GitHub, with its mark.
-pub fn github_link(class: &'static str, href: String, title: &'static str, text: String) -> impl IntoView + use<> {
-    view! { <a class=class href=href title=title>{icon(GITHUB_MARK)}{text}</a> }
+/// A link to the forge, with its mark, which says where it goes.
+pub fn forge_link(class: &'static str, href: String, what: &str, text: String) -> impl IntoView + use<> {
+    let title = format!("{what}{}", forge().name());
+    view! { <a class=class href=href title=title>{icon(forge().mark())}{text}</a> }
 }
 
-/// Someone's picture, as GitHub has it for their login, which it is asked for by nothing else.
+/// Someone's picture, as the forge has it for their login, if that could be one.
 pub fn avatar(login: &str) -> Option<impl IntoView + use<>> {
-    let login = login.trim();
-    let named = !login.is_empty() && login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    named.then(|| view! { <img class="avatar" src=format!("https://github.com/{login}.png?size=48") alt="" width="20" height="20" loading="lazy" referrerpolicy="no-referrer" /> })
+    let src = forge().avatar(login.trim())?;
+    Some(view! { <img class="avatar" src=src alt="" width="20" height="20" loading="lazy" referrerpolicy="no-referrer" /> })
 }
 
-/// Someone, linked to where they are on GitHub, with their picture, or its mark if they have
+/// Someone, linked to where they are on the forge, with their picture, or its mark if they have
 /// a login which could not be one.
 pub fn person(login: &str) -> AnyView {
     let login = login.trim();
-    let href = format!("https://github.com/{login}");
+    let href = forge().person(login);
     match avatar(login) {
-        Some(avatar) => view! { <a class="person" href=href title="On GitHub">{avatar}{login.to_string()}</a> }.into_any(),
-        None => github_link("person", href, "On GitHub", login.to_string()).into_any(),
+        Some(avatar) => view! { <a class="person" href=href title=format!("On {}", forge().name())>{avatar}{login.to_string()}</a> }.into_any(),
+        None => forge_link("person", href, "On ", login.to_string()).into_any(),
     }
 }
 
-/// A link to a commit on GitHub, by the start of its sha.
+/// A link to a commit on the forge, by the start of its sha.
 pub fn sha_link(href: String, sha: &str) -> impl IntoView + use<> {
-    github_link("sha", href, "The commit, on GitHub", sha.chars().take(10).collect())
+    forge_link("sha", href, "The commit, on ", sha.chars().take(10).collect())
 }
 
-/// A link to a run on GitHub.
+/// A link to a run on the forge, as it calls one.
 pub fn run_link(href: String) -> impl IntoView + use<> {
-    github_link("to-run", href, "The run, on GitHub", "run".into())
+    let run = forge().words().run;
+    forge_link("to-run", href, &format!("The {run}, on "), run.into())
 }
 
 /// Where a link of a branch in a month goes, which is to the same view of another.
@@ -489,7 +486,7 @@ pub fn oncall() -> impl IntoView {
     view! { <div class="badges oncall">{shown}</div> }
 }
 
-/// Links which leave the site, to GitHub and to what is kept in the bucket, open in a tab of their
+/// Links which leave the site, to the forge and to what is kept in the bucket, open in a tab of their
 /// own, so that where on the site they were followed from is still there. The site's own are all
 /// `#` links.
 pub fn open_elsewhere() {

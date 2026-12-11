@@ -2,7 +2,7 @@
 
 use super::fetch::{self, report_months};
 use super::ui;
-use crate::model::{self, day_of, when};
+use crate::model::{self, day_of, forge, when};
 use crate::route::{self, runs_href};
 use leptos::prelude::*;
 
@@ -78,9 +78,9 @@ pub fn search_page(query: String) -> AnyView {
                     <tr>
                         <td><a href=href.clone()>{when(&commit.date)}</a></td>
                         <td>
-                            <a class="branch" href=found.github.commit(&commit.sha)
-                                title=format!("The commit on {}, on GitHub", found.branch)>
-                                <span class="github" inner_html=ui::GITHUB_MARK></span>
+                            <a class="branch" href=found.links.commit(&commit.sha)
+                                title=format!("The commit on {}, on {}", found.branch, forge().name())>
+                                {ui::icon(forge().mark())}
                                 {found.branch.clone()}
                             </a>
                         </td>

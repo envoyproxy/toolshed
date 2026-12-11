@@ -1,7 +1,7 @@
 //! Finding commits: by their sha or title, or by a workflow, job, test or test case which failed
 //! on them.
 
-use super::{Commit, GitHub, Report, TestRun, failure_of, job_labels};
+use super::{Commit, Links, Report, TestRun, failure_of, job_labels};
 use std::collections::{BTreeMap, HashMap};
 
 /// Whether every word searched for is in a text, whatever their case.
@@ -39,7 +39,7 @@ pub struct Found {
     /// The month of the report it is in.
     pub month: String,
     pub branch: String,
-    pub github: GitHub,
+    pub links: Links,
     pub commit: Commit,
     pub reasons: Vec<Reason>,
 }
@@ -78,7 +78,7 @@ pub fn search<'a>(
                     why.entry(id.clone()).or_default().push(Reason {
                         place: workflow.clone(),
                         what,
-                        url: run_id.and_then(|id| report.github().run(&id)),
+                        url: run_id.and_then(|id| report.links().run(&id)),
                     });
                 }
                 commits.insert(id, (month, report, commit));
@@ -90,7 +90,7 @@ pub fn search<'a>(
                         why.entry(id).or_default().push(Reason {
                             place: format!("{}/{job}", failure.workflow),
                             what: "failed".into(),
-                            url: report.github().run(&failure.run_id).or_else(|| Some(report.github().checks(&failure.sha))),
+                            url: report.links().run(&failure.run_id).or_else(|| Some(report.links().checks(&failure.sha))),
                         });
                     }
                 }
@@ -126,7 +126,7 @@ pub fn search<'a>(
             Some(Found {
                 month: month.to_string(),
                 branch: id.0,
-                github: report.github(),
+                links: report.links(),
                 commit: (*commit).clone(),
                 reasons,
             })

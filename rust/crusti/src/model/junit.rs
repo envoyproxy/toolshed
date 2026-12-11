@@ -22,7 +22,7 @@ pub struct TestRun {
     pub sha: String,
     pub branch: String,
     pub created_at: String,
-    /// The run on GitHub.
+    /// The run on the forge.
     pub url: String,
     /// Whether some of the run could not be looked at.
     pub incomplete: bool,
@@ -85,26 +85,21 @@ fn is_https(url: &str) -> bool {
     })
 }
 
-/// A link to GitHub, if that is what it is, as links from the data are only followed there.
-pub fn github_url(url: &str) -> Option<&str> {
-    url.strip_prefix("https://github.com/").filter(|rest| !rest.is_empty()).map(|_| url)
-}
-
 impl TestRun {
     /// Whether tests ran, and none failed.
     pub fn all_passed(&self) -> bool {
         !self.incomplete && self.tests.as_ref().is_some_and(|t| t.targets > 0 && t.failed == 0)
     }
 
-    /// The run on GitHub, if its URL is one.
+    /// The run on the forge, if its URL is one there.
     pub fn run_url(&self) -> Option<&str> {
-        github_url(&self.url)
+        super::forge().link(&self.url)
     }
 
-    /// The commit on GitHub, from the repository of the run's URL.
+    /// The commit on the forge, from where the run's URL says it is, if that is on the forge,
+    /// whatever the forge makes of what is not.
     pub fn commit_url(&self) -> Option<String> {
-        let (repo, _) = self.run_url()?.split_once("/actions/")?;
-        Some(format!("{repo}/commit/{}", self.sha))
+        super::forge().commit_of_run(self.run_url()?, &self.sha)
     }
 
     /// Its commit's first seven characters, as some runs only have that much of it.
@@ -304,6 +299,11 @@ mod tests {
         assert_eq!(runs.len(), 2);
         assert_eq!(runs[1].commit_url().unwrap(), "https://github.com/envoyproxy/envoy/commit/abcdef0");
         assert_eq!(runs[0].commit_url(), None);
+        // Nor of a run whose link is not to the forge, which is not followed.
+        for url in ["javascript:alert(1)//x/actions/1", "https://github.com.evil/x/y/actions/runs/1", ""] {
+            let run = TestRun { url: url.into(), sha: "abcdef0".into(), ..TestRun::default() };
+            assert_eq!((run.run_url(), run.commit_url()), (None, None), "{url}");
+        }
         assert!(runs[0].all_passed());
         assert!(!runs[1].all_passed());
         assert_eq!(runs[1].failed[0].cases, vec!["A.b"]);
@@ -338,17 +338,6 @@ mod tests {
         // Nor can it be said without the ids of the runs.
         let unknown = Commit { runs: Default::default(), ..commit };
         assert!(failed_without_tests(&unknown, runs).is_empty());
-    }
-
-    #[test]
-    fn only_links_to_github_are_followed() {
-        assert_eq!(github_url("https://github.com/envoyproxy/envoy/actions/runs/1"), Some("https://github.com/envoyproxy/envoy/actions/runs/1"));
-        assert_eq!(github_url("javascript:alert(1)//x/actions/1"), None);
-        assert_eq!(github_url("https://github.com.evil/x"), None);
-        assert_eq!(github_url("https://github.com/"), None);
-        assert_eq!(github_url(""), None);
-        let run = TestRun { url: "javascript:alert(1)//x/actions/1".into(), sha: "abc".into(), ..Default::default() };
-        assert_eq!((run.run_url(), run.commit_url()), (None, None));
     }
 
     #[test]
