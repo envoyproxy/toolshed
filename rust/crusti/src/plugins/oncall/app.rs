@@ -205,9 +205,9 @@ pub fn href() -> String {
 }
 
 /// The on-call rotation.
-const ROTATION: Of<Rotation> = Of::new(model::ROTATION);
+const ROTATION: Of<Rotation> = Of::new(own::ROTATION);
 /// The on-call task list.
-const TASKS: Of<own::Tasks> = Of::new(model::TASKS);
+const TASKS: Of<own::Tasks> = Of::new(own::TASKS);
 
 /// The on-call plugin. It registers the on-call page, the header badge, and its two data kinds.
 /// At startup it sets up the "viewed" and "failing" state that its pages share. It fills none
@@ -216,6 +216,9 @@ pub fn plugin() -> Plugin {
     Plugin {
         name: "oncall",
         data: || {
+            for (kind, at) in own::KEPT {
+                files::keep(kind, at);
+            }
             fetch::register(ROTATION, files::source());
             fetch::register(TASKS, files::source());
         },
@@ -308,7 +311,7 @@ pub fn oncall_page() -> AnyView {
             return view! { <p class="note nothing">{said}</p> }.into_any();
         };
         // That it is as it was, if it could not be had again, or read, when it changed.
-        let old = fetch::unrefreshed(model::ROTATION, "").then(|| own::known(own::Source::Rotation, own::Had::Partial, true).said()).flatten();
+        let old = fetch::unrefreshed(own::ROTATION, "").then(|| own::known(own::Source::Rotation, own::Had::Partial, true).said()).flatten();
         let problems = old
             .into_iter()
             .map(String::from)

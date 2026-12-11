@@ -1,6 +1,6 @@
 //! The data as files, which is where all of it is from so far: JSON under where `config` says the
-//! data is, each kind where `model::FILES` says its files are, with a manifest of them there,
-//! which `live` keeps up with. And what the bucket they are in lists of what else is kept in it.
+//! data is. The core's kinds are where `model::FILES` says, and a plugin says where its own are
+//! with `keep`. There is a manifest of the files there, which `live` keeps up with. And what the bucket they are in lists of what else is kept in it.
 
 use super::source::{Finding, Getting, Got, Source, Tell};
 use super::{live, window};
@@ -67,14 +67,41 @@ pub async fn manifest() -> Got {
 
 /// What the files at some paths under the data are, of those which are of a kind.
 pub fn whats<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<What> {
-    paths.into_iter().filter_map(|path| model::what_of(&model::FILES, path)).collect()
+    kept(|files| paths.into_iter().filter_map(|path| model::what_of(files, path)).collect())
 }
 
 /// What changed since the manifest before, of what is of a kind, each of which is there now, or
 /// is gone.
 pub fn changes(manifest: &Manifest, before: &Manifest) -> Vec<(What, bool)> {
     let changed = manifest.changed(before).into_iter();
-    changed.filter_map(|path| Some((model::what_of(&model::FILES, path)?, manifest.files.contains_key(path)))).collect()
+    kept(|files| changed.filter_map(|path| Some((model::what_of(files, path)?, manifest.files.contains_key(path)))).collect())
+}
+
+thread_local! {
+    /// Where each kind's files are: the core's own, and those plugins have added with `keep`.
+    static KEPT: RefCell<Vec<(model::Kind, model::Files)>> = RefCell::new(model::FILES.to_vec());
+}
+
+/// Reads the table of where each kind's files are.
+fn kept<T>(read: impl FnOnce(&[(model::Kind, model::Files)]) -> T) -> T {
+    KEPT.with_borrow(|kept| read(kept))
+}
+
+/// Adds a kind to the file source: says where its files are, and returns the source to
+/// register it with. A plugin calls this for each kind it keeps as files, while it is being
+/// registered. Panics if a new kind is added after the site has started watching, because it
+/// would miss what the manifest had already said of its files. Also panics as
+/// `model::add_files` fails: if the kind is already kept elsewhere, or its files overlap
+/// another kind's.
+pub fn keep(kind: model::Kind, files: model::Files) -> Rc<dyn Source> {
+    KEPT.with_borrow_mut(|kept| {
+        let new = !kept.iter().any(|(of, _)| *of == kind);
+        assert!(!(new && super::fetch::started()), "{} must be kept before the site starts watching", kind.0);
+        if let Err(why) = model::add_files(kept, kind, files) {
+            panic!("{why}");
+        }
+    });
+    source()
 }
 
 /// The files under the data.
@@ -89,11 +116,11 @@ impl Source for Files {
     }
 
     fn has(&self, kind: &str) -> bool {
-        model::FILES.iter().any(|(of, _)| of.0 == kind)
+        kept(|files| files.iter().any(|(of, _)| of.0 == kind))
     }
 
     fn get(&self, what: &What) -> Getting {
-        let url = model::path_of(&model::FILES, what).map(|path| data(&route::encode(&path, false)));
+        let url = kept(|files| model::path_of(files, what)).map(|path| data(&route::encode(&path, false)));
         Box::pin(async move {
             match url {
                 Some(url) => get(url).await,
@@ -108,7 +135,7 @@ impl Source for Files {
     /// All of them, over as many pages as the bucket lists them in, or none, if not all could be
     /// read, as which there are is not known then.
     fn list(&self, kind: &str) -> Finding {
-        let at = model::FILES.iter().find(|(of, files)| of.0 == kind && files.named == model::Named::Each).map(|(_, files)| files.at);
+        let at = kept(|files| files.iter().find(|(of, files)| of.0 == kind && files.named == model::Named::Each).map(|(_, files)| files.at));
         let listing = at.and_then(|at| WHERE.with(|w| w.borrow().listing(at, false)));
         Box::pin(async move {
             let at = at?;

@@ -3,10 +3,17 @@
 #[cfg(target_arch = "wasm32")]
 pub mod app;
 
-use crate::model::{Commit, Reason, bad_runs, fingerprint, forge, string_or_number, week_of, words_match};
+use crate::model::{Commit, Files, Kind, Named, Reason, bad_runs, fingerprint, forge, string_or_number, week_of, words_match};
 use crate::plugins::slot::{self, Slot};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
+
+/// The test results of a month, as a kind of data.
+pub const TESTS: Kind = Kind("tests");
+/// Where the test results are kept: one file per month.
+pub const FILES: Files = Files { at: "junit/months/", named: Named::Each };
+/// Every kind the plugin keeps as files, with where. The plugin registers exactly these.
+pub const KEPT: [(Kind, Files); 1] = [(TESTS, FILES)];
 
 /// A slot, for whoever knows where logs are: what the link to a log is marked with, an icon,
 /// if the log is somewhere that it knows. The icon is an SVG, which is put in the page as it
@@ -399,5 +406,62 @@ mod tests {
         let sharded = TestFailure { shards: 4, failed_shards: 2, ..Default::default() };
         assert_eq!(shards(&sharded), ", 2 of 4 shards");
         assert_eq!(shards(&TestFailure::default()), "");
+    }
+
+    #[test]
+    fn what_is_shown_of_a_commit_is_of_its_branch_and_changes_with_its_tests() {
+        let tested = |branch: &str, failed: u32| TestRun {
+            sha: "aaaaaaa111".into(),
+            branch: branch.into(),
+            tests: Some(TestCounts { targets: 3, failed, ..TestCounts::default() }),
+            ..TestRun::default()
+        };
+        let (passed, failed, elsewhere) = (tested("main", 0), tested("main", 1), tested("release/v1", 2));
+        let shown = tests_shown(&[&passed], "main");
+        // By the first seven characters of the sha.
+        assert_eq!(shown.keys().collect::<Vec<_>>(), ["aaaaaaa"]);
+        // A run on another branch changes nothing, and a change in what failed does.
+        assert_eq!(tests_shown(&[&passed, &elsewhere], "main"), shown);
+        assert_ne!(tests_shown(&[&failed], "main"), shown);
+        assert!(tests_shown(&[&elsewhere], "main").is_empty());
+    }
+
+    #[test]
+    fn commits_are_found_by_the_test_or_case_which_failed() {
+        let november = crate::model::tests::report(
+            r#"{"repo": "envoyproxy/envoy", "branches": {"main": {"history": [
+                {"sha": "aaa1111000", "date": "2026-11-01T10:00:00Z", "title": "deps: Bump a thing"},
+                {"sha": "bbb2222000", "date": "2026-11-02T10:00:00Z", "title": "http: Fix it"}]}}}"#,
+        );
+        let month: TestMonth = serde_json::from_str(
+            r#"{"runs": [{"run_id": 9, "workflow": "Envoy/Checks", "sha": "aaa1111", "branch": "main",
+                          "url": "https://github.com/envoyproxy/envoy/actions/runs/9",
+                          "failed": [{"target": "//test/a:b_test", "job": "msan",
+                                      "cases": ["Pool.NoInitialStreams", "Pool.Other"]}]},
+                         {"run_id": 10, "workflow": "Envoy/Checks", "sha": "fff9999", "branch": "main",
+                          "failed": [{"target": "//test/a:b_test", "job": "msan"}]},
+                         {"run_id": 11, "workflow": "Envoy/Checks", "sha": "bbb2222", "branch": "main",
+                          "url": "javascript:alert(1)",
+                          "failed": [{"target": "//test/a:b_test", "job": "tsan"}]}]}"#,
+        )
+        .unwrap();
+        let found = |query: &str| -> Vec<(String, Vec<Reason>)> {
+            let reasons = search_tests(&month.runs, query);
+            crate::model::search(&[("2026-11", &november)], reasons, query).into_iter().map(|f| (f.commit.short(), f.reasons)).collect()
+        };
+        let reason = |place: &str, what: &str, run: Option<&str>| Reason {
+            place: place.into(),
+            what: what.into(),
+            url: run.map(|id| format!("https://github.com/envoyproxy/envoy/actions/runs/{id}")),
+        };
+        assert_eq!(found("noinitialstreams"), vec![("aaa1111".into(), vec![reason("Envoy/Checks/msan", "Pool.NoInitialStreams", Some("9"))])]);
+        // Not a commit of any report, and a run whose link is not to GitHub.
+        assert_eq!(
+            found("b_test"),
+            vec![
+                ("bbb2222".into(), vec![reason("Envoy/Checks/tsan", "//test/a:b_test", None)]),
+                ("aaa1111".into(), vec![reason("Envoy/Checks/msan", "//test/a:b_test", Some("9"))]),
+            ]
+        );
     }
 }

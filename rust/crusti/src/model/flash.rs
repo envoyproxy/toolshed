@@ -125,7 +125,7 @@ pub fn commit_rows<'a>(commits: &'a [Commit], failures: &[Failure], more: Option
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{TestCounts, TestRun, tests_shown};
+    use std::collections::HashMap;
 
     fn keys(keys: &[&str]) -> BTreeSet<String> {
         keys.iter().map(|key| key.to_string()).collect()
@@ -232,9 +232,9 @@ mod tests {
         Commit { sha: sha.into(), checks: [("CI".to_string(), vec!["success".to_string()])].into(), ..Commit::default() }
     }
 
-    fn tested(sha: &str, failed: u32) -> TestRun {
-        let tests = TestCounts { targets: 3, failed, ..TestCounts::default() };
-        TestRun { sha: sha.into(), branch: "main".into(), tests: Some(tests), ..TestRun::default() }
+    // What a column says of a commit, as a plugin's `shown` gives it: a fingerprint by short sha.
+    fn tested(sha: &str, failed: u64) -> HashMap<String, u64> {
+        [(sha.to_string(), failed)].into()
     }
 
     #[test]
@@ -264,14 +264,13 @@ mod tests {
         assert_eq!(commit_rows(&commits, &[], None), None);
         // When they come, just after other data arrived, the rows are drawn for the first time.
         let passed = tested("aaaaaaa", 0);
-        assert!(changes.rows(&list, commit_rows(&commits, &[], Some(&tests_shown(&[&passed], "main"))).unwrap(), 110.0).is_empty());
-        // And a row flashes when its tests then change, but not for those of another branch.
+        assert!(changes.rows(&list, commit_rows(&commits, &[], Some(&passed)).unwrap(), 110.0).is_empty());
+        // And a row flashes when its tests then change.
         changes.arrived(200.0);
         let failed = tested("aaaaaaa", 1);
-        let elsewhere = TestRun { branch: "release/v1".into(), ..tested("aaaaaaa", 2) };
-        let rows = commit_rows(&commits, &[], Some(&tests_shown(&[&failed, &elsewhere], "main"))).unwrap();
+        let rows = commit_rows(&commits, &[], Some(&failed)).unwrap();
         assert_eq!(changes.rows(&list, rows, 210.0), keys(&["aaaaaaa1"]));
-        assert!(changes.rows(&list, commit_rows(&commits, &[], Some(&tests_shown(&[&failed], "main"))).unwrap(), 220.0).is_empty());
+        assert!(changes.rows(&list, commit_rows(&commits, &[], Some(&failed)).unwrap(), 220.0).is_empty());
     }
 
     #[test]

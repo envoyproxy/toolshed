@@ -644,6 +644,11 @@ pub fn badge(branch: &str, name: &str) -> Fetched<Badge> {
     fetched(BADGES, &format!("{branch}/{name}"))
 }
 
+/// Whether the site has started watching its sources for changes.
+pub fn started() -> bool {
+    STARTED.get().is_some()
+}
+
 /// Whether what is had of something of a kind is as it was before it changed, as it could not
 /// be fetched again, or read, since; which whoever reads it is told of when it changes.
 pub fn unrefreshed(kind: Kind, key: &str) -> bool {

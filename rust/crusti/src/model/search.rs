@@ -121,7 +121,6 @@ pub fn search(reports: &[(&str, &Report)], more: impl IntoIterator<Item = ((Stri
 #[cfg(test)]
 mod tests {
     use super::super::tests::report;
-    use super::super::{TestMonth, TestRun};
     use super::*;
 
     #[test]
@@ -159,9 +158,9 @@ mod tests {
         )
     }
 
-    fn found(query: &str, runs: &[TestRun]) -> Vec<(String, Vec<Reason>)> {
+    fn found(query: &str) -> Vec<(String, Vec<Reason>)> {
         let november = november();
-        search(&[("2026-11", &november)], crate::model::search_tests(runs, query), query).into_iter().map(|f| (f.commit.short(), f.reasons)).collect()
+        search(&[("2026-11", &november)], Vec::new(), query).into_iter().map(|f| (f.commit.short(), f.reasons)).collect()
     }
 
     fn reason(place: &str, what: &str, run: Option<&str>) -> Reason {
@@ -173,21 +172,36 @@ mod tests {
     }
 
     #[test]
+    fn by_what_else_is_given_of_a_commit() {
+        let november = november();
+        let why = |what: &str| Reason { place: "elsewhere".into(), what: what.into(), url: None };
+        let more = vec![
+            (("main".to_string(), "aaa1111".to_string()), why("one")),
+            (("main".to_string(), "aaa1111".to_string()), why("two")),
+            // On another branch, and of no report: neither is a commit there is.
+            (("release/v1".to_string(), "bbb2222".to_string()), why("other branch")),
+            (("main".to_string(), "fff9999".to_string()), why("no such commit")),
+        ];
+        let found: Vec<(String, Vec<Reason>)> = search(&[("2026-11", &november)], more, "no title has this").into_iter().map(|f| (f.commit.short(), f.reasons)).collect();
+        assert_eq!(found, vec![("aaa1111".into(), vec![why("one"), why("two")])]);
+    }
+
+    #[test]
     fn by_title_newest_first() {
-        assert_eq!(found("deps", &[]), vec![("ccc3333".into(), vec![]), ("aaa1111".into(), vec![])]);
-        assert_eq!(found("bbb2", &[]), vec![("bbb2222".into(), vec![])]);
-        assert!(found("nothing like it", &[]).is_empty());
+        assert_eq!(found("deps"), vec![("ccc3333".into(), vec![]), ("aaa1111".into(), vec![])]);
+        assert_eq!(found("bbb2"), vec![("bbb2222".into(), vec![])]);
+        assert!(found("nothing like it").is_empty());
     }
 
     #[test]
     fn by_the_job_which_failed() {
-        assert_eq!(found("tsan", &[]), vec![("aaa1111".into(), vec![reason("Envoy/Checks/tsan", "failed", Some("1"))])]);
+        assert_eq!(found("tsan"), vec![("aaa1111".into(), vec![reason("Envoy/Checks/tsan", "failed", Some("1"))])]);
     }
 
     #[test]
     fn by_a_workflow_however_it_was_not_green() {
         assert_eq!(
-            found("Envoy/Verify", &[]),
+            found("Envoy/Verify"),
             vec![
                 ("bbb2222".into(), vec![reason("Envoy/Verify", "cancelled", Some("5"))]),
                 // It failed, though which of its jobs did is not known.
@@ -195,38 +209,10 @@ mod tests {
             ]
         );
         assert_eq!(
-            found("Envoy/Checks", &[]),
+            found("Envoy/Checks"),
             vec![
                 ("bbb2222".into(), vec![reason("Envoy/Checks/asan", "failed", Some("3"))]),
                 ("aaa1111".into(), vec![reason("Envoy/Checks/tsan", "failed", Some("1"))]),
-            ]
-        );
-    }
-
-    #[test]
-    fn by_the_test_or_case_which_failed() {
-        let month: TestMonth = serde_json::from_str(
-            r#"{"runs": [{"run_id": 9, "workflow": "Envoy/Checks", "sha": "aaa1111", "branch": "main",
-                          "url": "https://github.com/envoyproxy/envoy/actions/runs/9",
-                          "failed": [{"target": "//test/a:b_test", "job": "msan",
-                                      "cases": ["Pool.NoInitialStreams", "Pool.Other"]}]},
-                         {"run_id": 10, "workflow": "Envoy/Checks", "sha": "fff9999", "branch": "main",
-                          "failed": [{"target": "//test/a:b_test", "job": "msan"}]},
-                         {"run_id": 11, "workflow": "Envoy/Checks", "sha": "bbb2222", "branch": "main",
-                          "url": "javascript:alert(1)",
-                          "failed": [{"target": "//test/a:b_test", "job": "tsan"}]}]}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            found("noinitialstreams", &month.runs),
-            vec![("aaa1111".into(), vec![reason("Envoy/Checks/msan", "Pool.NoInitialStreams", Some("9"))])]
-        );
-        // Not a commit of any report, and a run whose link is not to GitHub.
-        assert_eq!(
-            found("b_test", &month.runs),
-            vec![
-                ("bbb2222".into(), vec![reason("Envoy/Checks/tsan", "//test/a:b_test", None)]),
-                ("aaa1111".into(), vec![reason("Envoy/Checks/msan", "//test/a:b_test", Some("9"))]),
             ]
         );
     }
