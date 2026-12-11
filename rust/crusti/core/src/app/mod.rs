@@ -10,6 +10,7 @@ mod month;
 pub mod pages;
 pub mod plugin;
 pub mod render;
+pub mod store;
 mod runs;
 mod search;
 mod source;
@@ -111,6 +112,7 @@ fn app(plugins: Vec<plugin::Plugin>) -> impl IntoView {
     for plugin in plugins {
         plugin::register(plugin);
     }
+    store::listen();
     let route = RwSignal::new(current_route());
     ui::open_elsewhere();
     let ready = RwSignal::new(false);

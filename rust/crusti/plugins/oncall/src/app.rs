@@ -3,7 +3,7 @@
 use crusti::app::fetch::{self, Fetched, Of};
 use crusti::app::pages::Section;
 use crusti::app::plugin::Plugin;
-use crusti::app::{day, files, render, ui};
+use crusti::app::{day, files, ui};
 use crusti::model::{self, month_step, period_name, short_day};
 use crate as own;
 use crate::Rotation;
@@ -90,8 +90,6 @@ fn calendar(rotation: &Rotation, month: &str, today: &str) -> AnyView {
     .into_any()
 }
 
-/// The task lists widget. Its argument `list` is the list the URL asks for.
-const TASKS_WIDGET: &str = "oncall/tasks";
 /// The calendar widget: a month of the rotation. Its argument is the `month`.
 const CALENDAR_WIDGET: &str = "oncall/calendar";
 
@@ -101,7 +99,8 @@ const ROTATION: Of<Rotation> = Of::new(own::ROTATION);
 const TASKS: Of<own::Tasks> = Of::new(own::TASKS);
 
 /// The on-call plugin. It registers the on-call page, the header badge, and its two data kinds.
-/// At startup it sets up the "viewed" and "failing" state that its pages share. It fills none
+/// At startup it sets up the "failing" state that its pages share. It keeps which pull
+/// requests have been looked at in the browser, and takes a message when one is. It fills none
 /// of the slots on CI's pages.
 pub fn plugin() -> Plugin {
     Plugin {
@@ -114,11 +113,10 @@ pub fn plugin() -> Plugin {
             fetch::register(TASKS, files::source());
         },
         fills: || {},
-        provides: || {
-            tasks::provide_viewed();
-            tasks::provide_failing();
-        },
-        widgets: &[(TASKS_WIDGET, tasks_widget), (CALENDAR_WIDGET, calendar_widget)],
+        provides: tasks::provide_failing,
+        widgets: &[(CALENDAR_WIDGET, calendar_widget)],
+        keeps: &[own::VIEWED_KEY],
+        receive: Some(tasks::receive),
         section: Some(section()),
         period: None,
         year: None,
@@ -166,13 +164,6 @@ fn section() -> Section {
     Section { claim: CLAIM, page: |_| page(), crumbs: |_| vec![("on-call".into(), None)], header: Some(badge) }
 }
 
-/// The task lists, which the plugin draws itself. They are drawn again each minute.
-fn tasks_widget(args: &serde_json::Value) -> AnyView {
-    let asked = args["list"].as_str().map(String::from);
-    let (shown, viewed) = (RwSignal::from(render::shown(TASKS_WIDGET)), tasks::viewed_here());
-    (move || tasks::tasks(asked.clone(), shown, viewed)).into_any()
-}
-
 /// A month of the rotation as a calendar, which the plugin draws itself.
 fn calendar_widget(args: &serde_json::Value) -> AnyView {
     let month = args["month"].as_str().unwrap_or_default().to_string();
@@ -208,8 +199,8 @@ fn page() -> View {
     let about = |rotation: &Rotation| views::about(fetch::data(CALENDAR), rotation.source.clone().filter(|source| own::is_web(source)));
     match (&showing, fetched.loaded()) {
         (Showing::Tasks, _) => {
-            let asked = query.iter().find(|(name, _)| name == "list").map(|(_, list)| list.clone());
-            page.push(Node::Widget { name: TASKS_WIDGET.into(), args: serde_json::json!({ "list": asked }) });
+            let asked = query.iter().find(|(name, _)| name == "list").map(|(_, list)| list.as_str());
+            page.push(tasks::lists(asked));
         }
         (Showing::Calendar(month), Some(rotation)) => {
             page.extend([Node::Widget { name: CALENDAR_WIDGET.into(), args: serde_json::json!({ "month": month }) }, about(rotation)]);

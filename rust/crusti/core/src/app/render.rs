@@ -3,7 +3,8 @@
 use super::ui;
 use crate::chart::{self, Point};
 use super::flash::{self, flash};
-use crate::view::{Cell, Fold, Icon, Link, LinkLook, Node, State, Status, Tab, Table, TableLook, Tone, View, data_href, safe_href};
+use super::plugin;
+use crate::view::{Cell, Fold, Icon, Link, LinkLook, Marked, Node, State, Status, Tab, Table, TableLook, Tone, View, data_href, safe_href};
 use leptos::prelude::*;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -105,9 +106,62 @@ fn link(link: Link) -> AnyView {
     if link.href.as_ref().is_some_and(|href| !linked(href)) {
         return if link.look == LinkLook::Pill { ().into_any() } else { link.text.into_any() };
     }
-    let class = (link.look == LinkLook::Pill).then_some("log");
+    let class = match link.look {
+        LinkLook::Pill => Some("log"),
+        LinkLook::Action => Some("action"),
+        LinkLook::Beside => Some("beside"),
+        LinkLook::Plain | LinkLook::Code => None,
+    };
+    let mark = match (link.look, link.mark) {
+        (LinkLook::Action, _) => Some(ui::icon(ui::PLAY_ICON)),
+        (_, Some(Marked::Pull)) => Some(ui::icon(ui::PULL_ICON)),
+        (_, Some(Marked::Issue)) => Some(ui::icon(ui::ISSUE_ICON)),
+        _ => None,
+    };
     let text = if link.look == LinkLook::Code { view! { <code>{link.text}</code> }.into_any() } else { link.text.into_any() };
-    view! { <a class=class href=link.href title=link.title>{link.icon.map(icon)}{text}</a> }.into_any()
+    if let Some(why) = link.locked {
+        let class = format!("{} locked", class.unwrap_or_default());
+        return view! { <span class=class role="link" aria-disabled="true" title=why>{mark}{link.icon.map(icon)}{text}</span> }.into_any();
+    }
+    // A short link beside another says only what it is, so a screen reader gets its title.
+    let label = (link.look == LinkLook::Beside).then(|| link.title.clone()).flatten();
+    let Some(act) = link.act else {
+        return view! { <a class=class href=link.href title=link.title aria-label=label>{mark}{link.icon.map(icon)}{text}</a> }.into_any();
+    };
+    // The reader follows the link in this tab, or with the middle button in a new one. The
+    // right button only opens a menu.
+    let again = act.clone();
+    view! {
+        <a
+            class=class
+            href=link.href
+            title=link.title
+            aria-label=label
+            on:click=move |_| plugin::send(&act.name, &act.args)
+            on:auxclick=move |event: web_sys::MouseEvent| {
+                if event.button() == 1 {
+                    plugin::send(&again.name, &again.args);
+                }
+            }
+        >
+            {mark}
+            {link.icon.map(icon)}
+            {text}
+        </a>
+    }
+    .into_any()
+}
+
+/// The words of a name that can be classes: lowercase letters, digits and `-`.
+fn names(name: &str) -> String {
+    let word = |word: &&str| !word.is_empty() && word.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    name.split(' ').filter(word).collect::<Vec<_>>().join(" ")
+}
+
+/// Classes, without those that are empty.
+fn classes(of: &[&str]) -> Option<String> {
+    let classes = of.iter().filter(|class| !class.is_empty()).copied().collect::<Vec<_>>().join(" ");
+    (!classes.is_empty()).then_some(classes)
 }
 
 /// The points, without any link that could run script.
@@ -124,47 +178,73 @@ fn tone(base: &'static str, tone: Tone) -> String {
     }
 }
 
-fn cell(cell: Cell) -> AnyView {
+/// A cell, in a column with this name.
+fn cell(cell: Cell, name: &str) -> AnyView {
     match cell {
-        Cell::Of(of) => view! { <td>{view(of)}</td> }.into_any(),
-        Cell::Name(name) => view! { <th>{name}</th> }.into_any(),
-        Cell::Head(of) => view! { <th>{view(of)}</th> }.into_any(),
-        Cell::Muted(text) => view! { <td class="muted">{text}</td> }.into_any(),
-        Cell::Count { text, shade: None, .. } => view! { <td class="count">{text}</td> }.into_any(),
+        Cell::Of(of) => view! { <td class=classes(&[name])>{view(of)}</td> }.into_any(),
+        Cell::Name(text) => view! { <th scope="row" class=classes(&[name])>{text}</th> }.into_any(),
+        Cell::Head(of) => view! { <th scope="row" class=classes(&[name])>{view(of)}</th> }.into_any(),
+        Cell::Muted(text) => view! { <td class=classes(&[name, "muted"])>{text}</td> }.into_any(),
+        Cell::Count { text, shade: None, .. } => view! { <td class=classes(&[name, "count"])>{text}</td> }.into_any(),
         Cell::Count { text, shade: Some(shade), value, most } => ui::shaded(shade, text, value, most).into_any(),
+        Cell::Said { of, title, step, head } => {
+            let step = step.map(|step| format!("step-{}", step.min(3))).unwrap_or_default();
+            let class = classes(&[name, &step]);
+            if head {
+                view! { <th scope="row" class=class title=title>{view(of)}</th> }.into_any()
+            } else {
+                view! { <td class=class title=title>{view(of)}</td> }.into_any()
+            }
+        }
     }
 }
 
 fn table(table: Table) -> AnyView {
     let Some(key) = table.paged.clone() else { return rows(table, usize::MAX) };
     let (count, shown) = (table.rows.len(), RwSignal::from(shown(&key)));
-    (move || view! { {rows(table.clone(), shown.get())} {ui::more(shown, count)} }).into_any()
+    // The buttons are there while there are more rows to show.
+    (move || view! { {rows(table.clone(), shown.get())} {(count > shown.get()).then(|| ui::more(shown, count))} }).into_any()
 }
 
 /// A table, of its first rows.
 fn rows(table: Table, shown: usize) -> AnyView {
-    let class = match table.look {
-        TableLook::Plain => "list",
+    let look = match table.look {
+        TableLook::Plain | TableLook::Wide => "list",
         TableLook::Trends => "list trends",
         TableLook::Events => "list occurrences",
         TableLook::Spans => "list shifts",
     };
-    let head = table.head.into_iter().map(|head| view! { <th class=head.number.then_some("num")>{head.text}</th> }).collect_view();
-    let current = table.current;
+    // The rows are noted even when there are none, so that the first to come flashes.
+    let changed = table.flash.as_ref().map(|key| flash::rows(&flash::on_page(key), table.keys.iter().cloned())).unwrap_or_default();
+    if let (true, Some(empty)) = (table.rows.is_empty(), table.empty) {
+        return view! { <p class="note">{empty}</p> }.into_any();
+    }
+    let columns: Vec<String> = table.head.iter().map(|head| names(&head.name)).collect();
+    let head = table
+        .head
+        .into_iter()
+        .zip(&columns)
+        .map(|(head, name)| view! { <th scope="col" class=classes(&[name, if head.number { "num" } else { "" }]) title=head.title>{head.text}</th> })
+        .collect_view();
+    let (current, keys) = (table.current, table.keys);
     let rows = table
         .rows
         .into_iter()
         .enumerate()
         .take(shown)
-        .map(|(at, row)| view! { <tr class=(current == Some(at)).then_some("now")>{row.into_iter().map(cell).collect_view()}</tr> })
+        .map(|(at, row)| {
+            let flashes = keys.get(at).is_some_and(|(key, _)| changed.contains(key));
+            let cells = row.into_iter().enumerate().map(|(column, of)| cell(of, columns.get(column).map_or("", String::as_str))).collect_view();
+            view! { <tr class=(current == Some(at)).then_some("now") use:flash=flashes>{cells}</tr> }
+        })
         .collect_view();
-    view! {
-        <table class=class>
+    let drawn = view! {
+        <table class=classes(&[look, &names(&table.name)])>
             <thead><tr>{head}</tr></thead>
             <tbody>{rows}</tbody>
         </table>
-    }
-    .into_any()
+    };
+    if table.look == TableLook::Wide { view! { <div class="scroll">{drawn}</div> }.into_any() } else { drawn.into_any() }
 }
 
 fn fold(fold: Fold) -> AnyView {
@@ -211,10 +291,58 @@ fn fold(fold: Fold) -> AnyView {
     .into_any()
 }
 
+/// What follows a tab's text: its count, which flashes when it changes, and its state in
+/// words for readers who do not see colour. Only the count flashes, because a chip's colour
+/// already says how it is going.
+fn counted(count: Option<String>, said: Option<String>, key: Option<String>) -> (Option<impl IntoView>, Option<impl IntoView>) {
+    let count = count.map(|count| {
+        let changed = key.as_ref().is_some_and(|key| flash::value(&flash::on_page(key), &count));
+        view! { " (" <span use:flash=changed>{count}</span> ")" }
+    });
+    (count, said.map(|said| view! { <span class="visually-hidden">{format!(": {said}")}</span> }))
+}
+
+/// Tabs as a row of chips, each outlined in the colour of how what it leads to is going.
+fn chips(tabs: Vec<Tab>) -> AnyView {
+    let chips = tabs
+        .into_iter()
+        .map(|tab| {
+            let shade = match tab.state {
+                Some(State::Good) => "rate-100",
+                Some(State::Warn) => "rate-80",
+                Some(State::Bad) => "rate-0",
+                Some(State::Quiet) | None => "",
+            };
+            let class = classes(&["tab", shade, if tab.current { "current" } else { "" }]);
+            let (count, said) = counted(tab.count, tab.said, tab.flash);
+            view! {
+                <a class=class href=Some(tab.href).filter(|href| safe_href(href)) title=tab.title aria-current=tab.current.then_some("page")>
+                    {tab.text}
+                    {count}
+                    {said}
+                </a>
+            }
+        })
+        .collect_view();
+    view! { <nav class="tabs">{chips}</nav> }.into_any()
+}
+
 fn tabs(tabs: Vec<Tab>) -> AnyView {
+    if tabs.iter().any(|tab| tab.state.is_some()) {
+        return chips(tabs);
+    }
     let tabs = tabs
         .into_iter()
-        .map(|tab| view! { <a class=tab.current.then_some("current") href=Some(tab.href).filter(|href| safe_href(href)) aria-current=tab.current.then_some("page")>{tab.text}</a> })
+        .map(|tab| {
+            let (count, said) = counted(tab.count, tab.said, tab.flash);
+            view! {
+                <a class=tab.current.then_some("current") href=Some(tab.href).filter(|href| safe_href(href)) title=tab.title aria-current=tab.current.then_some("page")>
+                    {tab.text}
+                    {count}
+                    {said}
+                </a>
+            }
+        })
         .collect_view();
     view! { <nav class="views tabs">{tabs}</nav> }.into_any()
 }
@@ -226,6 +354,7 @@ fn status(status: Status) -> AnyView {
     }
     let class = match status.state {
         None => "state",
+        Some((State::Quiet, _)) => "state",
         Some((State::Good, _)) => "state clear",
         Some((State::Warn, _)) => "state soon",
         Some((State::Bad, _)) => "state overdue",
@@ -245,6 +374,16 @@ fn status(status: Status) -> AnyView {
     .into_any()
 }
 
+/// The class that colours something by how it is going.
+fn going(state: State) -> &'static str {
+    match state {
+        State::Good => "clear",
+        State::Warn => "soon",
+        State::Bad => "overdue",
+        State::Quiet => "quiet",
+    }
+}
+
 fn node(node: Node) -> AnyView {
     match node {
         Node::Text(text) => text.into_any(),
@@ -257,6 +396,15 @@ fn node(node: Node) -> AnyView {
         Node::Run { href } if !href.is_empty() && safe_href(&href) => ui::run_link(href).into_any(),
         Node::Run { .. } => ().into_any(),
         Node::Person(login) => ui::person(&login),
+        Node::Strong(text) => view! { <strong>{text}</strong> }.into_any(),
+        Node::Mark { state, why } => {
+            let class = format!("mark {}", going(state));
+            view! { <span class=class title=why.clone()></span><span class="visually-hidden">{format!("{why}: ")}</span> }.into_any()
+        }
+        Node::Said { text, title, state } => view! { <span class=format!("said {}", going(state)) title=title>{text}</span> }.into_any(),
+        Node::Line(of) => view! { <div>{view(of)}</div> }.into_any(),
+        Node::Fit(of) => view! { <span class="fit">{view(of)}</span> }.into_any(),
+        Node::Section { name, of } => view! { <section class=names(&name)>{view(of)}</section> }.into_any(),
         Node::Badge(of) => view! { <span class="badge rate-100">{view(of)}</span> }.into_any(),
         Node::Headline(of) => view! { <p class="headline">{view(of)}</p> }.into_any(),
         Node::About(of) => view! { <p class="note">{view(of)}</p> }.into_any(),

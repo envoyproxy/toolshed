@@ -1,12 +1,11 @@
 //! What on-call shows, as views for the core to render. Nothing here touches the browser.
 //!
-//! The task lists and the calendar are not here yet: the plugin still draws those itself,
-//! as widgets.
+//! The calendar is not here: the plugin draws that itself, as a widget.
 
-use crate::{Rotation, Shift, Turn};
+use crate::{Item, List, Look, Note, Rotation, Shift, Turn, Viewed, chosen};
 use crusti::model::{is_month, short_day};
 use crusti::route::{self, Claim};
-use crusti::view::{self, Cell, Head, Link, Node, State, Tab, Table, TableLook, View};
+use crusti::view::{self, Action, Cell, Head, Link, LinkLook, Marked, Node, State, Tab, Table, TableLook, View};
 
 /// Where it is: `#/oncall`, with nothing after it.
 pub const CLAIM: Claim = Claim { name: "oncall", rest: false };
@@ -98,7 +97,7 @@ impl Showing {
 pub fn tabs(showing: &Showing, this: &str) -> Node {
     let tabs = [(Showing::Tasks, "Tasks"), (Showing::Calendar(this.to_string()), "Calendar"), (Showing::Shifts, "Shifts")]
         .into_iter()
-        .map(|(view, name)| Tab { text: name.into(), href: view.href(this), current: std::mem::discriminant(&view) == std::mem::discriminant(showing) })
+        .map(|(view, name)| Tab { text: name.into(), href: view.href(this), current: std::mem::discriminant(&view) == std::mem::discriminant(showing), ..Tab::default() })
         .collect();
     Node::Tabs(tabs)
 }
@@ -119,6 +118,7 @@ pub fn shifts(rotation: &Rotation, today: &str) -> View {
         rows,
         current: shifts.iter().position(|shift| shift.has(today)),
         paged: Some("oncall/shifts".into()),
+        ..Table::default()
     })]
 }
 
@@ -136,14 +136,7 @@ pub fn about(calendar: String, source: Option<String>) -> Node {
 /// Who is on-call, for the header of every page, with how the tasks are going once that is
 /// known. With nobody (`""`) nothing is drawn, but it is noted, so whoever is next flashes.
 pub fn badge(who: &str, status: Option<crate::Status>) -> Node {
-    let state = status.map(|status| {
-        let state = match status {
-            crate::Status::Clear => State::Good,
-            crate::Status::Soon => State::Warn,
-            crate::Status::Overdue => State::Bad,
-        };
-        (state, status.oncall_said().to_string())
-    });
+    let state = status.map(|status| (going(status), status.oncall_said().to_string()));
     Node::Status(view::Status {
         href: href(),
         title: "Who is on-call, and what is to be done".into(),
@@ -152,6 +145,181 @@ pub fn badge(who: &str, status: Option<crate::Status>) -> Node {
         person: who.into(),
         flash: Some("oncall/who".into()),
     })
+}
+
+/// How a status is drawn.
+fn going(status: crate::Status) -> State {
+    match status {
+        crate::Status::Clear => State::Good,
+        crate::Status::Soon => State::Warn,
+        crate::Status::Overdue => State::Bad,
+    }
+}
+
+/// The message the plugin is sent when the reader opens the changes of a pull request. Its
+/// `key` is what the pull request is then kept as having been looked at as.
+pub const LOOK: &str = "oncall/look";
+
+/// The task lists to show.
+pub struct Lists<'a> {
+    pub lists: &'a [List],
+    /// The list asked for, by its key. Without one, the first list with anything in it is shown.
+    pub asked: Option<&'a str>,
+    /// The time ages are worked out from.
+    pub now: &'a str,
+    /// Which pull requests' changes have been looked at.
+    pub viewed: &'a Viewed,
+    /// What could not be fetched or is out of date. It is said above every list, because the
+    /// counts of all of them depend on it.
+    pub problems: Vec<String>,
+}
+
+/// What there is to do: the lists to choose from, then the chosen one.
+pub fn task_lists(of: Lists) -> Node {
+    let mut page: View = of.problems.into_iter().map(Node::problem).collect();
+    let Some(list) = of.lists.get(chosen(of.lists, of.asked)) else {
+        return Node::Fetching("tasks".into());
+    };
+    page.push(Node::Tabs(of.lists.iter().map(|each| chip(each, each.key == list.key)).collect()));
+    page.push(Node::Heading { text: list.name.clone(), tone: view::Tone::Plain });
+    let heed = list.heed.map(|heed| [Node::text(" "), Node::Strong(heed.into())]);
+    page.push(Node::About(std::iter::once(Node::text(list.about.clone())).chain(heed.into_iter().flatten()).collect()));
+    page.push(table(list, of.now, of.viewed));
+    Node::Section { name: "tasks".into(), of: page }
+}
+
+/// A list to choose, with how many are in it.
+fn chip(list: &List, current: bool) -> Tab {
+    Tab {
+        text: list.short.clone(),
+        href: route::with_query(&href(), &[("list", list.key.into())]),
+        current,
+        state: Some(going(list.status)),
+        count: Some(list.count()),
+        title: Some(format!("{}: {}", list.name, list.why)),
+        said: Some(list.why.into()),
+        flash: Some(format!("oncall/tasks {}", list.key)),
+    }
+}
+
+fn table(list: &List, now: &str, viewed: &Viewed) -> Node {
+    let columns = list.columns();
+    let column = |shown: bool, name: &str, text: &str| shown.then(|| Head { text: text.into(), name: name.into(), ..Head::default() });
+    let head = [
+        column(true, "title", list.each),
+        column(columns.author, "author", "By"),
+        column(columns.assignees, "assignees", "Assigned"),
+        column(columns.comments, "comments", "Comments"),
+        column(columns.review, "review", "Review"),
+        column(columns.ci, "ci", "CI"),
+        column(columns.notes, "notes", list.notes),
+        Some(Head { text: "Age".into(), name: "age".into(), title: Some(list.since.into()), ..Head::default() }),
+    ];
+    Node::Table(Table {
+        look: TableLook::Wide,
+        head: head.into_iter().flatten().collect(),
+        rows: list.items.iter().map(|item| row(item, columns, now, viewed)).collect(),
+        paged: Some("oncall/tasks".into()),
+        name: format!("tasks {}", list.key),
+        flash: Some(format!("oncall/tasks {}", list.key)),
+        // An item holds only what does not change as the clock moves on. Its age is worked
+        // out as the row is made, so a row does not flash each minute.
+        keys: list.items.iter().map(|item| (item.key(), crusti::model::fingerprint(item))).collect(),
+        empty: Some(list.empty().into()),
+        ..Table::default()
+    })
+}
+
+fn row(item: &Item, columns: crate::Columns, now: &str, viewed: &Viewed) -> Vec<Cell> {
+    let people = |logins: &[String]| Cell::Of(logins.iter().filter(|login| !login.is_empty()).cloned().map(Node::Person).collect());
+    let said = |text: &str, class: &str, title: Option<&str>| Node::Said { text: text.into(), title: title.map(String::from), state: said_state(class) };
+    let (aged, waited) = item.aged(now);
+    let cells = [
+        Some(Cell::Said { of: title(item), title: Some(item.title.clone()), step: None, head: true }),
+        columns.author.then(|| people(std::slice::from_ref(&item.author))),
+        columns.assignees.then(|| people(&item.assignees)),
+        columns.comments.then(|| Cell::Of(item.comments.map(|count| Node::text(count.to_string())).into_iter().collect())),
+        columns.review.then(|| Cell::Of(item.review.iter().map(|review| said(&review.text, review.class, None)).collect())),
+        columns.ci.then(|| Cell::Of(item.ci.iter().map(|ci| said(ci.text, ci.class, Some(ci.why))).collect())),
+        columns.notes.then(|| Cell::Of(item.notes.iter().map(|each| note(item, each, viewed)).collect())),
+        // The age is always said. It is shaded by how long the item has waited, if it waits.
+        Some(Cell::Said {
+            of: vec![Node::text(aged)],
+            title: waited.as_ref().map(|waited| waited.why.clone()),
+            step: waited.map(|waited| waited.step.min(3) as u8),
+            head: false,
+        }),
+    ];
+    cells.into_iter().flatten().collect()
+}
+
+/// How a review or CI state is coloured, from the name the lists give it.
+fn said_state(class: &str) -> State {
+    match class {
+        "approved" | "passing" => State::Good,
+        "changes" | "conflicting" | "failing" => State::Bad,
+        "waiting" | "not-run" => State::Warn,
+        _ => State::Quiet,
+    }
+}
+
+/// What an item is: a commit as commits are shown elsewhere, then its title; or its title,
+/// linked to the pull request or issue it is, then a link to its changes if it has one.
+fn title(item: &Item) -> View {
+    match (&item.sha, item.href.clone()) {
+        (Some(sha), Some(href)) => vec![Node::Commit { href, sha: sha.clone() }, Node::text(format!(" {}", item.title))],
+        (None, Some(href)) => {
+            let mark = Some(if item.issue { Marked::Issue } else { Marked::Pull });
+            let link = Node::Link(Link { href: Some(href), text: item.title.clone(), mark, ..Link::default() });
+            match item.changes.clone() {
+                // Opening the changes is looking at them, if what is to be done waits on that.
+                Some(changes) => {
+                    let act = match &item.look_first {
+                        Some(Look::At(key)) => Some(Action { name: LOOK.into(), args: serde_json::json!({ "key": key }) }),
+                        _ => None,
+                    };
+                    let changes = Link { href: Some(changes), text: "(changes)".into(), title: Some(format!("Changes of {}", item.title)), look: LinkLook::Beside, act, ..Link::default() };
+                    vec![Node::Fit(vec![link, Node::Link(changes)])]
+                }
+                None => vec![link],
+            }
+        }
+        _ => vec![Node::text(item.title.clone())],
+    }
+}
+
+/// One thing said of an item, on a line of its own.
+fn note(item: &Item, note: &Note, viewed: &Viewed) -> Node {
+    let mut line = Vec::new();
+    // A job that failed is marked: red if tests failed in it or it failed twice in a row,
+    // and orange if not.
+    if let Some((status, why)) = note.failed {
+        line.push(Node::Mark { state: going(status), why: why.into() });
+    }
+    line.push(match (note.href.clone(), note.action) {
+        // Something to do is a button. It is locked until what it waits on is done.
+        (Some(href), Some(does)) => Node::Link(Link {
+            href: Some(href),
+            text: note.text.clone(),
+            title: Some(does.into()),
+            look: LinkLook::Action,
+            locked: item.locked(viewed).map(String::from),
+            ..Link::default()
+        }),
+        (Some(href), None) => Node::Link(Link { href: Some(href), text: note.text.clone(), ..Link::default() }),
+        (None, _) => Node::text(note.text.clone()),
+    });
+    if let Some(aside) = &note.aside {
+        line.push(Node::Muted(format!(" {aside}")));
+    }
+    let count = note.tests.len() + note.more;
+    if count > 0 {
+        let tests = note.tests.iter().map(|test| (test.failure.clone(), test.aside.clone())).collect();
+        // The fold stays open when the page is drawn again, as it is each minute.
+        let key = item.sha.as_ref().map(|sha| format!("oncall/{sha} {} {}", note.text, note.href.as_deref().unwrap_or_default()));
+        line.push(crusti_junit::views::failed_tests(tests, count, note.more(), key));
+    }
+    Node::Line(line)
 }
 
 #[cfg(test)]
@@ -216,5 +384,104 @@ mod tests {
         assert_eq!((status.person.as_str(), status.href.as_str(), status.flash.as_deref()), ("alice", "#/oncall", Some("oncall/who")));
         let Node::Status(status) = badge("alice", None) else { panic!("not a status") };
         assert_eq!(status.state, None);
+    }
+
+    fn list(key: &'static str, status: crate::Status, items: Vec<Item>) -> List {
+        List { key, short: key.into(), name: format!("The {key}"), about: "What they are.".into(), heed: Some("Take care."), each: "Pull request", notes: "To do", since: "Since it was opened", items, status, why: "why it is so", unknown: false }
+    }
+
+    fn drawn(lists: &[List], asked: Option<&str>, viewed: &Viewed) -> View {
+        match task_lists(Lists { lists, asked, now: "2026-12-09T12:00:00Z", viewed, problems: vec!["The reports are old.".into()] }) {
+            Node::Section { name, of } if name == "tasks" => of,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn pull() -> Item {
+        Item {
+            href: Some("https://github.com/o/r/pull/7".into()),
+            number: Some(7),
+            changes: Some("https://github.com/o/r/pull/7/files/abc".into()),
+            look_first: Some(Look::At("7@abc".into())),
+            title: "Fix it".into(),
+            author: "ann".into(),
+            notes: vec![Note { text: "Approve CI".into(), href: Some("https://github.com/o/r/actions/runs/1".into()), action: Some("Approves it"), ..Note::default() }],
+            since: "2026-12-09T10:00:00Z".into(),
+            ..Item::default()
+        }
+    }
+
+    #[test]
+    fn the_task_lists_are_chips_then_the_chosen_list() {
+        let lists = [list("triage", crate::Status::Clear, Vec::new()), list("deploys", crate::Status::Soon, vec![pull()])];
+        let page = drawn(&lists, None, &Viewed::default());
+        assert_eq!(page[0], Node::problem("The reports are old."));
+        let Node::Tabs(chips) = &page[1] else { panic!("{:?}", page[1]) };
+        // The first list with anything in it is chosen.
+        assert_eq!(chips.iter().map(|chip| (chip.text.as_str(), chip.current, chip.state)).collect::<Vec<_>>(), vec![("triage", false, Some(State::Good)), ("deploys", true, Some(State::Warn))]);
+        assert_eq!((chips[1].count.as_deref(), chips[1].flash.as_deref(), chips[1].href.as_str()), (Some("1"), Some("oncall/tasks deploys"), "#/oncall?list=deploys"));
+        assert_eq!(page[2], Node::Heading { text: "The deploys".into(), tone: view::Tone::Plain });
+        assert_eq!(page[3], Node::About(vec![Node::text("What they are."), Node::text(" "), Node::Strong("Take care.".into())]));
+        let Node::Table(table) = &page[4] else { panic!("{:?}", page[4]) };
+        // Only the columns with anything in them are there.
+        assert_eq!(table.head.iter().map(|head| head.name.as_str()).collect::<Vec<_>>(), vec!["title", "author", "notes", "age"]);
+        assert_eq!((table.name.as_str(), table.paged.as_deref(), table.keys[0].0.as_str()), ("tasks deploys", Some("oncall/tasks"), "#7"));
+        assert_eq!(table.rows[0].len(), table.head.len());
+        // A list that is asked for is shown, and says so when it is empty.
+        let page = drawn(&lists, Some("triage"), &Viewed::default());
+        let Node::Table(table) = &page[4] else { panic!("{:?}", page[4]) };
+        assert_eq!((table.rows.len(), table.empty.as_deref()), (0, Some("Nothing to do.")));
+    }
+
+    #[test]
+    fn what_is_to_be_done_is_locked_until_the_changes_are_looked_at() {
+        let lists = [list("deploys", crate::Status::Soon, vec![pull()])];
+        let cells = |viewed: &Viewed| match &drawn(&lists, None, viewed)[4] {
+            Node::Table(table) => table.rows[0].clone(),
+            other => panic!("{other:?}"),
+        };
+        let row = cells(&Viewed::default());
+        // Opening the changes tells the plugin that the pull request was looked at.
+        let Cell::Said { of, head: true, .. } = &row[0] else { panic!("{:?}", row[0]) };
+        let Node::Fit(title) = &of[0] else { panic!("{of:?}") };
+        let Node::Link(changes) = &title[1] else { panic!("{title:?}") };
+        assert_eq!(changes.act, Some(Action { name: LOOK.into(), args: serde_json::json!({ "key": "7@abc" }) }));
+        assert_eq!((changes.look, changes.title.as_deref()), (LinkLook::Beside, Some("Changes of Fix it")));
+        let action = |row: &[Cell]| match &row[2] {
+            Cell::Of(notes) => match &notes[0] {
+                Node::Line(line) => match &line[0] {
+                    Node::Link(link) => link.clone(),
+                    other => panic!("{other:?}"),
+                },
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        };
+        let locked = action(&row);
+        assert_eq!((locked.look, locked.locked.as_deref()), (LinkLook::Action, Some("Look at the code first: open its (changes)")));
+        let mut viewed = Viewed::default();
+        viewed.view("7@abc", "2026-12-09T11:00:00.000Z");
+        assert_eq!(action(&cells(&viewed)).locked, None);
+        // The age is shaded by how long the item has waited, and says so on hover.
+        assert_eq!(row[3], Cell::Said { of: vec![Node::text("2h 0m")], title: Some("Waiting less than a day".into()), step: Some(0), head: false });
+    }
+
+    #[test]
+    fn a_job_that_failed_is_marked_and_a_state_is_coloured() {
+        let failed = Item {
+            href: Some("https://github.com/o/r/commit/abc".into()),
+            sha: Some("abc".into()),
+            title: "A commit".into(),
+            failed: Some((crate::Status::Overdue, "failed twice")),
+            notes: vec![Note { text: "linux".into(), aside: Some("again".into()), failed: Some((crate::Status::Overdue, "failed twice")), ..Note::default() }],
+            ..Item::default()
+        };
+        let lists = [list("failing", crate::Status::Overdue, vec![failed])];
+        let Node::Table(table) = &drawn(&lists, None, &Viewed::default())[4] else { panic!() };
+        let Cell::Said { of, .. } = &table.rows[0][0] else { panic!() };
+        assert_eq!(of[0], Node::Commit { href: "https://github.com/o/r/commit/abc".into(), sha: "abc".into() });
+        let Cell::Of(notes) = &table.rows[0][1] else { panic!() };
+        assert_eq!(notes[0], Node::Line(vec![Node::Mark { state: State::Bad, why: "failed twice".into() }, Node::text("linux"), Node::Muted(" again".into())]));
+        assert_eq!((said_state("approved"), said_state("failing"), said_state("not-run"), said_state("needed")), (State::Good, State::Bad, State::Warn, State::Quiet));
     }
 }

@@ -8,11 +8,17 @@
 //! the view, so a plugin that is not built with the site can fill a slot too. Plugins are
 //! registered as the app starts, before the route is first read.
 //!
+//! The core sends a plugin messages: when the reader follows a link that carries an `Action`,
+//! and when another tab changes what the plugin keeps (`store`). A plugin that takes messages
+//! has a `receive` hook. A message has a name and JSON arguments, so a plugin that is not
+//! built with the site can take one too.
+//!
 //! A plugin can offer slots of its own for other plugins to fill. Those are not known here:
 //! see `slot`. A plugin fills other plugins' slots as it is registered.
 
 use super::pages::{self, Section};
 use super::render;
+use super::store;
 use crate::model::{Commit, Reason};
 use crate::view::View;
 use leptos::prelude::*;
@@ -80,6 +86,14 @@ pub struct Plugin {
     /// The widgets it draws itself. A `Node::Widget` asks for one by its name. Each name
     /// must start with the plugin's name and a `/`, which `register` checks.
     pub widgets: &'static [(&'static str, render::Draw)],
+    /// The keys of what it keeps in the browser with `store`. A new key starts with the
+    /// plugin's name and a `/`. No two plugins can keep the same key.
+    pub keeps: &'static [&'static str],
+    /// Takes a message, by its name and arguments. The core sends an `Action` whose name
+    /// starts with the plugin's name and a `/`, and `store::CHANGED`. It runs outside any
+    /// view, so it must not read what only a view can. It changes what the plugin keeps, and
+    /// the views that read that are asked for again.
+    pub receive: Option<fn(&str, &serde_json::Value)>,
     /// The section of the site which is its own, if it has one.
     pub section: Option<Section>,
     /// What it has under a branch over a month or on a day.
@@ -112,8 +126,28 @@ pub fn register(plugin: Plugin) {
         assert!(widget.strip_prefix(name).is_some_and(|rest| rest.starts_with('/')), "the widget {widget} of {name} must be named {name}/…");
         render::widget(widget, *draw);
     }
+    for key in plugin.keeps {
+        store::own(key, name);
+    }
     if let Some(section) = plugin.section {
         pages::register(section);
+    }
+}
+
+/// Sends a message to the plugin its name starts with. Nothing happens if there is no such
+/// plugin, or it takes no messages.
+pub fn send(name: &str, args: &serde_json::Value) {
+    if let Some((plugin, _)) = name.split_once('/') {
+        send_to(plugin, name, args);
+    }
+}
+
+/// Sends a message to a plugin by its name.
+pub fn send_to(plugin: &str, name: &str, args: &serde_json::Value) {
+    let receive = PLUGINS.with_borrow(|plugins| plugins.iter().find(|other| other.name == plugin).and_then(|plugin| plugin.receive));
+    // Called after the borrow ends, because a plugin may ask about plugins as it answers.
+    if let Some(receive) = receive {
+        receive(name, args);
     }
 }
 

@@ -7,6 +7,10 @@
 //!
 //! Nothing here touches the browser, so a plugin's views are tested natively.
 //!
+//! A view is not only read. A link can carry an `Action`: a message the core sends to the
+//! plugin when the reader follows the link. The plugin answers by changing what it keeps
+//! (`app::store`), and the core then asks it for its view again.
+//!
 //! Links are only made to `https://`, to somewhere on the site (`safe_href`), or to the site's
 //! own data, wherever its configuration says that is. Numbers
 //! must be finite: JSON has no NaN or infinity. A field that is missing from the JSON is its
@@ -56,11 +60,33 @@ pub enum Tone {
 }
 
 /// How something is going, which is coloured and also said in words.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum State {
     Good,
     Warn,
     Bad,
+    /// Nothing to act on yet. It is drawn as secondary text.
+    #[default]
+    Quiet,
+}
+
+/// A message to a plugin. The core sends it when the reader does what carries it, such as
+/// following a link. `name` starts with a plugin's name and a `/`, and the core sends it to
+/// that plugin. The core does not check which plugin's view carried it: plugins built with
+/// the site are trusted not to send each other's messages. A loader for plugins that are
+/// not built with the site must check that an action's name is the plugin's own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Action {
+    pub name: String,
+    pub args: serde_json::Value,
+}
+
+/// What a link is to on the forge, which the core marks it with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Marked {
+    Pull,
+    Issue,
 }
 
 /// How a count is shaded: as what passed, failed or was cancelled.
@@ -94,6 +120,11 @@ pub enum LinkLook {
     /// A small outlined pill, for a secondary link beside a main one. Only styled in the
     /// first line of a `Fold` item so far. Nothing is drawn for one that is not safe to link.
     Pill,
+    /// Something to do, drawn as a button.
+    Action,
+    /// A short link beside a main one, such as to its changes. Its `title` is also what a
+    /// screen reader calls it.
+    Beside,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +138,14 @@ pub struct Link {
     pub look: LinkLook,
     /// Drawn before the text.
     pub icon: Option<Icon>,
+    /// What it is to on the forge. The core draws the forge's mark for that before the text.
+    pub mark: Option<Marked>,
+    /// Sent to the plugin when the reader follows the link, in this tab or a new one. The
+    /// link still goes where it goes.
+    pub act: Option<Action>,
+    /// Why the link cannot be followed yet. With this it is drawn as disabled, goes nowhere,
+    /// and says why on hover.
+    pub locked: Option<String>,
 }
 
 /// How a table is laid out.
@@ -121,6 +160,8 @@ pub enum TableLook {
     Events,
     /// A row per span of days: two narrow date columns, then whose it is.
     Spans,
+    /// A table that may be wider than the page. It then scrolls sideways on its own.
+    Wide,
 }
 
 /// A column heading.
@@ -130,15 +171,21 @@ pub struct Head {
     pub text: String,
     /// Whether the column holds numbers, which are right-aligned.
     pub number: bool,
+    /// Names the column for the site's stylesheet, which can then size it. The core puts the
+    /// name on the heading and on each cell of the column, as a class. Lowercase letters,
+    /// digits and `-` only.
+    pub name: String,
+    /// What is said on hover.
+    pub title: Option<String>,
 }
 
 impl Head {
     pub fn text(text: &str) -> Head {
-        Head { text: text.into(), number: false }
+        Head { text: text.into(), ..Head::default() }
     }
 
     pub fn number(text: &str) -> Head {
-        Head { text: text.into(), number: true }
+        Head { text: text.into(), number: true, ..Head::default() }
     }
 }
 
@@ -163,6 +210,19 @@ pub enum Cell {
     },
     /// Secondary text.
     Muted(String),
+    /// A cell that says more on hover.
+    Said {
+        #[serde(default)]
+        of: View,
+        #[serde(default)]
+        title: Option<String>,
+        /// How far gone it is, from 0 to 3. The cell is shaded deeper for each step.
+        #[serde(default)]
+        step: Option<u8>,
+        /// Whether it is the row's heading.
+        #[serde(default)]
+        head: bool,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -177,6 +237,16 @@ pub struct Table {
     /// remembers how many are shown while the page is. A key starts with the plugin's name and
     /// a `/`.
     pub paged: Option<String>,
+    /// Names the table for the site's stylesheet, as classes. Words of lowercase letters,
+    /// digits and `-`, with spaces between.
+    pub name: String,
+    /// With a key, a row flashes when it is new or changed since the data was last updated.
+    /// `keys` then has, for each row, what the row is known by and a fingerprint of what it
+    /// shows. A key starts with the plugin's name and a `/`.
+    pub flash: Option<String>,
+    pub keys: Vec<(String, u64)>,
+    /// What is said in place of the table when it has no rows.
+    pub empty: Option<String>,
 }
 
 /// A choice between views of a page. Each is a link, which is only made if it is safe
@@ -187,6 +257,18 @@ pub struct Tab {
     pub text: String,
     pub href: String,
     pub current: bool,
+    /// How what it leads to is going. Tabs with a state are drawn as a row of chips, each
+    /// outlined in the colour of its state.
+    pub state: Option<State>,
+    /// How many there are of what it leads to, shown after the text in brackets.
+    pub count: Option<String>,
+    /// What is said on hover.
+    pub title: Option<String>,
+    /// The state in words, for readers who do not see its colour.
+    pub said: Option<String>,
+    /// With a key, the count flashes when it changes. A key starts with the plugin's name
+    /// and a `/`.
+    pub flash: Option<String>,
 }
 
 /// A small link in the header of every page, which says how something is going.
@@ -199,7 +281,7 @@ pub struct Status {
     pub title: String,
     /// What it is the status of.
     pub label: String,
-    /// How it is going, with that in words, once it is known.
+    /// How it is going, with that in words, once it is known. `Quiet` is drawn plain.
     pub state: Option<(State, String)>,
     /// Whose it is: their login. With none nothing is drawn, but the flash key still notes
     /// that there is nobody, so that whoever is next flashes.
@@ -265,6 +347,37 @@ pub enum Node {
     },
     /// Someone, by their login, linked to them on the forge with their picture.
     Person(String),
+    /// Text that matters more than the text around it.
+    Strong(String),
+    /// A small dot before something, in the colour of how it went. `why` says it in words.
+    Mark {
+        #[serde(default)]
+        state: State,
+        #[serde(default)]
+        why: String,
+    },
+    /// A few words in the colour of how something is going.
+    Said {
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        state: State,
+    },
+    /// A line of its own, inside a table cell or a paragraph.
+    Line(View),
+    /// Things side by side on one line. If there is no room the first is cut short and the
+    /// rest stay in view.
+    Fit(View),
+    /// A part of a page, named for the site's stylesheet. `name` is a word of lowercase
+    /// letters, digits and `-`.
+    Section {
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        of: View,
+    },
     /// What is picked out in a headline.
     Badge(View),
     /// The line that sums up a page.
@@ -385,6 +498,12 @@ mod tests {
         .unwrap();
         assert_eq!(view[0], Node::Heading { text: "a".into(), tone: Tone::Plain });
         assert_eq!(view[1], Node::Widget { name: "x/y".into(), args: serde_json::Value::Null });
+        let view: View = serde_json::from_str(r#"[{"Mark": {"why": "failed"}}, {"Said": {"text": "Failing"}}]"#).unwrap();
+        assert_eq!(view[0], Node::Mark { state: State::Quiet, why: "failed".into() });
+        assert_eq!(view[1], Node::Said { text: "Failing".into(), title: None, state: State::Quiet });
+        let view: View = serde_json::from_str(r#"[{"Heading": {"text": "a"}}, {"Widget": {"name": "x/y"}}, {"Bars": {"points": [{"value": 1.0}]}},
+            {"Table": {"rows": [[{"Count": {"text": "3"}}]]}}, {"Link": {"icon": {"paths": ["M0 0"]}}}]"#)
+        .unwrap();
         assert_eq!(view[2], Node::Bars { name: String::new(), points: vec![Point { value: Some(1.0), ..Point::default() }], most: 0.0 });
         let count = Cell::Count { text: "3".into(), shade: None, value: 0.0, most: 0.0 };
         assert_eq!(view[3], Node::Table(Table { rows: vec![vec![count]], ..Table::default() }));
@@ -405,7 +524,40 @@ mod tests {
                 ]],
                 current: Some(0),
                 paged: Some("junit/t".into()),
+                ..Table::default()
             }),
+            Node::Section {
+                name: "tasks".into(),
+                of: vec![
+                    Node::Tabs(vec![Tab { text: "Triage".into(), state: Some(State::Bad), count: Some("2".into()), flash: Some("oncall/t".into()), ..Tab::default() }]),
+                    Node::About(vec![Node::text("a "), Node::Strong("b".into())]),
+                    Node::Table(Table {
+                        look: TableLook::Wide,
+                        head: vec![Head { text: "Age".into(), name: "age".into(), title: Some("since".into()), ..Head::default() }],
+                        rows: vec![vec![Cell::Said {
+                            of: vec![Node::Line(vec![
+                                Node::Mark { state: State::Warn, why: "failed".into() },
+                                Node::Said { text: "Failing".into(), title: None, state: State::Quiet },
+                                Node::Fit(vec![Node::Link(Link {
+                                    mark: Some(Marked::Pull),
+                                    look: LinkLook::Beside,
+                                    act: Some(Action { name: "oncall/look".into(), args: serde_json::json!({"key": "1@abc"}) }),
+                                    locked: Some("why".into()),
+                                    ..Link::default()
+                                })]),
+                            ])],
+                            title: Some("2 days".into()),
+                            step: Some(2),
+                            head: false,
+                        }]],
+                        name: "tasks triage".into(),
+                        flash: Some("oncall/tasks".into()),
+                        keys: vec![("#1".into(), u64::MAX)],
+                        empty: Some("Nothing to do.".into()),
+                        ..Table::default()
+                    }),
+                ],
+            },
             Node::Headline(vec![Node::Badge(vec![Node::Person("someone".into())]), Node::text(" is on-call.")]),
             Node::Status(Status { state: Some((State::Warn, "something is due soon".into())), ..Status::default() }),
             Node::Group(vec![Node::problem("a"), Node::note("b")]),

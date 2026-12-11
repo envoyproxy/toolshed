@@ -208,7 +208,7 @@ ul.tests li { margin: 0.2em 0; }
 .failed-test { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2em 0.5em; }
 .failed-test a.log { flex: none; padding: 0 0.45em; border: 1px solid var(--line); border-radius: 1em; font-size: 0.9em; white-space: nowrap; text-decoration: none; }
 .failed-test a.log:hover { border-color: currentColor; }
-.list-title { margin: 0.4em 0 0; color: var(--muted); }
+.list-title, .tasks h2 + .note { margin: 0.4em 0 0; color: var(--muted); }
 .message {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.85em;
@@ -380,7 +380,7 @@ h2.failed { color: var(--bad-text); }
 .tasks .tabs { justify-content: center; gap: 0.5em 1.2em; margin: 0 0 1.75em; font-size: 0.9em; }
 /* The title, as it is the link to each, is never squeezed out: the table is as wide as its
    columns, with their padding, and so much for the title, at least, and scrolls if it must. */
-.tasks-scroll { overflow-x: auto; }
+.scroll { overflow-x: auto; }
 /* Said to those who do not see it, as it is shown by colour. */
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 table.list.tasks {
@@ -400,45 +400,47 @@ table.list.tasks.failing:has(th.notes) { --notes: 33em; }
 .tasks .list tbody th { font-weight: normal; text-align: left; }
 /* Only the cells of the body are cut short, as the rule under the head is drawn outside its own. */
 .tasks .list tbody .title, .tasks .list tbody .author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tasks .with-changes { display: flex; gap: 0.4em; min-width: 0; }
-.tasks .with-changes > a:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.tasks a.changes { flex: none; }
+.fit { display: flex; gap: 0.4em; min-width: 0; }
+.fit > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fit > :not(:first-child) { flex: none; }
 .tasks .list .author { width: 12em; }
 .tasks .list .assignees { width: 14em; }
 .tasks .list .notes { width: 18em; }
 .tasks .list.deploys .notes { width: 9em; }
 /* What is to be done, as a button, as following it does something. */
-.tasks .action { display: inline-block; padding: 0 0.5em; border: 1px solid var(--line); border-radius: 5px; color: var(--text); line-height: 1.4; white-space: nowrap; }
-.tasks a.action:hover, .tasks a.action:focus-visible { border-color: var(--link); color: var(--link); text-decoration: none; }
+.action { display: inline-block; padding: 0 0.5em; border: 1px solid var(--line); border-radius: 5px; color: var(--text); line-height: 1.4; white-space: nowrap; }
+a.action:hover, a.action:focus-visible { border-color: var(--link); color: var(--link); text-decoration: none; }
 /* Until the code has been looked at, it does nothing, and looks as if it does not. */
-.tasks .action.locked { color: var(--muted); cursor: not-allowed; }
+.action.locked { color: var(--muted); cursor: not-allowed; }
 /* Of what failed, the commit, then what failed of it, which has the rest, as its tests are long:
    each on a line of its own, cut short if it must be, rather than broken at its slashes. */
 .tasks .list.failing .title { width: 40%; }
 .tasks .list.failing .notes { width: auto; }
 .tasks .list .comments { width: 6em; text-align: right; font-variant-numeric: tabular-nums; }
 .tasks .list .review { width: 12em; }
-.tasks .review.approved { color: var(--ok-text); }
-.tasks .review.changes { color: var(--bad-text); }
-.tasks .review.needed { color: var(--muted); }
 .tasks .list .ci { width: 7em; }
-.tasks .ci.conflicting, .tasks .ci.failing { color: var(--bad-text); }
-.tasks .ci.waiting, .tasks .ci.not-run { color: var(--cancelled-text); }
-.tasks .ci.running { color: var(--muted); }
-.tasks .ci.passing { color: var(--ok-text); }
+/* A few words in the colour of how something is going. */
+.said.clear { color: var(--ok-text); }
+.said.soon { color: var(--cancelled-text); }
+.said.overdue { color: var(--bad-text); }
+.said.quiet { color: var(--muted); }
 /* How long each has waited, in the shades of the chips, as they say the same: as one which can
    wait, under a day, then as one which cannot, and more so, in steps. */
-.tasks td.age.waited-0 { background: var(--rate-80); }
-.tasks td.age.waited-1 { background: var(--rate-0); }
-.tasks td.age.waited-2 { background: color-mix(in srgb, var(--bad) 35%, var(--rate-0)); }
-.tasks td.age.waited-3 { background: color-mix(in srgb, var(--bad) 70%, var(--rate-0)); }
+td.step-0 { background: var(--rate-80); }
+td.step-1 { background: var(--rate-0); }
+td.step-2 { background: color-mix(in srgb, var(--bad) 35%, var(--rate-0)); }
+td.step-3 { background: color-mix(in srgb, var(--bad) 70%, var(--rate-0)); }
 /* What failed, marked, before the first of it, as its list's chip is: red if tests failed, and
    orange if only else did; as a dot, hung before the first, so all of what failed lines up, and
    nothing draws a line down the row. */
 .tasks .list.failing td.notes > div { padding-left: 0.85em; }
-.tasks .mark { display: inline-block; width: 0.5em; height: 0.5em; margin: 0 0.35em 0 -0.85em; border-radius: 50%; vertical-align: 0.1em; background: var(--failed); }
-.tasks .mark.overdue { --failed: var(--bad); }
-.tasks .mark.soon { --failed: var(--cancelled); }
+/* A small dot in the colour of how something went. In the failing list it hangs in the
+   space left of each job. */
+.mark { display: inline-block; width: 0.5em; height: 0.5em; margin: 0 0.35em 0 0; border-radius: 50%; vertical-align: 0.1em; background: var(--muted); }
+.mark.clear { background: var(--ok); }
+.mark.soon { background: var(--cancelled); }
+.mark.overdue { background: var(--bad); }
+.tasks .list.failing .mark { margin-left: -0.85em; }
 /* The tests which failed of a job, folded under how many, as small as of a commit's runs. */
 .tasks .failed-tests { margin-left: 0.9em; font-size: 0.9em; }
 .failed-tests summary { cursor: pointer; }

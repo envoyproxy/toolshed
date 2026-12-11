@@ -17,7 +17,7 @@ fn href(target: &str) -> Option<String> {
 }
 
 fn test_link(target: &str) -> Node {
-    Node::Link(Link { href: href(target), text: target.into(), title: Some(target.into()), look: LinkLook::Code, icon: None })
+    Node::Link(Link { href: href(target), text: target.into(), title: Some(target.into()), look: LinkLook::Code, ..Link::default() })
 }
 
 /// The link to the log that says why a test failed, if there is one. Whatever fills `LogMark`
@@ -26,7 +26,7 @@ fn log_link(failure: &TestFailure) -> Option<Node> {
     // Only a log the core will link to. The core draws nothing for any other.
     let log = failure.log.clone().filter(|log| safe_href(log))?;
     let icon = super::log_mark(&log);
-    Some(Node::Link(Link { href: Some(log), text: "log".into(), title: Some("Test log".into()), look: LinkLook::Pill, icon }))
+    Some(Node::Link(Link { href: Some(log), text: "log".into(), title: Some("Test log".into()), look: LinkLook::Pill, icon, ..Link::default() }))
 }
 
 /// A target that failed: its link and log, then the job and cases it failed in, then `aside`,
@@ -226,7 +226,7 @@ mod tests {
 
     fn link(target: &str) -> Node {
         let href = Some(format!("#/test/{}", target.trim_start_matches("//")));
-        Node::Link(Link { href, text: target.into(), title: Some(target.into()), look: LinkLook::Code, icon: None })
+        Node::Link(Link { href, text: target.into(), title: Some(target.into()), look: LinkLook::Code, ..Link::default() })
     }
 
     #[test]
@@ -238,7 +238,7 @@ mod tests {
         };
         assert_eq!((fold.key.as_deref(), fold.summary.as_str(), fold.more.as_deref()), (Some("junit/k"), "3 failed", Some("and 2 more")));
         assert_eq!(fold.tone, Tone::Failed);
-        let log = Link { href: Some("https://logs.example/1".into()), text: "log".into(), title: Some("Test log".into()), look: LinkLook::Pill, icon: None };
+        let log = Link { href: Some("https://logs.example/1".into()), text: "log".into(), title: Some("Test log".into()), look: LinkLook::Pill, ..Link::default() };
         let item = Item {
             head: vec![link("//test:a"), Node::Link(log)],
             lines: vec!["(linux): One, Two".into(), "also on main".into()],

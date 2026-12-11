@@ -40,6 +40,8 @@ pub fn plugin() -> Plugin {
         fills: || {},
         provides: || {},
         widgets: &[],
+        keeps: &[],
+        receive: None,
         section: Some(section()),
         period: Some(tests_summary),
         year: Some(year_tests),
