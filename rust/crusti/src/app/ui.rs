@@ -4,6 +4,7 @@
 use super::fetch::{self, Fetched, has_report, has_year};
 use super::flash::{self, flash};
 use super::{day, this_year, today, window};
+use crate::plugins::oncall::app::{self as oncall, tasks};
 use crate::chart::{self, Point};
 use crate::model::{self, Tally, forge, month_name, period_name, rate_class, rate_text};
 use crate::route::{self, Route, Window, month_href, runs_href};
@@ -461,7 +462,7 @@ pub fn badges(branch: String) -> impl IntoView {
 /// said too, not only by its colour. Only that is drawn again as it changes, so that whoever is
 /// on-call flashing as they change is not undone by what is fetched for it.
 pub fn oncall() -> impl IntoView {
-    let state = Memo::new(move |_| super::tasks::overall());
+    let state = Memo::new(move |_| tasks::overall());
     let shown = move || {
         let fetched = fetch::rotation();
         if fetched.is_loading() {
@@ -475,7 +476,7 @@ pub fn oncall() -> impl IntoView {
         let title = move || state.get().map(|status| format!("On-call: {}", status.oncall_said()));
         let said = move || state.get().map(|status| format!(": {}", status.oncall_said()));
         Some(view! {
-            <a class="badge rate-none" href=super::oncall::href() title="Who is on-call, and what is to be done" use:flash=changed>
+            <a class="badge rate-none" href=oncall::href() title="Who is on-call, and what is to be done" use:flash=changed>
                 <span class=class title=title>"on-call"</span>
                 <span class="visually-hidden">{said}</span>
                 " " {avatar(&who)} {who.clone()}

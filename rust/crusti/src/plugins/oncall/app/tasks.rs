@@ -2,9 +2,9 @@
 //! last updated, if it is known, and of what was not green on the default branch lately, from the
 //! reports.
 
-use super::fetch;
-use super::flash::{self, flash};
-use super::ui;
+use crate::app::fetch;
+use crate::app::flash::{self, flash};
+use crate::app::ui;
 use crate::model::{self, Columns, Had, Item, Known, List, Report, Source, VIEWED_KEY, Viewed, chosen, known};
 use crate::plugins::junit::app as junit;
 use crate::route;
@@ -18,7 +18,7 @@ const FAILING_HOURS: u32 = 24;
 /// Now, to the minute, as the times of what there is to do are, which those who read it are told
 /// of each minute, so that how long each has waited, and what is old, is kept as it is.
 fn now() -> String {
-    format!("{}:00Z", super::minute())
+    format!("{}:00Z", crate::app::minute())
 }
 
 /// What failed on the default branch, as a list, worked out once for all that shows it, the
@@ -194,7 +194,7 @@ fn viewed() -> RwSignal<Viewed> {
             // without end.
             let said = merged.kept();
             if theirs.as_deref() != Some(said.as_str())
-                && let Some(storage) = super::theme::storage()
+                && let Some(storage) = crate::app::theme::storage()
             {
                 let _ = storage.set_item(VIEWED_KEY, &said);
             }
@@ -209,12 +209,12 @@ fn viewed() -> RwSignal<Viewed> {
 
 /// What is kept in the browser of what has been looked at, if anything is.
 fn kept() -> Option<String> {
-    super::theme::storage().and_then(|storage| storage.get_item(VIEWED_KEY).ok().flatten())
+    crate::app::theme::storage().and_then(|storage| storage.get_item(VIEWED_KEY).ok().flatten())
 }
 
 /// The time, to the millisecond, as what was looked at is kept as of.
 fn this_instant() -> String {
-    super::today()
+    crate::app::today()
 }
 
 /// That the code of what is in a list has been looked at, as is, of what is `waiting` to be, as
@@ -249,7 +249,7 @@ impl Looked {
         viewed.reconcile_with(self.waiting.as_deref(), &self.as_of, newest);
         let said = viewed.kept();
         if kept.as_deref() != Some(said.as_str())
-            && let Some(storage) = super::theme::storage()
+            && let Some(storage) = crate::app::theme::storage()
         {
             let _ = storage.set_item(VIEWED_KEY, &said);
         }
@@ -261,7 +261,7 @@ impl Looked {
 
 /// A list to choose, with how many are in it.
 fn chip(list: &List, current: bool) -> impl IntoView + use<> {
-    let href = route::with_query(&super::oncall::href(), &[("list", list.key.into())]);
+    let href = route::with_query(&super::href(), &[("list", list.key.into())]);
     let class = format!("tab {}{}", list.status.class(), if current { " current" } else { "" });
     // Only the count flashes, as the chip's colour says how the list is going.
     let count = list.count();

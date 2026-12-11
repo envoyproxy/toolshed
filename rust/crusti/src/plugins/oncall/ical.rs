@@ -85,7 +85,7 @@ impl Rotation {
 
 #[cfg(test)]
 mod tests {
-    use crate::model::oncall::tests::rotation;
+    use crate::plugins::oncall::tests::rotation;
 
     #[test]
     fn logins_which_could_not_be_are_escaped() {

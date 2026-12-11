@@ -9,8 +9,6 @@
 #[cfg(target_arch = "wasm32")]
 pub mod app;
 pub mod chart;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod cli;
 pub mod config;
 pub mod favicon;
 pub mod forge;

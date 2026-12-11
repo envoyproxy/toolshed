@@ -4,22 +4,21 @@ mod days;
 mod failures;
 pub(crate) mod fetch;
 pub(crate) mod files;
-mod flash;
+pub(crate) mod flash;
 mod live;
 mod month;
-mod oncall;
 pub(crate) mod pages;
 pub(crate) mod plugin;
 mod runs;
 mod search;
 mod source;
-mod tasks;
-mod theme;
+pub(crate) mod theme;
 pub(crate) mod ui;
 mod year;
 
 use crate::plugins::engflow::app as engflow;
 use crate::plugins::junit::app as junit;
+use crate::plugins::oncall::app::{self as oncall, tasks};
 use crate::route::Route;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -92,12 +91,12 @@ fn show_icon(svg: &str) {
 }
 
 /// Today, to those who are told when it is another day.
-fn day() -> String {
+pub(crate) fn day() -> String {
     expect_context::<Day>().0.get()
 }
 
 /// Now, to the minute, to those who are told when it is another minute.
-fn minute() -> String {
+pub(crate) fn minute() -> String {
     expect_context::<Minute>().0.get()
 }
 

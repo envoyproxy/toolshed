@@ -7,4 +7,5 @@
 
 pub mod engflow;
 pub mod junit;
+pub mod oncall;
 pub mod slot;
