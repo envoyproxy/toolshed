@@ -85,7 +85,7 @@ fn dots(links: &Links, commit: &Commit, workflows: &[String], failures: &[Failur
 
 /// Each workflow which was not green, linked to the run which failed, with the jobs which did,
 /// or as it concluded.
-fn not_green(links: &Links, commit: &Commit, workflows: &[String], failures: &[Failure]) -> impl IntoView + use<> {
+pub(super) fn not_green(links: &Links, commit: &Commit, workflows: &[String], failures: &[Failure]) -> impl IntoView + use<> {
     let checks = links.checks(&commit.sha);
     workflows
         .iter()

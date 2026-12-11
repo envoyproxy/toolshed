@@ -71,8 +71,10 @@ pub fn tests_of(commit: &Commit, runs: &[TestRun]) -> View {
         Node::Muted(if targets > 0 { format!("{targets} passed") } else { String::new() })
     } else {
         let count = failed.len();
-        // Keyed, so it stays open when the test results are fetched again.
-        failed_tests(failed.into_iter().map(|failure| (failure, None)).collect(), count, None, Some(format!("junit/tests {}", commit.sha)))
+        // Keyed, so it stays open when the test results are fetched again. The branch is in
+        // the key because a search lists the same commit on more than one branch.
+        let branch = runs.first().map(|run| run.branch.as_str()).unwrap_or_default();
+        failed_tests(failed.into_iter().map(|failure| (failure, None)).collect(), count, None, Some(format!("junit/tests {branch} {}", commit.sha)))
     };
     std::iter::once(said).chain(tag).collect()
 }
@@ -262,7 +264,7 @@ mod tests {
         assert_eq!(tests_of(&commit, &runs[2..]), vec![Node::Muted("40 passed".into())]);
         let failed = tests_of(&commit, &runs[1..2]);
         let [Node::Fold(fold)] = failed.as_slice() else { panic!("not one fold: {failed:?}") };
-        assert_eq!((fold.summary.as_str(), fold.items.len(), fold.key.as_deref()), ("2 failed", 2, Some("junit/tests bbb2222000")));
+        assert_eq!((fold.summary.as_str(), fold.items.len(), fold.key.as_deref()), ("2 failed", 2, Some("junit/tests main bbb2222000")));
     }
 
     #[test]
