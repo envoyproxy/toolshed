@@ -3,12 +3,14 @@
 mod days;
 mod failures;
 mod fetch;
+mod files;
 mod flash;
 mod live;
 mod month;
 mod oncall;
 mod runs;
 mod search;
+mod source;
 mod tasks;
 mod tests;
 mod theme;
@@ -27,7 +29,7 @@ pub fn start() {
     // from there, from as soon as it is. Not with leptos' `spawn_local`, as what that runs on is
     // only started once something is mounted.
     wasm_bindgen_futures::spawn_local(async {
-        fetch::configure().await;
+        files::configure().await;
         mount_to_body(app);
     });
 }
@@ -107,13 +109,11 @@ fn app() -> impl IntoView {
     tasks::provide_failing();
     let route = RwSignal::new(current_route());
     ui::open_elsewhere();
-    let newer = RwSignal::new(false);
-    let seen = RwSignal::new(None);
     let ready = RwSignal::new(false);
     spawn_local(async move {
-        fetch::find_reports(stores).await;
+        fetch::find_listed().await;
         ready.set(true);
-        live::keep_up(stores, newer, seen);
+        fetch::watch(stores);
     });
     // The branch whose badges are shown: the one in view, or main.
     let in_view = Memo::new(move |_| match route.get() {
@@ -154,7 +154,7 @@ fn app() -> impl IntoView {
             {ui::search_box(route)}
             {ui::oncall()}
             {theme::switcher()}
-            {live::newer(newer)}
+            {live::newer(stores.newer)}
         </header>
         <main>
             {move || if !ready.get() {
@@ -170,7 +170,7 @@ fn app() -> impl IntoView {
             }}}
         </main>
         <footer>
-            {live::updated_line(seen)}
+            {live::updated_line(stores)}
             <a class="crusti" href="https://github.com/envoyproxy/toolshed/tree/main/rust/crusti" title="crusti, in the toolshed">
                 <span class="c">"c"</span><span class="rust">"rust"</span><span class="i">"i"</span>
             </a>

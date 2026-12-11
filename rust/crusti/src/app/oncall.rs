@@ -205,7 +205,7 @@ pub fn oncall_page() -> AnyView {
             return view! { <p class="note nothing">{said}</p> }.into_any();
         };
         // That it is as it was, if it could not be had again, or read, when it changed.
-        let old = fetch::unrefreshed(&model::ROTATION, "").then(|| model::known(model::Source::Rotation, model::Had::Partial, true).said()).flatten();
+        let old = fetch::unrefreshed(model::ROTATION, "").then(|| model::known(model::Source::Rotation, model::Had::Partial, true).said()).flatten();
         let problems = old
             .into_iter()
             .map(String::from)

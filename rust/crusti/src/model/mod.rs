@@ -24,7 +24,7 @@ pub use span::*;
 pub use tally::*;
 
 use serde::{Deserialize, Deserializer};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// How the runs of a workflow, or of several, concluded.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -182,21 +182,6 @@ pub(crate) fn string_or_number<'de, D: Deserializer<'de>>(deserializer: D) -> Re
     })
 }
 
-/// The months there are reports of, as their names (`YYYY-MM.json`) are in a listing of them,
-/// whether that is the bucket's or a directory's.
-pub fn report_months(listing: &str) -> BTreeSet<String> {
-    let bytes = listing.as_bytes();
-    (0..bytes.len().saturating_sub(11))
-        .filter(|&i| {
-            listing.is_char_boundary(i)
-                && listing.get(i..i + 7).is_some_and(is_month)
-                && &bytes[i + 7..i + 12] == b".json"
-                && (i == 0 || !bytes[i - 1].is_ascii_digit())
-        })
-        .map(|i| listing[i..i + 7].to_string())
-        .collect()
-}
-
 /// A shields.io endpoint badge, as the badges workflow writes them.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -218,17 +203,6 @@ pub(crate) mod tests {
 
     pub(crate) fn report(json: &str) -> Report {
         serde_json::from_str(json).unwrap()
-    }
-
-    #[test]
-    fn months_are_found_in_listings() {
-        let api = r#"{"items": [{"name": "stats/month/2026-02.json"}, {"name": "stats/month/2026-11.json"}]}"#;
-        assert_eq!(report_months(api).into_iter().collect::<Vec<_>>(), vec!["2026-02", "2026-11"]);
-        let dir = r#"<li><a href="2026-03.json">2026-03.json</a></li><li><a href="x12026-04.json">"#;
-        assert_eq!(report_months(dir).into_iter().collect::<Vec<_>>(), vec!["2026-03"]);
-        assert!(report_months("").is_empty());
-        assert!(report_months("2026-13.json 2026-00.json").is_empty());
-        assert_eq!(report_months("é2026-01.json").into_iter().collect::<Vec<_>>(), vec!["2026-01"]);
     }
 
     #[test]

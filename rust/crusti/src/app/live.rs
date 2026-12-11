@@ -1,4 +1,5 @@
-//! Keeping up with the data as it is updated, without the page being loaded again: the manifest
+//! Keeping up with the data which is kept as files, as it is updated, without the page being
+//! loaded again, which is how the source of them says what changed: the manifest
 //! is looked at as soon as the page is, then every `LOOK_MS`, as the data may be updated whenever.
 //! What changed, of what the page has, is fetched again, and shown in place of what was, and what
 //! could not be is tried again each time it is looked at. A newer release of the site can only be
@@ -8,9 +9,10 @@
 //! less often then. It looks at once when it is shown again, and what was drawn changed while
 //! it was not, and has not been drawn again since, flashes then.
 
-use super::fetch::{self, Fetched, Stores};
-use super::flash;
+use super::fetch::Stores;
+use super::source::{Got, Tell, Told};
 use super::window;
+use super::{files, flash};
 use crate::model::Manifest;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -39,22 +41,23 @@ thread_local! {
 }
 
 /// Starts keeping up, once which months there are reports of is found, so that it is kept up with
-/// from then, and says whether there is a newer release of the site.
-pub fn keep_up(stores: Stores, newer: RwSignal<bool>, seen: RwSignal<Option<Manifest>>) {
+/// from then.
+pub fn keep_up(tell: Tell) {
+    let shown = tell.clone();
     let on_shown = Closure::<dyn Fn()>::new(move || {
         if !hidden() {
             flash::shown();
         }
         if !hidden() && KEEPING_UP.get() && !LOOKING.get() {
             cancel();
-            spawn_local(look(stores, newer, seen));
+            spawn_local(look(shown.clone()));
         }
     });
     if let Some(document) = window().document() {
         let _ = document.add_event_listener_with_callback("visibilitychange", on_shown.as_ref().unchecked_ref());
     }
     on_shown.forget();
-    spawn_local(look(stores, newer, seen));
+    spawn_local(look(tell));
 }
 
 /// Whether the page is not shown, as the browser says.
@@ -77,42 +80,41 @@ impl Drop for Looking {
     }
 }
 
-async fn look(stores: Stores, newer: RwSignal<bool>, seen: RwSignal<Option<Manifest>>) {
+async fn look(tell: Tell) {
     let Some(_looking) = Looking::start() else { return };
-    let page = fetch::page();
-    let manifest = fetch::manifest().await;
+    tell(Told::Looking);
+    let manifest = files::manifest().await;
     let last = LAST.with(|last| last.borrow().is_some());
     let manifest = match (manifest, last) {
-        (Fetched::Loaded(manifest), _) => (*manifest).clone(),
+        (Got::Text(text), _) => Manifest::parse(&text),
         // There is none, so there is nothing to keep up with.
-        (Fetched::Missing, false) => {
+        (Got::Missing, false) => {
             KEEPING_UP.set(false);
             return;
         }
-        // It could not be had, so it is looked for again.
-        _ => {
-            fetch::refresh(stores);
-            return wait(stores, newer, seen);
-        }
+        _ => None,
+    };
+    // It could not be had, or read, so it is looked for again.
+    let Some(manifest) = manifest else {
+        tell(Told::Looked);
+        return wait(tell);
     };
     match LAST.replace(Some(manifest.clone())) {
         Some(before) if before != manifest => {
             flash::went_live();
-            fetch::newly_listed(&manifest, &before, page);
-            fetch::changed(stores, &manifest, &before);
+            tell(Told::Listed(files::whats(manifest.listed_since(&before))));
+            tell(Told::Changed(files::changes(&manifest, &before)));
             if !before.site.is_empty() && before.site != manifest.site {
-                newer.set(true);
+                tell(Told::NewerSite);
             }
         }
         Some(_) => {}
         // What the page fetched before this may be of before it.
-        None => fetch::reconcile(stores, &manifest),
+        None => tell(Told::All(files::whats(manifest.files.keys().map(String::as_str)))),
     }
-    fetch::refresh(stores);
-    if seen.get_untracked().as_ref() != Some(&manifest) {
-        seen.set(Some(manifest.clone()));
-    }
-    wait(stores, newer, seen);
+    tell(Told::Looked);
+    tell(Told::Updated { when: manifest.updated.clone(), every: manifest.every });
+    wait(tell);
 }
 
 fn cancel() {
@@ -123,11 +125,11 @@ fn cancel() {
 
 /// Looks again after a while, `LOOK_MS`, and not before then, unless the page is shown again
 /// meanwhile.
-fn wait(stores: Stores, newer: RwSignal<bool>, seen: RwSignal<Option<Manifest>>) {
+fn wait(tell: Tell) {
     cancel();
     // What it calls is not freed by itself, as it is running then, but when it is replaced, by the
     // look it starts, which is after.
-    let then = Closure::<dyn FnMut()>::new(move || spawn_local(look(stores, newer, seen)));
+    let then = Closure::<dyn FnMut()>::new(move || spawn_local(look(tell.clone())));
     let timer = window().set_timeout_with_callback_and_timeout_and_arguments_0(then.as_ref().unchecked_ref(), LOOK_MS);
     if let Ok(timer) = timer {
         TIMER.set(Some((timer, then)));
@@ -152,12 +154,13 @@ pub fn newer(newer: RwSignal<bool>) -> impl IntoView {
     view! { <div class="badges">{shown}</div> }
 }
 
-/// When the data was last updated, and how often it is, as the manifest says, once it is had.
-pub fn updated_line(seen: RwSignal<Option<Manifest>>) -> impl IntoView {
+/// When the data was last updated, and how often it is, as the source of it which was last
+/// updated says, once one has.
+pub fn updated_line(stores: Stores) -> impl IntoView {
     move || {
-        seen.get().filter(|manifest| !manifest.updated.is_empty()).map(|manifest| {
-            let cadence = manifest.cadence().map(|cadence| format!(" · updates about {cadence}")).unwrap_or_default();
-            view! { <p class="updated">{format!("Data updated {} UTC{cadence}", crate::model::when(&manifest.updated))}</p> }
+        stores.last_updated().filter(|(when, _)| !when.is_empty()).map(|(when, every)| {
+            let cadence = crate::model::cadence(every).map(|cadence| format!(" · updates about {cadence}")).unwrap_or_default();
+            view! { <p class="updated">{format!("Data updated {} UTC{cadence}", crate::model::when(&when))}</p> }
         })
     }
 }
