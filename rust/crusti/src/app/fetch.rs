@@ -1,14 +1,13 @@
-//! Fetching what the pages are of, each kind from its source: the reports of months, the test
-//! results of months, the badges of branches, who is on-call and what they have to do, and what
-//! is kept of commits. What is had is kept, for the pages to share, and had again when its source
-//! says that it changed.
+//! Fetches the data the pages show, each kind from its source: monthly reports, branch badges,
+//! the bucket's listing of commits, and whatever each plugin registers. Results are cached for
+//! the pages to share, and fetched again when the source says they changed.
 //!
 //! What there is none of, or could not be read, is not fetched again. What could not be fetched
 //! at all is, the next time a page is gone to, as that may have been the network.
 
 use super::source::{Got, Source, Told};
 use super::{files, flash, this_year, today};
-use crate::model::{self, Badge, Kind, Report, Rotation, Tasks, What};
+use crate::model::{self, Badge, Kind, Report, What};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::de::DeserializeOwned;
@@ -61,17 +60,6 @@ impl<T> Fetched<T> {
     pub fn is_problem(&self) -> bool {
         matches!(self, Fetched::Unreadable | Fetched::Failed)
     }
-
-    /// How it was had, as what is known of it is.
-    pub fn had(&self) -> model::Had {
-        match self {
-            Fetched::Loading => model::Had::Loading,
-            Fetched::Missing => model::Had::Missing,
-            Fetched::Unreadable => model::Had::Unreadable,
-            Fetched::Failed => model::Had::Failed,
-            Fetched::Loaded(_) => model::Had::Loaded,
-        }
-    }
 }
 
 /// What has been fetched of a kind, by what it is of, which the pages share. Each is a signal of
@@ -119,10 +107,6 @@ impl<T> Of<T> {
 pub const MONTHS: Of<Report> = Of::new(model::MONTHS).listed(model::is_month);
 /// The badges of branches.
 pub const BADGES: Of<Badge> = Of::new(model::BADGES);
-/// The rotation of who is on-call.
-pub const ROTATION: Of<Rotation> = Of::new(model::ROTATION);
-/// What whoever is on-call has to do.
-pub const TASKS: Of<Tasks> = Of::new(model::TASKS);
 /// What the bucket lists of commits, by the short sha each is kept under.
 const ARTIFACTS: Of<Listing> = Of::new(files::ARTIFACTS);
 
@@ -253,8 +237,6 @@ impl Stores {
     pub fn provide() -> Stores {
         register(MONTHS, files::source());
         register(BADGES, files::source());
-        register(ROTATION, files::source());
-        register(TASKS, files::source());
         register(ARTIFACTS, files::bucket());
         let stores = Stores {
             unrefreshed: RwSignal::new(BTreeSet::new()),
@@ -662,21 +644,11 @@ pub fn badge(branch: &str, name: &str) -> Fetched<Badge> {
     fetched(BADGES, &format!("{branch}/{name}"))
 }
 
-/// The rotation of who is on-call, of which there is one.
-pub fn rotation() -> Fetched<Rotation> {
-    fetched(ROTATION, "")
-}
-
 /// Whether what is had of something of a kind is as it was before it changed, as it could not
 /// be fetched again, or read, since; which whoever reads it is told of when it changes.
 pub fn unrefreshed(kind: Kind, key: &str) -> bool {
     let what = kind.of(key);
     stores().unrefreshed.with(|u| u.contains(&what))
-}
-
-/// What whoever is on-call has to do, of which there is one.
-pub fn tasks() -> Fetched<Tasks> {
-    fetched(TASKS, "")
 }
 
 /// What the bucket has under a prefix, as its API lists it.

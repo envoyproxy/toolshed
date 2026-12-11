@@ -1106,8 +1106,8 @@ mod tests {
         assert_eq!((tasks.partial.clone(), tasks.partly().is_some()), (vec!["triage".to_string()], true));
         let lists = tasks.lists(NOW);
         let triage = lists.iter().find(|list| list.key == "triage").unwrap();
-        assert_eq!((triage.status, triage.why, triage.empty()), (crate::model::Status::Overdue, crate::model::PARTIAL, crate::model::PARTIAL));
-        assert!(lists.iter().filter(|list| list.key != "triage").all(|list| list.status == crate::model::Status::Clear));
+        assert_eq!((triage.status, triage.why, triage.empty()), (crate::plugins::oncall::Status::Overdue, crate::plugins::oncall::PARTIAL, crate::plugins::oncall::PARTIAL));
+        assert!(lists.iter().filter(|list| list.key != "triage").all(|list| list.status == crate::plugins::oncall::Status::Clear));
         let mut keys = partly(r#"{"total_count": 9, "items": []}"#, "[]", short).partial;
         keys.sort();
         assert_eq!(keys, vec!["deploys", "stalled", "unassigned"]);

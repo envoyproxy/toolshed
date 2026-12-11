@@ -5,8 +5,10 @@
 use crate::app::fetch;
 use crate::app::flash::{self, flash};
 use crate::app::ui;
-use crate::model::{self, Columns, Had, Item, Known, List, Report, Source, VIEWED_KEY, Viewed, chosen, known};
+use crate::model::{self, Report};
 use crate::plugins::junit::app as junit;
+use crate::plugins::oncall as own;
+use crate::plugins::oncall::{Columns, Had, Item, Known, List, Source, VIEWED_KEY, Viewed, chosen, known};
 use crate::route;
 use leptos::prelude::*;
 use std::collections::BTreeSet;
@@ -47,12 +49,16 @@ pub fn provide_failing() {
         let history = model::history_of(&found, BRANCH);
         // Nothing, if nothing failed twice in a row, of the reports alone, as when runs were made
         // only tells those which did apart; and else as when they were, as their test results say.
-        if model::repeated(&history, BRANCH, &[], &[]).is_empty() {
+        if own::repeated(&history, BRANCH, &[], &[]).is_empty() {
             return Some(Vec::new());
         }
-        let tested = junit::tested(&model::ran_months(&format!("{day}T23:59:59Z")))?;
+        // Without JUnit there are no test results to date the runs, so use the reports alone.
+        if !junit::there() {
+            return Some(own::repeated(&history, BRANCH, &own::gaps(&found), &[]));
+        }
+        let tested = junit::tested(&own::ran_months(&format!("{day}T23:59:59Z")))?;
         let runs: Vec<&model::TestRun> = tested.runs().collect();
-        Some(model::repeated(&history, BRANCH, &model::gaps(&found), &runs))
+        Some(own::repeated(&history, BRANCH, &own::gaps(&found), &runs))
     });
     let list = Memo::new(move |_| failed(&now(), repeats.get()?));
     provide_context(Failing { list });
@@ -61,25 +67,29 @@ pub fn provide_failing() {
 /// What is failing, once what it is of is fetched, as of `now`, of which jobs failed twice in a
 /// row, `repeats`: the commits of the default branch which were not green lately, and those of
 /// what is failing still, whenever they were.
-fn failed(now: &str, repeats: Vec<model::Repeat>) -> Option<Failed> {
+fn failed(now: &str, repeats: Vec<own::Repeat>) -> Option<Failed> {
     let months = model::failing_months(now);
     let reports = fetch::reports(&months)?;
     let found: Vec<&Report> = reports.found().into_iter().map(|(_, report)| report).collect();
     let fetched: Vec<(&str, Option<&Report>)> = reports.months.iter().map(|(month, report)| (month.as_str(), report.as_deref())).collect();
     let unrefreshed = |kind: model::Kind| move |month: &str| fetch::unrefreshed(kind, month);
-    let of_reports = model::of_failing_reports(&fetched, &reports.problems, now, FAILING_HOURS, unrefreshed(model::MONTHS), fetch::has_report);
+    let of_reports = own::of_failing_reports(&fetched, &reports.problems, now, FAILING_HOURS, unrefreshed(model::MONTHS), fetch::has_report);
     // What the tests said, of the months of the last hours, and of the runs of the last days,
     // once it is fetched, as until it is, what is failing still is not known; and nothing, if
     // nothing failed, nor is failing.
     let history = model::history_of(&found, BRANCH);
-    let (lately, recent) = (model::months_back(now, FAILING_HOURS), model::ran_months(now));
-    let any = !model::failing_commits(&history, now, FAILING_HOURS, &repeats).is_empty();
+    let (lately, recent) = (model::months_back(now, FAILING_HOURS), own::ran_months(now));
+    // Without JUnit, skip the test results: the list comes from the reports alone and names no
+    // failed tests.
+    let with_tests = junit::there();
+    let any = with_tests && !own::failing_commits(&history, now, FAILING_HOURS, &repeats).is_empty();
     let (tested, ran) = if any { (Some(junit::tested(&lately)?), Some(junit::tested(&recent)?)) } else { (None, None) };
     let runs: Vec<&model::TestRun> = ran.iter().flat_map(|ran| ran.runs()).collect();
     let repeated = repeats.iter().any(|repeat| repeat.latest);
-    // Which is failing still, as when the latest runs were made, which they say.
-    let repeats = model::as_of(repeats, now, &runs);
-    let commits = model::failing_commits(&history, now, FAILING_HOURS, &repeats);
+    // Which is failing still, as when the latest runs were made, which they say. Without test
+    // results there are no run times, so nothing is aged out: a repeat stays the latest.
+    let repeats = if with_tests { own::as_of(repeats, now, &runs) } else { repeats };
+    let commits = own::failing_commits(&history, now, FAILING_HOURS, &repeats);
     let had = |problems: bool, missing: bool| match (problems, missing) {
         (true, _) => Had::Failed,
         (false, true) => Had::Missing,
@@ -88,24 +98,25 @@ fn failed(now: &str, repeats: Vec<model::Repeat>) -> Option<Failed> {
     let old = |month: &str| unrefreshed(model::TESTS)(month);
     let of = |tested: &junit::Tested, months: &[String]| had(tested.problems || months.iter().any(|month| old(month)), tested.missing);
     let of_tests = match (&tested, &ran) {
-        (Some(tested), Some(ran)) => model::of_failing_tests(of(tested, &lately), of(ran, &recent), repeated),
+        (Some(tested), Some(ran)) => own::of_failing_tests(of(tested, &lately), of(ran, &recent), repeated),
         _ => Known::Complete,
     };
-    let (all, said) = model::of_failing(of_reports, of_tests, repeated || !commits.is_empty());
+    let (all, said) = own::of_failing(of_reports, of_tests, repeated || !commits.is_empty());
     // And those of the other months of the commits listed, each on its own, as which could not
     // be had is said of the commits of it; of which those of the last days are had already.
-    let before: Vec<(String, Option<junit::Tested>)> = model::test_months(&commits, now, &lately)
+    let before: Vec<(String, Option<junit::Tested>)> = own::test_months(&commits, now, &lately)
         .into_iter()
+        .filter(|_| with_tests)
         .map(|month| {
             let tested = junit::tested(std::slice::from_ref(&month));
             (month, tested)
         })
         .collect();
     let had: Vec<(String, Option<bool>)> = before.iter().map(|(month, tested)| (month.clone(), tested.as_ref().map(|tested| !tested.problems && !tested.missing && !old(month)))).collect();
-    let untested = model::untested(&commits, now, &had)?;
+    let untested = own::untested(&commits, now, &had)?;
     let earlier = before.iter().filter(|(month, _)| !recent.contains(month)).filter_map(|(_, tested)| tested.as_ref());
     let runs: Vec<&model::TestRun> = runs.into_iter().chain(earlier.flat_map(|tested| tested.runs())).collect();
-    let mut list = List::failing(&commits, BRANCH, FAILING_HOURS, now, Some(&runs), all, &repeats);
+    let mut list = List::failing(&commits, BRANCH, FAILING_HOURS, now, with_tests.then_some(&runs), all, &repeats);
     list.untested(&untested);
     Some(Failed { list, known: all, said })
 }
@@ -118,22 +129,22 @@ fn failing() -> Option<Failed> {
 /// The lists of what is waiting, as what they are of was had, once it is: as they are worked out
 /// when the data is updated, and how much of that is known, and what was had of it, if anything.
 struct Waiting {
-    tasks: Option<std::sync::Arc<model::Tasks>>,
+    tasks: Option<std::sync::Arc<own::Tasks>>,
     of_tasks: Known,
     lists: Vec<List>,
 }
 
 fn waiting(now: &str) -> Option<Waiting> {
-    let fetched = fetch::tasks();
+    let fetched = super::todo();
     // That the lists of what is waiting could not be had, or are not there, or are not what was
     // written, rather than that there is nothing in them; and, until they are had, nothing,
     // rather than only some.
     let tasks = fetched.loaded().cloned();
     let had = match tasks.as_ref().map(|tasks| tasks.had()) {
         // As they were, as they could not be had again, or read, when they changed.
-        Some(model::Had::Loaded) if fetch::unrefreshed(model::TASKS, "") => model::Had::Partial,
+        Some(own::Had::Loaded) if fetch::unrefreshed(model::TASKS, "") => own::Had::Partial,
         Some(had) => had,
-        None => fetched.had(),
+        None => super::had(&fetched),
     };
     let of_tasks = known(Source::Tasks, had, true);
     if of_tasks == Known::Waiting {
@@ -144,16 +155,16 @@ fn waiting(now: &str) -> Option<Waiting> {
     // Each list, even if what is in them is not known, as that is said of each.
     let lists = match (&tasks, of_tasks.said()) {
         // None empty of which is clear if they are old, as is said above them, with how old.
-        (Some(tasks), _) => model::as_known(tasks.lists(now), tasks.known_at(now, of_tasks)),
-        (None, said) => model::Tasks::unknown(now, said.unwrap_or_default()),
+        (Some(tasks), _) => own::as_known(tasks.lists(now), tasks.known_at(now, of_tasks)),
+        (None, said) => own::Tasks::unknown(now, said.unwrap_or_default()),
     };
     Some(Waiting { tasks, of_tasks, lists })
 }
 
-/// How on-call is going, overall, as the header says, as `model::oncall_status` has it, once the
+/// How on-call is going, overall, as the header says, as `oncall_status` has it, once the
 /// lists of what is waiting are had, or it is known that they cannot be; and of what is failing
 /// only once it is known.
-pub fn overall() -> Option<model::Status> {
+pub fn overall() -> Option<own::Status> {
     let mut lists = waiting(&now())?.lists;
     let known = match failing() {
         Some(failed) => {
@@ -162,7 +173,7 @@ pub fn overall() -> Option<model::Status> {
         }
         None => Known::Waiting,
     };
-    Some(model::oncall_status(&lists, known))
+    Some(own::oncall_status(&lists, known))
 }
 
 /// Which pull requests' changes have been looked at, from here, as they are kept in the browser,
@@ -283,7 +294,7 @@ fn row(item: &Item, columns: Columns, now: &str, looked: &Looked, changed: bool)
     let named = format!("Changes of {}", item.title);
     let changes = item.changes.clone().map(|href| {
         let look = match item.look_first.clone() {
-            Some(model::Look::At(key)) => Some(key),
+            Some(own::Look::At(key)) => Some(key),
             _ => None,
         };
         let look = look.map(|key| {
@@ -398,7 +409,7 @@ fn row(item: &Item, columns: Columns, now: &str, looked: &Looked, changed: bool)
 
 /// The tests which failed of a job, if any did, as they are shown wherever they are, with
 /// whether they failed of other commits, and whether it is open kept as it is looked at.
-fn job_tests(job: &model::Note, opened: Option<(RwSignal<BTreeSet<String>>, String)>) -> Option<impl IntoView + use<>> {
+fn job_tests(job: &own::Note, opened: Option<(RwSignal<BTreeSet<String>>, String)>) -> Option<impl IntoView + use<>> {
     let count = job.tests.len() + job.more;
     (count > 0).then(|| {
         let tests = job.tests.iter().map(|test| (test.failure.clone(), test.aside.clone())).collect();
@@ -455,7 +466,7 @@ pub fn tasks(asked: Option<String>, shown: RwSignal<usize>, viewed: RwSignal<Vie
     let partly = tasks.as_ref().map(|tasks| tasks.partly().into_iter().chain(tasks.reviews_said()).collect::<Vec<_>>()).unwrap_or_default();
     let partly = partly.into_iter().map(|said| view! { <p class="note problem">{said}</p> }).collect_view();
     // That they are old, as whatever updates them has stopped, so what is in them may be done.
-    let old = |tasks: &&std::sync::Arc<model::Tasks>| tasks.stale(&now);
+    let old = |tasks: &&std::sync::Arc<own::Tasks>| tasks.stale(&now);
     let stale = tasks.as_ref().filter(old).map(|tasks| {
         let age = model::age_since(&tasks.generated, &now);
         view! { <p class="note problem">{format!("The task lists were last updated {age} ago, so some of what they list may already be done.")}</p> }

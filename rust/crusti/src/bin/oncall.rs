@@ -1,5 +1,5 @@
 //! `oncall`: who is on-call from a rotation, what the site and calendars read of it, changing
-//! who is in it, and what whoever is has to do. See `crusti::cli`.
+//! who is in it, and what whoever is has to do. See `crusti::plugins::oncall::cli`.
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> std::process::ExitCode {
