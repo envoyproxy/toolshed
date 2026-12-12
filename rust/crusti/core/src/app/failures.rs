@@ -101,10 +101,12 @@ impl Filter {
     }
 }
 
-/// The jobs that failed most. Picking one lists the runs it failed in.
-pub fn most_failed_jobs(failures: &[&Failure], filter: Filter) -> impl IntoView + use<> {
-    let most: Vec<(String, String, u32)> = model::most_failed(failures).into_iter().take(15).collect();
+/// The jobs that failed most. Picking one lists the runs it failed in. `failures` gives the
+/// failed runs, and is asked again when what it read changes.
+pub fn most_failed_jobs(failures: impl Fn() -> Vec<Failure> + Send + Sync + 'static, filter: Filter) -> impl IntoView {
     render::live(move || {
+        let failures = failures();
+        let most: Vec<(String, String, u32)> = model::most_failed(&failures.iter().collect::<Vec<_>>()).into_iter().take(15).collect();
         let max = most.first().map_or(0.0, |(_, _, count)| f64::from(*count));
         let chosen = (filter.workflow.get(), filter.job.get());
         let rows = most
@@ -122,52 +124,50 @@ pub fn most_failed_jobs(failures: &[&Failure], filter: Filter) -> impl IntoView 
     })
 }
 
-/// The failed runs, filtered, and the controls of the filter.
-pub fn failure_table(links: &Links, failures: &[&Failure], allowed: &[&Failure], filter: Filter) -> AnyView {
-    let rows = Arc::new(model::failure_rows(failures, allowed));
-    if rows.is_empty() {
-        return view! { <p class="note">"None."</p> }.into_any();
-    }
-    let mut workflows: Vec<String> = rows.iter().map(|row| row.workflow.clone()).collect();
-    workflows.sort();
-    workflows.dedup();
+/// The failed runs, filtered, and the controls of the filter. `failed` gives the links of the
+/// repository, the runs that failed and those that failed only in jobs allowed to fail. It
+/// is asked again when what it read changes. The filter and the paging stay as they are then.
+pub fn failure_table(failed: impl Fn() -> Option<(Links, Vec<Failure>, Vec<Failure>)> + Send + Sync + 'static, filter: Filter) -> AnyView {
+    let failed = render::derived(move || {
+        let (links, failures, allowed) = failed()?;
+        let rows = model::failure_rows(&failures.iter().collect::<Vec<_>>(), &allowed.iter().collect::<Vec<_>>());
+        Some((links, Arc::new(rows)))
+    });
+    let rows = move || failed.with(|failed| failed.as_ref().map(|(_, rows)| rows.clone()).unwrap_or_default());
 
     // The jobs that can be chosen, of the runs that are listed.
-    let job_choices = {
-        let rows = rows.clone();
-        move || model::job_choices(rows.iter().filter(|row| filter.lists(row)), filter.allowed.get())
-    };
+    let job_choices = move || model::job_choices(rows().iter().filter(|row| filter.lists(row)), filter.allowed.get());
     // The controls are a view. Each sends a message, which changes the filter here, and
     // whatever reads the filter is drawn again.
-    {
-        let job_choices = job_choices.clone();
-        super::plugin::handle(SET, move |args| {
-            let value = args.get("value");
-            let chosen = value.and_then(|value| value.as_str()).filter(|value| !value.is_empty()).map(str::to_string);
-            match args.get("set").and_then(|set| set.as_str()) {
-                Some("workflow") => filter.choose(chosen, None),
-                Some("job") => filter.choose(filter.workflow.get_untracked(), chosen),
-                Some("allowed") => {
-                    filter.allowed.set(Allowed::from_value(chosen.as_deref().unwrap_or_default()));
-                    filter.shown.set(PAGE);
-                    // A job which is not of those listed now is no longer chosen.
-                    if filter.job.get_untracked().is_some_and(|job| !job_choices().contains(&job)) {
-                        filter.job.set(None);
-                    }
+    super::plugin::handle(SET, move |args| {
+        let value = args.get("value");
+        let chosen = value.and_then(|value| value.as_str()).filter(|value| !value.is_empty()).map(str::to_string);
+        match args.get("set").and_then(|set| set.as_str()) {
+            Some("workflow") => filter.choose(chosen, None),
+            Some("job") => filter.choose(filter.workflow.get_untracked(), chosen),
+            Some("allowed") => {
+                filter.allowed.set(Allowed::from_value(chosen.as_deref().unwrap_or_default()));
+                filter.shown.set(PAGE);
+                // A job which is not of those listed now is no longer chosen.
+                if filter.job.get_untracked().is_some_and(|job| !job_choices().contains(&job)) {
+                    filter.job.set(None);
                 }
-                Some("clear") => {
-                    filter.allowed.set(Allowed::default());
-                    filter.choose(None, None);
-                }
-                Some("shown") => {
-                    // No number is all of them, however many there come to be.
-                    filter.shown.set(value.and_then(|value| value.as_u64()).map_or(usize::MAX, |shown| shown as usize));
-                }
-                _ => {}
             }
-        });
-    }
+            Some("clear") => {
+                filter.allowed.set(Allowed::default());
+                filter.choose(None, None);
+            }
+            Some("shown") => {
+                // No number is all of them, however many there come to be.
+                filter.shown.set(value.and_then(|value| value.as_u64()).map_or(usize::MAX, |shown| shown as usize));
+            }
+            _ => {}
+        }
+    });
     let controls = move || {
+        let mut workflows: Vec<String> = rows().iter().map(|row| row.workflow.clone()).collect();
+        workflows.sort();
+        workflows.dedup();
         let listing = |all: &str, names: &[String]| std::iter::once((String::new(), all.to_string())).chain(names.iter().map(|name| (name.clone(), name.clone()))).collect();
         let allowed = filter.allowed.get();
         let chosen = filter.workflow.get().is_some() || filter.job.get().is_some() || allowed != Allowed::default();
@@ -185,12 +185,10 @@ pub fn failure_table(links: &Links, failures: &[&Failure], allowed: &[&Failure],
         vec![Node::Filters { controls, query: route::with_query("", &filter.pairs()) }]
     };
 
-    let links = links.clone();
-    let matching = {
-        let rows = rows.clone();
-        Memo::new(move |_| rows.iter().filter(|row| filter.matches(row)).count())
-    };
+    let matching = Memo::new(move |_| rows().iter().filter(|row| filter.matches(row)).count());
     let listed = move || {
+        let Some(links) = failed.with(|failed| failed.as_ref().map(|(links, _)| links.clone())) else { return Vec::new() };
+        let rows = rows();
         let allowed = filter.allowed.get();
         let shown: Vec<&FailureRow> = rows.iter().filter(|row| filter.matches(row)).take(filter.shown.get()).collect();
         let body = shown

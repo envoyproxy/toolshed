@@ -106,7 +106,7 @@ pub fn title_bar(title: String, before: Option<(String, String)>, after: Option<
 
 /// The day or month before and after, in the same view, leaving out those there are no reports
 /// of, or which have not come yet.
-pub fn month_steps(title: String, month: &str, day: Option<&str>, branch: &str, link: Link) -> impl IntoView + use<> {
+pub fn month_steps(title: String, month: &str, day: Option<&str>, branch: &str, link: Link) -> Node {
     let today = today();
     let step = |to: String, day: bool| -> Option<(String, String)> {
         let month = to[..7].to_string();
@@ -118,7 +118,7 @@ pub fn month_steps(title: String, month: &str, day: Option<&str>, branch: &str, 
         Some(day) => (step(model::day_step(day, -1), true), step(model::day_step(day, 1), true)),
         None => (step(model::month_step(month, -1), false), step(model::month_step(month, 1), false)),
     };
-    title_bar(title, before, after)
+    Node::Steps { title, before, after }
 }
 
 /// The tabs of a year: all the branches together, then each. Every page of a year has them.

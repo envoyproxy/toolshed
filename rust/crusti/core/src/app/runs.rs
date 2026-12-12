@@ -7,7 +7,7 @@ use super::flash;
 use super::plugin::{self, Commits};
 use super::render;
 use super::ui::{self, PAGE};
-use crate::model::{self, Commit, Failure, Links, when};
+use crate::model::{self, Commit, Failure, Links, Report, Span, when};
 use crate::route;
 use crate::slot;
 use crate::view::{Action, Cell, Control, Dot, Head, Link, Node, Table, View, Went};
@@ -126,22 +126,72 @@ fn not_green(links: &Links, commit: &Commit, workflows: &[String], failures: &[F
         .collect()
 }
 
-/// The commits, of `months`, with what the plugins have of each.
-pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], months: &[String], day: Option<&str>, branch: &str) -> AnyView {
-    let commits = model::commits_on(history, day);
-    if commits.is_empty() {
-        // Noted even when there are none, so the first to come flashes.
-        flash::rows(&flash::on_page("commits"), std::iter::empty::<(&str, u64)>());
-        return view! { <p class="note">"There were no commits."</p> }.into_any();
+/// What the table of commits is made from: a branch of a month's report, or a branch over
+/// some days. It shares the report and does not copy it. The table copies the commits it
+/// lists.
+pub enum Runs {
+    Branch(Arc<Report>, String),
+    Span(Links, Arc<Span>),
+}
+
+impl Runs {
+    fn links(&self) -> Links {
+        match self {
+            Runs::Branch(report, _) => report.links(),
+            Runs::Span(links, _) => links.clone(),
+        }
     }
-    let workflows = Arc::new(model::workflows_of(&commits));
-    let commits: Arc<Vec<Commit>> = Arc::new(commits.into_iter().cloned().collect());
-    let failures: Arc<Vec<Failure>> = Arc::new(failures.to_vec());
+
+    /// The commits and the failed runs.
+    fn of(&self) -> (&[Commit], &[Failure]) {
+        match self {
+            Runs::Branch(report, branch) => report.branches.get(branch).map(|data| (data.history.as_slice(), data.failures.as_slice())).unwrap_or_default(),
+            Runs::Span(_, span) => (&span.history, &span.failures),
+        }
+    }
+}
+
+/// The commits to list, and what is worked out of them once for all the rows.
+struct Listed {
+    links: Option<Links>,
+    /// The commits, newest first.
+    commits: Vec<Commit>,
+    failures: Vec<Failure>,
+    workflows: Vec<String>,
+    /// Where each commit is in `commits`, by its sha.
+    places: HashMap<String, usize>,
+    known_runs: bool,
+}
+
+/// The commits, of `months`, with what the plugins have of each. `runs` gives the data, and
+/// is asked again when what it read changes. The table is kept then: the filter and the
+/// paging stay as they are, and only the rows that changed are drawn again.
+pub fn runs_table(runs: impl Fn() -> Option<Runs> + Send + Sync + 'static, months: &[String], day: Option<&str>, branch: &str) -> AnyView {
+    let on = day.map(str::to_string);
+    let listed = render::derived(move || {
+        let runs = runs();
+        let (history, failures) = runs.as_ref().map(Runs::of).unwrap_or_default();
+        let commits = model::commits_on(history, on.as_deref());
+        let workflows = model::workflows_of(&commits);
+        let commits: Vec<Commit> = commits.into_iter().cloned().collect();
+        Arc::new(Listed {
+            links: runs.as_ref().map(Runs::links),
+            failures: failures.to_vec(),
+            workflows,
+            places: commits.iter().enumerate().map(|(at, commit)| (commit.sha.clone(), at)).collect(),
+            known_runs: commits.iter().any(|commit| !commit.runs.is_empty()),
+            commits,
+        })
+    });
+    let none = move || listed.with(|listed| listed.commits.is_empty());
     let filter = CommitFilter::from_url();
-    let known_runs = commits.iter().any(|c| !c.runs.is_empty());
     // What the plugins have of each commit.
     let columns = plugin::columns();
-    let of = Arc::new(Commits { months: months.to_vec(), branch: branch.to_string(), today: super::today()[..10].to_string() });
+    // The day is read each time, so that a page left open over midnight asks for the new day.
+    let of = {
+        let (months, branch) = (months.to_vec(), branch.to_string());
+        Arc::new(move || Commits { months: months.clone(), branch: branch.clone(), today: super::day() })
+    };
 
     // The controls are a view. Each sends a message, which changes the filter here, and
     // whatever reads the filter is drawn again.
@@ -166,8 +216,11 @@ pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], month
         }
     });
     let controls = {
-        let workflows = workflows.clone();
         move || {
+            if none() {
+                return Vec::new();
+            }
+            let workflows = listed.with(|listed| listed.workflows.clone());
             let statuses = [("", "All commits"), ("bad", "Not green"), ("good", "Green")].map(|(value, label)| (value.to_string(), label.to_string()));
             let named = std::iter::once((String::new(), "Any workflow".to_string())).chain(workflows.iter().map(|name| (name.clone(), name.clone())));
             let mut controls = vec![
@@ -182,11 +235,7 @@ pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], month
         }
     };
 
-    let links = links.clone();
-    let matching = {
-        let commits = commits.clone();
-        Memo::new(move |_| commits.iter().filter(|c| filter.matches(c)).count())
-    };
+    let matching = Memo::new(move |_| listed.with(|listed| listed.commits.iter().filter(|c| filter.matches(c)).count()));
     // The rows that changed with new data, and how many times that has been worked out. It is
     // worked out over all the commits, whichever are shown, once the plugins say what they
     // show of them.
@@ -196,10 +245,11 @@ pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], month
     // the browser has drawn what the data changed.
     let new = Arc::new(AtomicBool::new(false));
     let changed = {
-        let (commits, failures, columns, of, new) = (commits.clone(), failures.clone(), columns.clone(), of.clone(), new.clone());
+        let (columns, of, new) = (columns.clone(), of.clone(), new.clone());
         Memo::new(move |was: Option<&(u32, std::collections::BTreeSet<String>)>| {
-            let more = plugin::shown(&columns, &of);
-            let rows = model::commit_rows(&commits, &failures, more.as_ref()).map(|rows| flash::rows(&flash::on_page("commits"), rows)).unwrap_or_default();
+            let more = plugin::shown(&columns, &of());
+            let listed = listed.get();
+            let rows = model::commit_rows(&listed.commits, &listed.failures, more.as_ref()).map(|rows| flash::rows(&flash::on_page("commits"), rows)).unwrap_or_default();
             if !rows.is_empty() {
                 new.store(true, Ordering::Relaxed);
                 let new = new.clone();
@@ -213,22 +263,21 @@ pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], month
     let mut head = vec![named("When (UTC)", ""), named("Commit", ""), named("", "title"), named("Workflows", "dots"), named("Not green", "not-green")];
     head.extend(columns.iter().map(|column| named(column.title, column.class)));
     head.push(named("In the bucket", "artifacts"));
-    let shown = {
-        let commits = commits.clone();
-        move || {
-            // The commits are noted even when none is shown, so that the first shown flashes.
-            changed.track();
-            commits.iter().filter(|c| filter.matches(c)).take(filter.shown.get()).map(|commit| commit.sha.clone()).collect::<Vec<_>>()
-        }
+    let shown = move || {
+        // The commits are noted even when none is shown, so that the first shown flashes.
+        // Reading the memo works it out. Only tracking it would not.
+        changed.with(|_| ());
+        listed.with(|listed| listed.commits.iter().filter(|c| filter.matches(c)).take(filter.shown.get()).map(|commit| commit.sha.clone()).collect::<Vec<_>>())
     };
     // Each row is worked out on its own, because each waits on its own listing of the bucket.
-    let places: Arc<HashMap<String, usize>> = Arc::new(commits.iter().enumerate().map(|(at, commit)| (commit.sha.clone(), at)).collect());
+    // It is worked out again when the data changes, and drawn again only if its cells did.
     let row = move |sha: &str| {
-        let commit = commits.get(*places.get(sha)?)?;
+        let listed = listed.get();
+        let (commit, links, failures) = (listed.commits.get(*listed.places.get(sha)?)?, listed.links.as_ref()?, &listed.failures);
         // The workflows shown for each commit: the one chosen, or all of them.
         let shown_workflows: Vec<String> = match filter.workflow.get() {
             Some(workflow) => vec![workflow],
-            None => workflows.to_vec(),
+            None => listed.workflows.clone(),
         };
         let short = commit.short();
         let artifacts = fetch::artifacts(&short).into_iter().map(|name| {
@@ -239,27 +288,33 @@ pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], month
             Cell::Muted(when(&commit.date)),
             Cell::Of(vec![Node::Commit { href: links.commit(&commit.sha), sha: short.clone() }]),
             Cell::Said { of: vec![Node::Text(commit.title.clone())], title: Some(commit.title.clone()), step: None, head: false },
-            Cell::Of(vec![dots(&links, commit, &shown_workflows, &failures)]),
-            Cell::Of(not_green(&links, commit, &shown_workflows, &failures)),
+            Cell::Of(vec![dots(links, commit, &shown_workflows, failures)]),
+            Cell::Of(not_green(links, commit, &shown_workflows, failures)),
         ];
-        row.extend(columns.iter().map(|column| Cell::Of(plugin::viewed(column.plugin, slot::CELL, &serde_json::json!({ "commits": *of, "commit": commit })))));
+        row.extend(columns.iter().map(|column| Cell::Of(plugin::viewed(column.plugin, slot::CELL, &serde_json::json!({ "commits": of(), "commit": commit })))));
         row.push(Cell::Of(artifacts.collect()));
         Some(row)
     };
-    let listed = render::live_rows(Table { head, name: "commits".into(), ..Table::default() }, shown, row, move |sha| {
+    let listed_rows = render::live_rows(Table { head, name: "commits".into(), ..Table::default() }, shown, row, move |sha| {
         changed.with(|(times, rows)| (new.load(Ordering::Relaxed) && rows.contains(sha)).then_some(*times))
     });
-    let note = if known_runs {
-        "Each square is a workflow, in order of name, and links to its latest run."
-    } else {
-        "Each square is a workflow, in order of name. This report does not have the ids of the \
-         runs, so they link to the checks of the commit."
+    let note = move || {
+        if listed.with(|listed| listed.known_runs) {
+            "Each square is a workflow, in order of name, and links to its latest run."
+        } else {
+            "Each square is a workflow, in order of name. This report does not have the ids of the \
+             runs, so they link to the checks of the commit."
+        }
     };
+    // The table stays when there are no commits, hidden, so that it is as it was when some come.
     view! {
-        <p class="note">{note}</p>
-        {render::live(controls)}
-        {listed}
-        {render::live(move || vec![Node::More { shown: filter.shown.get(), of: matching.get(), step: PAGE, act: set("shown") }])}
+        <p class="note" hidden=move || !none()>"There were no commits."</p>
+        <div hidden=none>
+            <p class="note">{note}</p>
+            {render::live(controls)}
+            {listed_rows}
+            {render::live(move || vec![Node::More { shown: filter.shown.get(), of: matching.get(), step: PAGE, act: set("shown") }])}
+        </div>
     }
     .into_any()
 }

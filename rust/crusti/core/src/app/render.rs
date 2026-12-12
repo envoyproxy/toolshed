@@ -32,6 +32,14 @@ pub fn shown(key: &str) -> ArcRwSignal<usize> {
     SHOWN.with_borrow_mut(|shown| shown.entry(key.to_string()).or_insert_with(|| ArcRwSignal::new(ui::PAGE)).clone())
 }
 
+/// A value worked out from fetched data, for the parts of a page to read. It counts as
+/// changed each time it is worked out, which is each time something it read changed. Use it
+/// for a value that is large to compare, such as a report: comparing two reports costs more
+/// than working out again the small views that read them, and those are compared.
+pub fn derived<T: Send + Sync + 'static>(of: impl Fn() -> T + Send + Sync + 'static) -> Memo<T> {
+    Memo::new_with_compare(move |_| of(), |_, _| true)
+}
+
 /// Renders one node.
 pub fn one(of: Node) -> AnyView {
     node(of)
@@ -44,8 +52,13 @@ pub fn view(view: View) -> AnyView {
 /// Renders what `of` returns, and asks it again when what it read changes. A node is drawn
 /// again only when the node at its place in the view changes. The rest keep their state: a
 /// flash is not cut short.
-pub fn live(of: impl Fn() -> View + Send + Sync + 'static) -> impl IntoView {
-    each(Memo::new(move |_| of()))
+pub fn live(of: impl Fn() -> View + Send + Sync + 'static) -> AnyView {
+    live_of(Box::new(of))
+}
+
+/// `live`, compiled once for every caller and not once for each.
+fn live_of(of: Box<dyn Fn() -> View + Send + Sync>) -> AnyView {
+    each(Memo::new(move |_| of())).into_any()
 }
 
 /// Renders a view that changes. Each place in the view is drawn on its own, and is kept when
