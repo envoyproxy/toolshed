@@ -174,8 +174,9 @@ fn warn_of_tasks(path: &str, read: &Result<Option<Arc<Tasks>>, String>, now: &st
 }
 
 /// Warns about each month's file that the status asked for and could not use, or that is out
-/// of date. Returns whether a warning explains a failing list that is not fully known.
-fn warn_of_months(files: &Files, now: &str, warned: &mut Vec<String>) -> bool {
+/// of date. `heard` is when the task lists were made. Returns whether a warning explains a
+/// failing list that is not fully known.
+fn warn_of_months(files: &Files, heard: Option<&str>, now: &str, warned: &mut Vec<String>) -> bool {
     // The failing list is only left out of the colour for the months of the last hours.
     let (lately, this) = (crusti::model::months_back(now, status::FAILING_HOURS), now.get(..7).unwrap_or_default());
     let mut explained = false;
@@ -190,7 +191,7 @@ fn warn_of_months(files: &Files, now: &str, warned: &mut Vec<String>) -> bool {
             // A month before only matters if a job has kept failing since then.
             Ok(None) => format!("There is no report of {month} in {at}. If there should be one, the badge may miss a job that has failed since then"),
             Err(why) => format!("The report of {month} in {at} could not be read ({why}), so the badge may miss what failed then"),
-            Ok(Some(report)) if recent && crate::of_reports_at(&[&report], now, crate::Known::Complete) != crate::Known::Complete => {
+            Ok(Some(report)) if recent && crate::of_reports_at(&[&report], heard, now, crate::Known::Complete) != crate::Known::Complete => {
                 format!("The report of {month} in {at} is out of date (made {}), so the badge leaves out what failed lately", report.generated)
             }
             Ok(Some(_)) => continue,
@@ -255,13 +256,14 @@ fn written(args: &[String], now: &str, warned: &mut Vec<String>) -> Result<Strin
         Err(_) => (None, Had::Unreadable),
     };
     let files = Files::new(needed(&options.reports, "reports")?, options.tests.as_deref())?;
+    let heard = tasks.as_ref().map(|tasks| tasks.generated.clone());
     let waiting = status::waiting(now, tasks, had, false).ok_or("The task lists are not known")?;
-    let failed = status::repeats(day, &files).and_then(|repeats| status::failed(now, repeats, &files));
+    let failed = status::repeats(day, &files).and_then(|repeats| status::failed(now, heard.as_deref(), repeats, &files));
     let known = failed.as_ref().is_none_or(|failed| failed.known == crate::Known::Complete);
     // The site works out no status when nobody is on-call, so the badge shows none either.
     let status = who.map(|_| status::overall(waiting, failed));
     // Say so if the failing list was left out and no file explains why.
-    if who.is_some() && !warn_of_months(&files, now, warned) && !known {
+    if who.is_some() && !warn_of_months(&files, heard.as_deref(), now, warned) && !known {
         warned.push("What failed lately is not fully known, so the badge leaves it out".into());
     }
     // Nobody on-call means no picture, so skip the file.
@@ -421,13 +423,24 @@ mod tests {
         let kept = Kept::new("stale");
         clear_tasks(&kept);
         // This month's report was made two days ago and the month is not over.
-        std::fs::write(kept.0.join("reports/2026-12.json"), FAILING.replace("2026-12-09T11:30:00Z", "2026-12-07T11:30:00Z")).unwrap();
+        let report = FAILING.replace(r#""generated": "2026-12-09T11:30:00Z""#, r#""generated": "2026-12-07T11:30:00Z", "until": "2027-01-01T00:00:00Z""#);
+        assert!(report.contains("until"));
+        std::fs::write(kept.0.join("reports/2026-12.json"), report).unwrap();
         let args: Vec<String> = ["--rotation", &kept.at("rotation.yaml"), "--tasks", &kept.at("tasks.json"), "--reports", &kept.at("reports"), "--out", &kept.at("b.svg")].map(String::from).to_vec();
+        // The task lists were made just now, so whatever makes the report is still running:
+        // nothing has changed since the report was made. It is not out of date.
+        let mut warned = Vec::new();
+        assert_eq!(written(&args, NOW, &mut warned).as_deref(), Ok("bob: something is overdue\n"));
+        assert!(!warned.iter().any(|warning| warning.contains("out of date")), "{warned:?}");
+        // The task lists are as old, so it has stopped, and the report is out of date.
+        let tasks = Tasks { generated: "2026-12-07T11:30:00Z".into(), repo: "o/r".into(), ..Tasks::default() };
+        std::fs::write(kept.0.join("tasks.json"), serde_json::to_string(&tasks).unwrap()).unwrap();
         let mut warned = Vec::new();
         written(&args, NOW, &mut warned).unwrap();
         assert!(warned.iter().any(|warning| warning.starts_with("There is no report of 2026-11 in ") && warning.contains("If there should be one")), "{warned:?}");
         assert!(warned.iter().any(|warning| warning.contains("is out of date (made 2026-12-07T11:30:00Z), so the badge leaves out what failed lately")), "{warned:?}");
-        assert_eq!(warned.len(), 2, "{warned:?}");
+        assert!(warned.iter().any(|warning| warning.contains("tasks.json was made more than 6 hours before")), "{warned:?}");
+        assert_eq!(warned.len(), 3, "{warned:?}");
     }
 
     #[test]
