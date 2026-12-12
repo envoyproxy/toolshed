@@ -238,7 +238,7 @@ h1.target code { font-size: 0.8em; overflow-wrap: anywhere; }
 .not-green div { min-width: 14em; }
 
 /* The crumbs take the room there is, so the badges, if a branch has them, and the tools are at the right. */
-.crumbs { display: flex; gap: 0.5em; align-items: center; color: var(--muted); margin-right: auto; }
+.crumbs { display: flex; gap: 0.5em; align-items: center; color: var(--muted); flex-grow: 1; }
 .crumb + .crumb::before { content: "›"; margin-right: 0.5em; color: var(--muted); }
 .crumb { overflow-wrap: anywhere; }
 .day.month { width: 3em; }
@@ -259,10 +259,17 @@ svg a .hit { cursor: pointer; }
 .month-grid th.selected, .month-grid .cell.selected { outline: 2px solid var(--text); }
 
 header { flex-wrap: wrap; }
-/* The tools are at the right end of the bar. They are given room they do not fill, so the
-   badges stay left of them, near the middle of the bar. */
-header .tools { display: flex; gap: 1em; align-items: center; justify-content: flex-end; margin-left: auto; }
-@media (min-width: 90em) { header .tools { min-width: 38em; } }
+/* The tools are at the right end of the bar. The search box used to be among them, 25em wide
+   after a 0.75em margin, so they keep its room, less the find button that took its place (its
+   icon, padding and border) and the gap after the room, in an empty first item. Its width, not a
+   flex basis, sets the room, so that the room counts in how wide the tools are. The badges then
+   stay where they were, and the bar wraps at the widths it did. The room, and only the room,
+   can shrink to nothing (the tools' own minimum width of 0 lets it), so on a narrow window the
+   tools, on a line of their own, are never cut off. The crumbs, not a
+   margin, take the room that is left, so a margin cannot share it and move the badges left. The
+   margin keeps the tools at the right when they wrap to another line than the crumbs. */
+header .tools { display: flex; gap: 1em; align-items: center; justify-content: flex-end; margin-left: auto; min-width: 0; }
+header .tools::before { content: ""; width: calc(25em + 0.75em - (14px + 0.9em + 2px) - 1em); min-width: 0; flex-shrink: 1; }
 /* The search drops down over the page from the right of the bar, shown by the button. */
 header { position: relative; }
 .search {
