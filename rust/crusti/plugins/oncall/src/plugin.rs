@@ -35,6 +35,9 @@ pub static PLUGIN: Plugin = Plugin {
     ],
     takes: &[(views::LOOK, |args| answered(args, look)), (slot::CHANGED, |args| answered(args, changed))],
     data: &[(own::ROTATION.0, own::ROTATION_FILES.at), (own::TASKS.0, own::TASKS_FILES.at), (own::CHECKED.0, own::CHECKED_FILES.at)],
+    // The header of every page needs all of these. What failed lately can be in last
+    // month's report.
+    preload: &[own::ROTATION.0, own::TASKS.0, own::CHECKED.0, core::REPORTS, "crusti/reports@last"],
     reads: &[core::REPORTS, core::MONTHS, core::MINUTE],
     keeps: &[VIEWED_KEY],
     section: Some((CLAIM.name, CLAIM.rest)),
@@ -349,6 +352,7 @@ mod tests {
         let data: Vec<(&str, &str)> = manifest.data.iter().map(|data| (data.kind.as_str(), data.at.as_str())).collect();
         assert_eq!(data, [("oncall/rotation", "oncall/rotation"), ("oncall/tasks", "oncall/tasks"), ("oncall/checked", "stats/checked")]);
         assert_eq!(manifest.reads, [core::REPORTS, core::MONTHS, core::MINUTE]);
+        assert_eq!(manifest.preload, ["oncall/rotation", "oncall/tasks", "oncall/checked", "crusti/reports", "crusti/reports@last"]);
         assert_eq!(manifest.keeps, [VIEWED_KEY]);
         assert_eq!(manifest.section.map(|section| (section.name, section.rest)), Some(("oncall".to_string(), false)));
     }
