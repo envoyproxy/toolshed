@@ -129,7 +129,7 @@ impl<'a> Args<'a> {
 /// A text as YAML has it: as it is, if it is a day or could only be read as itself, or else
 /// quoted.
 fn scalar(text: &str) -> String {
-    let plain = crusti::model::day_number(text).is_some()
+    let plain = crusti_sdk::model::day_number(text).is_some()
         || text.starts_with(|c: char| c.is_ascii_alphabetic())
         && text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
         && !matches!(text.to_ascii_lowercase().as_str(), "true" | "false" | "null" | "yes" | "no" | "on" | "off" | "y" | "n");
@@ -195,7 +195,7 @@ pub fn run(args: &[String], now: &str) -> Result<String, String> {
     if args.first().is_some_and(|command| command == "badge") {
         return badge::run(&args[1..], now);
     }
-    let today = crusti::model::day_of(now).ok_or_else(|| format!("\"{now}\" is not a time"))?;
+    let today = crusti_sdk::model::day_of(now).ok_or_else(|| format!("\"{now}\" is not a time"))?;
     let args = Args::parse(args)?;
     let (Some(command), Some(path)) = (args.given.first().copied(), args.given.get(1).copied()) else {
         return Err(USAGE.to_string());
@@ -212,7 +212,7 @@ pub fn run(args: &[String], now: &str) -> Result<String, String> {
     match command {
         "who" => {
             let on = args.rest(0, 1)?.first().copied().unwrap_or(today);
-            if crusti::model::day_number(on).is_none() {
+            if crusti_sdk::model::day_number(on).is_none() {
                 return Err(format!("\"{on}\" is not a day"));
             }
             rotation.oncall(on).map(|who| format!("{who}\n")).ok_or_else(|| format!("Nobody is on-call on {on}"))

@@ -47,6 +47,8 @@ mod tests {
     fn it_answers_what_junit_asks_of_a_log() {
         let on = "https://envoy.cluster.engflow.com/invocations/default/abc";
         assert_eq!(crusti_junit::log_mark(on), None);
+        // As the core does it: what a plugin asks goes to whichever plugins answer.
+        crusti_sdk::ask::host(crusti::ask::nth);
         crusti::ask::answer(crusti_junit::LOG_MARK, |args| PLUGIN.ask(crusti_junit::LOG_MARK, args));
         assert_eq!(crusti_junit::log_mark(on), Some(mark()));
         assert_eq!(crusti_junit::log_mark("https://logs.example/1"), None);

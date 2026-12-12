@@ -3,9 +3,9 @@
 //! reads them from files, so both say the same.
 
 use crate::{Had, Known, List, Repeat, Source, Status, Tasks, known};
-use crusti::model::{self, Kind, Report};
-use crusti_junit::{TestMonth, TestRun};
-use std::sync::Arc;
+use crusti_junit::{RunsOf, TestRun};
+use crusti_sdk::model::{self, Report};
+use std::rc::Rc;
 
 /// The default branch.
 pub const BRANCH: &str = "main";
@@ -15,36 +15,52 @@ pub const FAILING_HOURS: u32 = 24;
 /// The reports of some months. A month with no report has `None`. `problems` are the months
 /// whose report could not be fetched or read.
 pub struct Reports {
-    pub months: Vec<(String, Option<Arc<Report>>)>,
+    pub months: Vec<(String, Option<Rc<Report>>)>,
     pub problems: Vec<String>,
 }
 
-/// The test results of some months.
+/// The runs asked for, from the test results of some months.
 #[derive(Default)]
 pub struct Tested {
-    pub months: Vec<Arc<TestMonth>>,
-    /// Whether some could not be fetched or read.
+    pub runs: Vec<TestRun>,
+    /// Whether the test results of some months could not be fetched or read.
     pub problems: bool,
     /// Whether some are not there, of months that have a report.
     pub missing: bool,
+    /// Whether the test results of some months are from before they last changed.
+    pub old: bool,
 }
 
 impl Tested {
     pub fn runs(&self) -> impl Iterator<Item = &TestRun> {
-        self.months.iter().flat_map(|month| &month.runs)
+        self.runs.iter()
     }
 }
 
 /// Where the status is read from. A `None` means it is still being fetched.
 pub trait Inputs {
     fn reports(&self, months: &[String]) -> Option<Reports>;
-    fn tested(&self, months: &[String]) -> Option<Tested>;
-    /// Whether what is had of a month is from before it last changed.
-    fn old(&self, kind: Kind, month: &str) -> bool;
+    /// The runs asked for. Only what is asked for is read, because the test results of a
+    /// month are many more runs than are needed.
+    fn tested(&self, of: &RunsOf) -> Option<Tested>;
+    /// Whether the report had of a month is from before it last changed.
+    fn old_report(&self, month: &str) -> bool;
     /// Whether there is a report of a month.
     fn has_report(&self, month: &str) -> bool;
     /// Whether there are test results at all.
     fn with_tests(&self) -> bool;
+}
+
+/// The runs to ask for: those of some commits of the default branch, and those two runs of
+/// each of `repeats`, in the test results of `months`.
+fn runs_of(months: &[String], commits: &[(&Report, &model::Commit)], repeats: &[Repeat]) -> RunsOf {
+    let ids = repeats.iter().flat_map(|repeat| repeat.runs.iter().filter_map(|(_, id)| id.clone()));
+    RunsOf {
+        months: months.to_vec(),
+        branch: BRANCH.into(),
+        shas: commits.iter().map(|(_, commit)| commit.sha.chars().take(7).collect()).collect::<std::collections::BTreeSet<String>>().into_iter().collect(),
+        ids: ids.collect::<std::collections::BTreeSet<String>>().into_iter().collect(),
+    }
 }
 
 /// What is failing on the default branch, as a list, how much of what it is from is known, and
@@ -63,14 +79,17 @@ pub fn repeats(day: &str, read: &impl Inputs) -> Option<Vec<Repeat>> {
     let history = model::history_of(&found, BRANCH);
     // The reports alone say whether anything failed twice in a row. When runs were made only
     // tells those apart, so the test results are not needed if nothing did.
-    if crate::repeated(&history, BRANCH, &[], &[]).is_empty() {
+    // When each run was made can only leave some of these out, so these are all the runs
+    // whose times are needed.
+    let any = crate::repeated(&history, BRANCH, &[], &[]);
+    if any.is_empty() {
         return Some(Vec::new());
     }
     // Without test results nothing dates the runs, so use the reports alone.
     if !read.with_tests() {
         return Some(crate::repeated(&history, BRANCH, &crate::gaps(&found), &[]));
     }
-    let tested = read.tested(&crate::ran_months(&format!("{day}T23:59:59Z")))?;
+    let tested = read.tested(&runs_of(&crate::ran_months(&format!("{day}T23:59:59Z")), &[], &any))?;
     let runs: Vec<&TestRun> = tested.runs().collect();
     Some(crate::repeated(&history, BRANCH, &crate::gaps(&found), &runs))
 }
@@ -85,15 +104,19 @@ pub fn failed(now: &str, heard: Option<&str>, repeats: Vec<Repeat>, read: &impl 
     let found: Vec<&Report> = reports.months.iter().filter_map(|(_, report)| report.as_deref()).collect();
     let fetched: Vec<(&str, Option<&Report>)> = reports.months.iter().map(|(month, report)| (month.as_str(), report.as_deref())).collect();
     let of_reports =
-        crate::of_failing_reports(&fetched, &reports.problems, heard, now, FAILING_HOURS, |month| read.old(model::MONTHS, month), |month| read.has_report(month));
+        crate::of_failing_reports(&fetched, &reports.problems, heard, now, FAILING_HOURS, |month| read.old_report(month), |month| read.has_report(month));
     // The test results of the months of the last hours say what failed, and those of the last
     // days say when the latest runs were. They are only read if something failed.
     let history = model::history_of(&found, BRANCH);
     let (lately, recent) = (model::months_back(now, FAILING_HOURS), crate::ran_months(now));
     // Without test results the list comes from the reports alone and names no failed tests.
     let with_tests = read.with_tests();
-    let any = with_tests && !crate::failing_commits(&history, now, heard, FAILING_HOURS, &repeats).is_empty();
-    let (tested, ran) = if any { (Some(read.tested(&lately)?), Some(read.tested(&recent)?)) } else { (None, None) };
+    // When the runs were made can only leave some of these commits out, so these are all the
+    // commits whose runs are needed.
+    let first = if with_tests { crate::failing_commits(&history, now, heard, FAILING_HOURS, &repeats) } else { Vec::new() };
+    let wanted = runs_of(&[], &first, &repeats);
+    let asked = |months: &[String]| RunsOf { months: months.to_vec(), ..wanted.clone() };
+    let (tested, ran) = if first.is_empty() { (None, None) } else { (Some(read.tested(&asked(&lately))?), Some(read.tested(&asked(&recent))?)) };
     let runs: Vec<&TestRun> = ran.iter().flat_map(|ran| ran.runs()).collect();
     let repeated = repeats.iter().any(|repeat| repeat.latest);
     // Whether each is still failing, by when the latest runs were made. Without test results
@@ -105,10 +128,9 @@ pub fn failed(now: &str, heard: Option<&str>, repeats: Vec<Repeat>, read: &impl 
         (false, true) => Had::Missing,
         (false, false) => Had::Loaded,
     };
-    let old = |month: &str| read.old(crusti_junit::TESTS, month);
-    let of = |tested: &Tested, months: &[String]| had(tested.problems || months.iter().any(|month| old(month)), tested.missing);
+    let of = |tested: &Tested| had(tested.problems || tested.old, tested.missing);
     let of_tests = match (&tested, &ran) {
-        (Some(tested), Some(ran)) => crate::of_failing_tests(of(tested, &lately), of(ran, &recent), repeated),
+        (Some(tested), Some(ran)) => crate::of_failing_tests(of(tested), of(ran), repeated),
         _ => Known::Complete,
     };
     let (all, said) = crate::of_failing(of_reports, of_tests, repeated || !commits.is_empty());
@@ -118,12 +140,12 @@ pub fn failed(now: &str, heard: Option<&str>, repeats: Vec<Repeat>, read: &impl 
         .into_iter()
         .filter(|_| with_tests)
         .map(|month| {
-            let tested = read.tested(std::slice::from_ref(&month));
+            let tested = read.tested(&asked(std::slice::from_ref(&month)));
             (month, tested)
         })
         .collect();
     let had: Vec<(String, Option<bool>)> =
-        before.iter().map(|(month, tested)| (month.clone(), tested.as_ref().map(|tested| !tested.problems && !tested.missing && !old(month)))).collect();
+        before.iter().map(|(month, tested)| (month.clone(), tested.as_ref().map(|tested| !tested.problems && !tested.missing && !tested.old))).collect();
     let untested = crate::untested(&commits, now, &had)?;
     let earlier = before.iter().filter(|(month, _)| !recent.contains(month)).filter_map(|(_, tested)| tested.as_ref());
     let runs: Vec<&TestRun> = runs.into_iter().chain(earlier.flat_map(|tested| tested.runs())).collect();
@@ -135,7 +157,7 @@ pub fn failed(now: &str, heard: Option<&str>, repeats: Vec<Repeat>, read: &impl 
 /// The lists of what is waiting, how much of them is known, and the task lists they are from,
 /// if those were read.
 pub struct Waiting {
-    pub tasks: Option<Arc<Tasks>>,
+    pub tasks: Option<Rc<Tasks>>,
     pub of_tasks: Known,
     pub lists: Vec<List>,
 }
@@ -143,7 +165,7 @@ pub struct Waiting {
 /// The lists of what is waiting, as of `now`. `tasks` is the task lists, if they were read,
 /// and `fetched` says why not if they were not. `old` is whether they are from before they
 /// last changed. Nothing while they are still being fetched.
-pub fn waiting(now: &str, tasks: Option<Arc<Tasks>>, fetched: Had, old: bool) -> Option<Waiting> {
+pub fn waiting(now: &str, tasks: Option<Rc<Tasks>>, fetched: Had, old: bool) -> Option<Waiting> {
     let had = match tasks.as_ref().map(|tasks| tasks.had()) {
         Some(Had::Loaded) if old => Had::Partial,
         Some(had) => had,

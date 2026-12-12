@@ -9,7 +9,7 @@
 //! first: someone added is after everyone, and someone removed is just removed.
 
 use super::{Override, Rotation, same_login, sunday_of};
-use crusti::model::{day_number, day_numbered};
+use crusti_sdk::model::{day_number, day_numbered};
 
 /// Weeks from now within which nobody's week is moved, unless it is asked for.
 pub const SETTLED_WEEKS: i64 = 8;

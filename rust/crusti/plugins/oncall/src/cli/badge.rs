@@ -3,13 +3,13 @@
 
 use crate::status::{self, Inputs, Reports, Tested};
 use crate::{Had, Tasks};
-use crusti::model::{Kind, Report, day_of, seconds_of};
+use crusti_sdk::model::{Report, day_of, seconds_of};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Read;
 use crusti_junit::TestMonth;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::rc::Rc;
 
 /// The options. Each one takes a value.
 #[derive(Default)]
@@ -64,7 +64,7 @@ fn file<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, String
 }
 
 /// One month's file: `Ok(None)` if it does not exist, `Err` if it cannot be read.
-type Month<T> = Result<Option<Arc<T>>, String>;
+type Month<T> = Result<Option<Rc<T>>, String>;
 
 /// The reports and test results. Each directory holds one `<YYYY-MM>.json` file per month,
 /// like `stats/month/` and `junit/months/` in the bucket. Each file is read once.
@@ -90,7 +90,7 @@ impl Files {
     }
 
     fn month<T: serde::de::DeserializeOwned>(read: &RefCell<HashMap<String, Month<T>>>, directory: &Path, month: &str) -> Month<T> {
-        read.borrow_mut().entry(month.to_string()).or_insert_with(|| file(&Files::of(directory, month)).map(|read| read.map(Arc::new))).clone()
+        read.borrow_mut().entry(month.to_string()).or_insert_with(|| file(&Files::of(directory, month)).map(|read| read.map(Rc::new))).clone()
     }
 }
 
@@ -103,11 +103,11 @@ impl Inputs for Files {
         })
     }
 
-    fn tested(&self, months: &[String]) -> Option<Tested> {
+    fn tested(&self, of: &crusti_junit::RunsOf) -> Option<Tested> {
         let mut found = Tested::default();
-        for month in months {
+        for month in &of.months {
             match self.tests.as_ref().map(|tests| Files::month(&self.read_tests, tests, month)) {
-                Some(Ok(Some(tests))) => found.months.push(tests),
+                Some(Ok(Some(tests))) => found.runs.extend(crusti_junit::runs_asked(&tests.runs, of)),
                 // A missing month of test results is only a gap if that month has a report.
                 Some(Ok(None)) | None => found.missing |= self.has_report(month),
                 Some(Err(_)) => found.problems = true,
@@ -117,7 +117,7 @@ impl Inputs for Files {
     }
 
     // Files are read as they are now, so they are never out of date.
-    fn old(&self, _: Kind, _: &str) -> bool {
+    fn old_report(&self, _: &str) -> bool {
         false
     }
 
@@ -157,7 +157,7 @@ fn picture(path: &str, of: Option<&str>, who: &str, warned: &mut Vec<String>) ->
 
 /// Warns about task lists that change the colour or may be incomplete. `read` is the result
 /// of reading the file.
-fn warn_of_tasks(path: &str, read: &Result<Option<Arc<Tasks>>, String>, now: &str, warned: &mut Vec<String>) {
+fn warn_of_tasks(path: &str, read: &Result<Option<Rc<Tasks>>, String>, now: &str, warned: &mut Vec<String>) {
     match read {
         Ok(Some(tasks)) if tasks.had() != Had::Loaded => warned.push(format!("{path} does not say when it was made, so the badge shows overdue")),
         Ok(Some(tasks)) => {
@@ -180,7 +180,7 @@ fn warn_of_tasks(path: &str, read: &Result<Option<Arc<Tasks>>, String>, now: &st
 /// failing list that is not fully known.
 fn warn_of_months(files: &Files, heard: Option<&str>, now: &str, warned: &mut Vec<String>) -> bool {
     // The failing list is only left out of the colour for the months of the last hours.
-    let (lately, this) = (crusti::model::months_back(now, status::FAILING_HOURS), now.get(..7).unwrap_or_default());
+    let (lately, this) = (crusti_sdk::model::months_back(now, status::FAILING_HOURS), now.get(..7).unwrap_or_default());
     let mut explained = false;
     let mut reports: Vec<(String, Month<Report>)> = files.read_reports.borrow().iter().map(|(month, read)| (month.clone(), read.clone())).collect();
     reports.sort_by(|a, b| a.0.cmp(&b.0));
@@ -246,7 +246,7 @@ fn written(args: &[String], now: &str, warned: &mut Vec<String>) -> Result<Strin
     super::checked(&rotation, path)?;
     let who = rotation.oncall(day);
     let path = needed(&options.tasks, "tasks")?;
-    let read = file::<Tasks>(Path::new(path)).map(|tasks| tasks.map(Arc::new));
+    let read = file::<Tasks>(Path::new(path)).map(|tasks| tasks.map(Rc::new));
     // With nobody on-call the badge shows no status, so nothing about the status is warned of.
     if who.is_some() {
         warn_of_tasks(path, &read, now, warned);

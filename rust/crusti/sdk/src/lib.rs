@@ -5,6 +5,8 @@
 //!   each page of the site is, and what the core works out from them.
 //! - `slot`: the places on CI's pages that a plugin can fill, and what it is given for each.
 //! - `data`: the data a plugin reads. The core fetches it.
+//! - `core`: what a plugin reads of what the core has, such as the reports and the time.
+//! - `store`: what a plugin keeps in the browser.
 //! - `ask`: how a plugin asks other plugins for things.
 //! - `abi`: the interface between the core and a plugin that is built on its own, as a wasm
 //!   module the core loads when the site starts.
@@ -15,9 +17,11 @@
 pub mod abi;
 pub mod ask;
 pub mod chart;
+pub mod core;
 pub mod data;
 pub mod forge;
 pub mod model;
 pub mod route;
 pub mod slot;
+pub mod store;
 pub mod view;

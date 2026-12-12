@@ -4,13 +4,11 @@ use super::ui;
 use crate::chart::{self, Point};
 use super::flash::{self, flash};
 use super::plugin;
-use crate::view::{Cell, Fold, Icon, Link, LinkLook, Marked, Node, State, Status, Tab, Table, TableLook, Tone, View, data_href, safe_href};
+use crate::view::{Cell, Fold, Icon, Link, LinkLook, Marked, Node, State, Status, Tab, Table, TableLook, Tone, View, Week, When, data_href, safe_href};
 use leptos::prelude::*;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
-/// Draws a widget from the arguments its `Node::Widget` carries.
-pub type Draw = fn(&serde_json::Value) -> AnyView;
 
 thread_local! {
     /// The keys of the folds that are open on this page.
@@ -21,14 +19,6 @@ thread_local! {
     static UNKEYED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// How many rows of each paged table are shown on this page, by its key.
     static SHOWN: RefCell<HashMap<String, ArcRwSignal<usize>>> = RefCell::new(HashMap::new());
-    /// The widgets plugins draw themselves, by name.
-    static WIDGETS: RefCell<HashMap<&'static str, Draw>> = RefCell::new(HashMap::new());
-}
-
-/// Registers a widget. `plugin::register` calls this for each one a plugin lists, after
-/// checking that its name starts with the plugin's. Panics if the name is taken.
-pub fn widget(name: &'static str, draw: Draw) {
-    WIDGETS.with_borrow_mut(|widgets| assert!(widgets.insert(name, draw).is_none(), "{name} is a widget already"));
 }
 
 /// Forgets which folds were open and how many rows were shown. Called when the page is left.
@@ -37,8 +27,7 @@ pub fn left_page() {
     SHOWN.with_borrow_mut(HashMap::clear);
 }
 
-/// How many rows are shown of what is paged under a key, while the page is shown. A widget
-/// that pages its own rows uses this too, so that they survive it being drawn again.
+/// How many rows are shown of what is paged under a key, while the page is shown.
 pub fn shown(key: &str) -> ArcRwSignal<usize> {
     SHOWN.with_borrow_mut(|shown| shown.entry(key.to_string()).or_insert_with(|| ArcRwSignal::new(ui::PAGE)).clone())
 }
@@ -49,7 +38,7 @@ pub fn view(view: View) -> AnyView {
 
 /// Renders what `of` returns, and asks it again when what it read changes. A node is drawn
 /// again only when the node at its place in the view changes. The rest keep their state: a
-/// widget is not started again, and a flash is not cut short.
+/// flash is not cut short.
 pub fn live(of: impl Fn() -> View + Send + Sync + 'static) -> impl IntoView {
     each(Memo::new(move |_| of()))
 }
@@ -384,6 +373,59 @@ fn going(state: State) -> &'static str {
     }
 }
 
+/// A calendar: the names of the days, then each week with what lasts some of its days under
+/// them.
+fn calendar(weeks: Vec<Week>) -> AnyView {
+    let weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(|name| view! { <span>{name}</span> }).collect_view();
+    let weeks = weeks
+        .into_iter()
+        .map(|week| {
+            let days = week
+                .days
+                .into_iter()
+                .take(7)
+                .map(|day| {
+                    let class = match (day.today, day.other) {
+                        (true, _) => "date today",
+                        (false, false) => "date",
+                        (false, true) => "date other",
+                    };
+                    view! { <span class=class title=day.title>{day.text}</span> }
+                })
+                .collect_view();
+            let spans = week
+                .spans
+                .into_iter()
+                // Only what starts on a day of the week, and no more of it than is in the week.
+                .filter(|span| (1..=7).contains(&span.from) && span.days > 0)
+                .map(|span| {
+                    let when = match span.when {
+                        When::Past => " past",
+                        When::Now => " now",
+                        When::Coming => "",
+                    };
+                    let hue = span.hue.filter(|hue| (1..=8).contains(hue)).map(|hue| format!(" hue-{hue}")).unwrap_or_default();
+                    let class = format!("shift{when}{}{hue}", if span.marked { " overridden" } else { "" });
+                    let days = span.days.min(8 - span.from);
+                    view! {
+                        <span class=class style=format!("grid-column: {} / span {days}", span.from) title=span.title role="group" aria-label=span.said>
+                            {view(span.of)}
+                        </span>
+                    }
+                })
+                .collect_view();
+            view! { <div class="week">{days}{spans}</div> }
+        })
+        .collect_view();
+    view! {
+        <div class="calendar">
+            <div class="week weekdays">{weekdays}</div>
+            {weeks}
+        </div>
+    }
+    .into_any()
+}
+
 fn node(node: Node) -> AnyView {
     match node {
         Node::Text(text) => text.into_any(),
@@ -423,10 +465,10 @@ fn node(node: Node) -> AnyView {
         Node::Bars { name, points, most } => ui::svg("spark", chart::bars(&name, &safe(points), most)).into_any(),
         Node::Columns { name, points, labels } => ui::svg("chart", chart::columns(&name, &safe(points), &labels)).into_any(),
         Node::Fold(of) => fold(of),
-        Node::Widget { name, args } => match WIDGETS.with_borrow(|widgets| widgets.get(name.as_str()).copied()) {
-            // Untracked, so a signal the widget reads while it starts does not draw it again.
-            Some(draw) => untrack(|| draw(&args)),
-            None => view! { <p class="note problem">{format!("There is no widget named {name}.")}</p> }.into_any(),
-        },
+        Node::Steps { title, before, after } => {
+            let safe = |step: Option<(String, String)>| step.filter(|(href, _)| safe_href(href));
+            ui::title_bar(title, safe(before), safe(after)).into_any()
+        }
+        Node::Calendar(weeks) => calendar(weeks),
     }
 }

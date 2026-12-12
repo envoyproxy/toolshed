@@ -286,13 +286,19 @@ dependencies = [
 name = "crusti-oncall"
 version = "0.4.0"
 dependencies = [
- "crusti",
  "crusti-junit",
- "leptos",
+ "crusti-sdk",
  "serde",
  "serde_json",
  "serde_yaml",
- "web-sys",
+]
+
+[[package]]
+name = "crusti-oncall-plugin"
+version = "0.4.0"
+dependencies = [
+ "crusti-oncall",
+ "crusti-sdk",
 ]
 
 [[package]]

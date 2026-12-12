@@ -2,11 +2,10 @@
 //! are kept beside the site as `oncall/rotation.json`, and what is worked out from them.
 //!
 //! This crate is the on-call plugin. It also holds the on-call task lists. `views` says what
-//! the page and the header badge show, `app` fetches what they are of and draws the widgets,
-//! and `cli` is the `oncall` command. The core does not name it: the
-//! site passes it in at startup, and it tells the file source where its two kinds are kept.
+//! the page and the header badge show, `plugin` is what the site loads, and `cli` is the
+//! `oncall` command. The core does not name it.
 //!
-//! It uses JUnit's test results to name the tests that failed. If JUnit is not registered it
+//! It asks JUnit for test results, to name the tests that failed. If JUnit is not loaded it
 //! works from the reports alone.
 //!
 //! The rotation, its overrides, and that changing it should not change who is on-call soon are
@@ -31,25 +30,24 @@ pub use reviews::{Ci, Decision, Review};
 pub use tasks::*;
 pub use viewed::*;
 
-#[cfg(target_arch = "wasm32")]
-pub mod app;
+pub mod plugin;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
 
-use crusti::model::{Files, Kind, Named, day_number, day_numbered};
+use crusti_sdk::model::{Files, Kind, Named, day_number, day_numbered};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 /// The on-call rotation, as a kind of data.
-pub const ROTATION: Kind = Kind("rotation");
+pub const ROTATION: Kind = Kind("oncall/rotation");
 /// Where the rotation is kept: one file.
 pub const ROTATION_FILES: Files = Files { at: "oncall/rotation", named: Named::One };
 /// The on-call task list, as a kind of data.
-pub const TASKS: Kind = Kind("tasks");
+pub const TASKS: Kind = Kind("oncall/tasks");
 /// Where the task list is kept: one file.
 pub const TASKS_FILES: Files = Files { at: "oncall/tasks", named: Named::One };
 /// When the reports were last checked, as a kind of data.
-pub const CHECKED: Kind = Kind("checked");
+pub const CHECKED: Kind = Kind("oncall/checked");
 /// Where that is kept: one file, beside the reports.
 pub const CHECKED_FILES: Files = Files { at: "stats/checked", named: Named::One };
 /// Every kind the plugin keeps as files, with where. The plugin registers exactly these.
@@ -214,7 +212,7 @@ impl Rotation {
     /// it is from, and the shifts of each, which are of those of its days from which the
     /// rotation is known.
     pub fn calendar(&self, month: &str) -> Vec<(String, Vec<Shift>)> {
-        let days = crusti::model::days_of(month);
+        let days = crusti_sdk::model::days_of(month);
         let (Some(first), Some(last)) =
             (days.first().and_then(|day| day_number(day)), days.last().and_then(|day| day_number(day)))
         else {

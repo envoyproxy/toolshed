@@ -114,7 +114,7 @@ pub fn of_failing(reports: Known, tests: Known, any_failed: bool) -> (Known, Vec
 /// were made. That only shows the reports are still being made if both are made together. If
 /// the reports alone stopped being made while the task lists went on, it would not show.
 pub fn heard<'a>(checked: Option<&'a str>, tasks: Option<&'a str>) -> Option<&'a str> {
-    checked.filter(|checked| crusti::model::seconds_of(checked).is_some()).or(tasks)
+    checked.filter(|checked| crusti_sdk::model::seconds_of(checked).is_some()).or(tasks)
 }
 
 /// When a report was last known to be as it is, as of `now`. None if the report does not say
@@ -129,12 +129,12 @@ pub fn heard<'a>(checked: Option<&'a str>, tasks: Option<&'a str>) -> Option<&'a
 /// is made one last time, so one that still says it is unfinished is missing something. A
 /// report that does not say when its month ends (`until`) is treated like one of a month that
 /// is over.
-pub fn true_at<'a>(report: &'a crusti::model::Report, heard: Option<&'a str>, now: &str) -> Option<&'a str> {
-    let made = Some(report.generated.as_str()).filter(|made| crusti::model::seconds_of(made).is_some())?;
+pub fn true_at<'a>(report: &'a crusti_sdk::model::Report, heard: Option<&'a str>, now: &str) -> Option<&'a str> {
+    let made = Some(report.generated.as_str()).filter(|made| crusti_sdk::model::seconds_of(made).is_some())?;
     // Both must be times, or which is later is not known.
-    let going = crusti::model::seconds_of(now).zip(crusti::model::seconds_of(&report.until)).is_some_and(|(now, until)| now < until);
+    let going = crusti_sdk::model::seconds_of(now).zip(crusti_sdk::model::seconds_of(&report.until)).is_some_and(|(now, until)| now < until);
     // A time later than now is a mistake, and is no evidence of anything.
-    let heard = heard.filter(|heard| going && crusti::model::seconds_of(heard).is_some() && *heard <= now);
+    let heard = heard.filter(|heard| going && crusti_sdk::model::seconds_of(heard).is_some() && *heard <= now);
     Some(heard.map_or(made, |heard| heard.max(made)))
 }
 
@@ -143,10 +143,10 @@ pub fn true_at<'a>(report: &'a crusti::model::Report, heard: Option<&'a str>, no
 /// unfinished report was last known to be as it is (`true_at`) more than `STALE_HOURS` ago.
 ///
 /// `heard` is when whatever makes the reports was last heard from (`heard`).
-pub fn of_reports_at(reports: &[&crusti::model::Report], heard: Option<&str>, now: &str, known: Known) -> Known {
-    let old = |report: &&&crusti::model::Report| {
-        let last = true_at(report, heard, now).and_then(crusti::model::seconds_of);
-        !report.complete && crusti::model::seconds_of(now).is_some_and(|now| last.is_none_or(|then| now - then > super::STALE_HOURS * 3_600))
+pub fn of_reports_at(reports: &[&crusti_sdk::model::Report], heard: Option<&str>, now: &str, known: Known) -> Known {
+    let old = |report: &&&crusti_sdk::model::Report| {
+        let last = true_at(report, heard, now).and_then(crusti_sdk::model::seconds_of);
+        !report.complete && crusti_sdk::model::seconds_of(now).is_some_and(|now| last.is_none_or(|then| now - then > super::STALE_HOURS * 3_600))
     };
     match known {
         Known::Complete if reports.iter().any(|report| old(&report)) => Known::Unavailable("The reports are out of date, so tests may have failed that aren't shown."),
@@ -180,7 +180,7 @@ pub fn of_failing_tests(lately: Had, ran: Had, repeated: bool) -> Known {
 /// `heard` is when whatever makes the reports was last heard from (`heard`), which can show
 /// that an old report is not out of date (`true_at`).
 pub fn of_failing_reports(
-    fetched: &[(&str, Option<&crusti::model::Report>)],
+    fetched: &[(&str, Option<&crusti_sdk::model::Report>)],
     problems: &[String],
     heard: Option<&str>,
     now: &str,
@@ -188,16 +188,16 @@ pub fn of_failing_reports(
     unrefreshed: impl Fn(&str) -> bool,
     listed: impl Fn(&str) -> bool,
 ) -> Known {
-    let lately = crusti::model::months_back(now, hours);
+    let lately = crusti_sdk::model::months_back(now, hours);
     let problem = lately.iter().any(|month| problems.contains(month) || unrefreshed(month));
     let had = |month: &str| fetched.iter().any(|(of, report)| *of == month && report.is_some()) || problems.iter().any(|of| of == month);
-    let missing = !crusti::model::months_missing(&lately, now, had, listed).is_empty();
+    let missing = !crusti_sdk::model::months_missing(&lately, now, had, listed).is_empty();
     let had = match (problem, missing) {
         (true, _) => Had::Failed,
         (false, true) => Had::Missing,
         (false, false) => Had::Loaded,
     };
-    let reports: Vec<&crusti::model::Report> = fetched.iter().filter(|(month, _)| lately.iter().any(|of| of == month)).filter_map(|(_, report)| *report).collect();
+    let reports: Vec<&crusti_sdk::model::Report> = fetched.iter().filter(|(month, _)| lately.iter().any(|of| of == month)).filter_map(|(_, report)| *report).collect();
     of_reports_at(&reports, heard, now, known(Source::Report, had, true))
 }
 
@@ -218,12 +218,12 @@ mod tests {
 
     #[test]
     fn only_the_reports_of_the_last_hours_say_what_failed_lately() {
-        let report = |complete: bool, generated: &str| crusti::model::Report { complete, generated: generated.into(), ..Default::default() };
+        let report = |complete: bool, generated: &str| crusti_sdk::model::Report { complete, generated: generated.into(), ..Default::default() };
         let now = "2026-12-08T12:00:00Z";
         let (current, last) = (report(false, "2026-12-08T11:00:00Z"), report(false, "2026-12-01T00:10:00Z"));
         let none = |_: &str| false;
         let all = |_: &str| true;
-        let of = |fetched: &[(&str, Option<&crusti::model::Report>)], problems: &[&str], listed: &dyn Fn(&str) -> bool| {
+        let of = |fetched: &[(&str, Option<&crusti_sdk::model::Report>)], problems: &[&str], listed: &dyn Fn(&str) -> bool| {
             let problems: Vec<String> = problems.iter().map(|p| p.to_string()).collect();
             of_failing_reports(fetched, &problems, None, now, 24, none, listed)
         };
@@ -241,7 +241,7 @@ mod tests {
         assert!(matches!(of_failing_reports(&[("2026-12", Some(&current))], &[], None, now, 24, |month| month == "2026-12", all), Known::Unavailable(_)));
         // And last month's, in the first hours of this one, as what failed lately is in it.
         let early = "2026-12-01T06:00:00Z";
-        let at = |fetched: &[(&str, Option<&crusti::model::Report>)]| of_failing_reports(fetched, &[], None, early, 24, none, all);
+        let at = |fetched: &[(&str, Option<&crusti_sdk::model::Report>)]| of_failing_reports(fetched, &[], None, early, 24, none, all);
         assert_eq!(at(&[("2026-11", Some(&report(true, "2026-12-01T00:10:00Z"))), ("2026-12", Some(&report(false, "2026-12-01T05:00:00Z")))]), Known::Complete);
         assert!(matches!(at(&[("2026-11", Some(&report(false, "2026-11-30T20:00:00Z"))), ("2026-12", Some(&report(false, "2026-12-01T05:00:00Z")))]), Known::Unavailable(_)));
         assert!(matches!(at(&[("2026-11", None), ("2026-12", Some(&report(false, "2026-12-01T05:00:00Z")))]), Known::Unavailable(_)));
@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn reports_which_are_old_are_not_known() {
-        let report = |complete: bool, generated: &str| crusti::model::Report { complete, generated: generated.into(), ..Default::default() };
+        let report = |complete: bool, generated: &str| crusti_sdk::model::Report { complete, generated: generated.into(), ..Default::default() };
         let now = "2026-12-07T12:00:00Z";
         let (fresh, edge, old) = (report(false, "2026-12-07T11:00:00Z"), report(false, "2026-12-07T06:00:00Z"), report(false, "2026-12-07T05:59:59Z"));
         let (done, unsaid) = (report(true, "2026-12-01T00:10:00Z"), report(false, ""));
@@ -294,11 +294,11 @@ mod tests {
         assert_eq!(of_reports_at(&[&unsaid], None, now, Known::Complete), stale);
         // An old report is not out of date if whatever makes it was heard from since: nothing
         // has changed, so it was not made again.
-        let going = crusti::model::Report { until: "2027-01-01T00:00:00Z".into(), ..old.clone() };
+        let going = crusti_sdk::model::Report { until: "2027-01-01T00:00:00Z".into(), ..old.clone() };
         assert_eq!(of_reports_at(&[&done, &going], Some("2026-12-07T11:50:00Z"), now, Known::Complete), Known::Complete);
         assert_eq!(of_reports_at(&[&edge], Some("not a time"), now, Known::Complete), Known::Complete);
         // Not a report whose month's end is not a time.
-        let unknown = crusti::model::Report { until: "unknown".into(), ..old.clone() };
+        let unknown = crusti_sdk::model::Report { until: "unknown".into(), ..old.clone() };
         assert_eq!(of_reports_at(&[&unknown], Some("2026-12-07T11:50:00Z"), now, Known::Complete), stale);
         // Not a report that does not say when its month ends: its month may be over.
         assert_eq!(of_reports_at(&[&old], Some("2026-12-07T11:50:00Z"), now, Known::Complete), stale);
@@ -312,13 +312,13 @@ mod tests {
         assert_eq!(heard(Some("2026-12-07T11:50:00.123Z"), tasks), tasks);
         assert_eq!(heard(None, None), None);
         // A time later than now is not believed.
-        let going_on = crusti::model::Report { until: "2027-01-01T00:00:00Z".into(), ..old.clone() };
+        let going_on = crusti_sdk::model::Report { until: "2027-01-01T00:00:00Z".into(), ..old.clone() };
         assert_eq!(of_reports_at(&[&going_on], Some("2026-12-07T12:00:01Z"), now, Known::Complete), stale);
         assert_eq!(of_reports_at(&[&going_on], Some(now), now, Known::Complete), Known::Complete);
         // A report that does not say when it was made is out of date whatever was heard.
         assert_eq!(of_reports_at(&[&unsaid], Some("2026-12-07T11:50:00Z"), now, Known::Complete), stale);
         // So is the unfinished report of a month that is over: it should have been made again.
-        let over = crusti::model::Report { until: "2026-12-01T00:00:00Z".into(), ..report(false, "2026-11-30T20:00:00Z") };
+        let over = crusti_sdk::model::Report { until: "2026-12-01T00:00:00Z".into(), ..report(false, "2026-11-30T20:00:00Z") };
         assert_eq!(of_reports_at(&[&over], Some("2026-12-07T11:50:00Z"), now, Known::Complete), stale);
         assert_eq!(true_at(&over, Some("2026-12-07T11:50:00Z"), now), Some("2026-11-30T20:00:00Z"));
         assert_eq!(true_at(&going, Some("2026-12-07T11:50:00Z"), now), Some("2026-12-07T11:50:00Z"));

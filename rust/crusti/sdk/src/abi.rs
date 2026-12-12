@@ -7,7 +7,7 @@
 //!
 //! # Version
 //!
-//! This is ABI `0.0.2` (`VERSION`). A plugin's manifest lists the ABI versions it works with,
+//! This is ABI `0.0.3` (`VERSION`). A plugin's manifest lists the ABI versions it works with,
 //! and the core loads it only if one of them is compatible with its own (`compatible`). Before
 //! `1.0.0` the ABI can change in any release, so only the same version is compatible. From
 //! `1.0.0` a plugin built for an older minor version of the same major version still loads,
@@ -27,7 +27,8 @@
 //! - `crusti_data(of_ptr: u32, of_len: u32, ptr: u32, len: u32)`: gives the plugin something
 //!   it reads. `of` is JSON: `{"kind": …, "key": …, "state": …}`, where the state is `loaded`,
 //!   `missing`, `unreadable`, `failed` or `loading`. If it is `loaded`, the other bytes are
-//!   the file. The core frees both afterwards.
+//!   the file, and `"old": true` says it is from before the file last changed, as it could
+//!   not be fetched again or read since. The core frees both afterwards.
 //! - `crusti_read() -> u32`: a reply holding what the plugin has read since this was last
 //!   called, as a JSON list of `[kind, key]`, or 0 if it has read nothing.
 //!
@@ -42,12 +43,38 @@
 //! # Data
 //!
 //! A plugin fetches nothing. Its manifest lists the kinds of data it reads, and where the
-//! files of each are under the site's data: the file of `key` is `<at><key>.json`. A key is
+//! files of each are under the site's data: the file of `key` is `<at><key>.json`, or the kind
+//! is the one file `<at>.json` if `at` does not end with a `/`. A key is
 //! letters, digits, `-` and `_`. The plugin is told that anything else, and anything of a
 //! kind that is not its own, is `missing`. Until the
 //! plugin is given something it takes it to be `loading`. After each request the core calls
 //! `crusti_read`. It fetches what the plugin read, gives it with `crusti_data`, and asks the
-//! request again. It gives a file again when the file changes.
+//! request again. It gives a file again when the file changes. `of` has `"old": true` if
+//! the file changed and could not be fetched again, so what the plugin has is from before.
+//!
+//! A plugin reads what the core has in the same way, if its manifest lists the kind in
+//! `reads` (`core`): the report of a month, the months that have reports, and the time to
+//! the minute.
+//!
+//! # What a plugin keeps
+//!
+//! A plugin keeps text in the browser under the keys its manifest lists in `keeps`
+//! (`store`). It reads what is kept as data of the kind `crusti/kept`, and the core gives it
+//! again when it changes, in this tab or another. It keeps something with `crusti.keep`.
+//!
+//! # Messages
+//!
+//! A link in a plugin's view can carry an `Action` named for the plugin. When the reader
+//! follows the link, the core asks the plugin a request of that name, with a `slot::Message`,
+//! if the plugin's manifest lists the name in `takes`. The answer is not used. When another
+//! tab changes what the plugin keeps, the core asks `crusti/changed` in the same way. Only
+//! the core sends a message: no plugin can ask another what is in its `takes`.
+//!
+//! # Asking a plugin
+//!
+//! A plugin asks a request named for itself of every other plugin (`ask`), as JUnit asks
+//! `junit/log-mark`. It asks a request named for another plugin of that plugin alone, if
+//! its manifest lists that plugin in `needs` or `wants`, as on-call asks `junit/runs`.
 //!
 //! # Slots and a section
 //!
@@ -67,6 +94,10 @@
 //!   the first `skip` answers, or 0 if there are no more. The core makes room for the reply
 //!   with `crusti_alloc`, and the plugin frees it. The core calls `crusti_alloc` while the
 //!   plugin is still in `crusti_ask`.
+//! - `crusti.keep(key_ptr: u32, key_len: u32, value_ptr: u32, value_len: u32, soon: u32)`:
+//!   keeps text in the browser under one of the plugin's keys. If `soon` is not 0 it is kept
+//!   once the plugin has answered, which is how a plugin keeps something while it answers a
+//!   request for a view.
 //!
 //! A plugin that imports anything else does not load. If all it imports is functions, the
 //! core still reads its manifest first, so it can say which ABI the plugin is built for.
@@ -104,7 +135,7 @@ pub fn framing(prefix: [u8; PREFIX as usize]) -> (u32, Option<u32>) {
 }
 
 /// The version of the ABI this crate has.
-pub const VERSION: &str = "0.0.2";
+pub const VERSION: &str = "0.0.3";
 
 /// What a plugin says of itself when it is loaded.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,16 +152,23 @@ pub struct Manifest {
     /// The requests it answers, by name. A request is named for the plugin that asks it, such
     /// as `junit/log-mark`.
     pub answers: Vec<String>,
+    /// The messages it takes, by name. Each is named for the plugin, or is `crusti/changed`.
+    pub takes: Vec<String>,
     /// The kinds of data it reads.
     pub data: Vec<Data>,
+    /// What it reads of what the core has (`core`), by kind.
+    pub reads: Vec<String>,
+    /// The keys of what it keeps in the browser (`store`). No two plugins keep the same key.
+    pub keeps: Vec<String>,
     /// The section of the site that is its own, if it has one.
     pub section: Option<Section>,
     /// Its column of the table of commits, if it has one.
     pub column: Option<Column>,
 }
 
-/// A kind of data a plugin reads, and where its files are under the site's data. The file of
-/// `key` is `<at><key>.json`.
+/// A kind of data a plugin reads, and where it is under the site's data. If `at` ends with a
+/// `/` it is a directory, and the file of `key` is `<at><key>.json`. If not, the kind is one
+/// file, `<at>.json`, and its key is empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Data {
@@ -178,6 +216,13 @@ pub fn compatible(core: &str, plugin: &[String]) -> bool {
 /// Answers a request, given its JSON arguments. None if it has nothing to say.
 pub type Answer = fn(&Value) -> Option<Value>;
 
+/// Answers a request with what `with` makes of its arguments. There is no answer if the
+/// arguments are not what the request takes, or `with` has none.
+pub fn answered<A: serde::de::DeserializeOwned, T: Serialize>(args: &Value, with: fn(&A) -> Option<T>) -> Option<Value> {
+    let args = A::deserialize(args).ok()?;
+    serde_json::to_value(with(&args)?).ok()
+}
+
 /// A plugin that is built on its own.
 pub struct Plugin {
     pub name: &'static str,
@@ -187,8 +232,15 @@ pub struct Plugin {
     pub wants: &'static [&'static str],
     /// The requests it answers, each by name.
     pub answers: &'static [(&'static str, Answer)],
-    /// The kinds of data it reads, each with where its files are under the site's data.
+    /// The messages it takes, each by name. What one returns is not used.
+    pub takes: &'static [(&'static str, Answer)],
+    /// The kinds of data it reads, each with where it is under the site's data: a directory
+    /// that ends with a `/`, or one file without its `.json`.
     pub data: &'static [(&'static str, &'static str)],
+    /// What it reads of what the core has (`core`), by kind.
+    pub reads: &'static [&'static str],
+    /// The keys of what it keeps in the browser (`store`).
+    pub keeps: &'static [&'static str],
     /// The name its section of the site is under, and whether anything is after the name.
     pub section: Option<(&'static str, bool)>,
     /// The heading of its column of the table of commits, and the class of its cells.
@@ -198,7 +250,7 @@ pub struct Plugin {
 impl Plugin {
     /// A plugin with a name and nothing else, to fill in.
     pub const fn named(name: &'static str) -> Plugin {
-        Plugin { name, needs: &[], wants: &[], answers: &[], data: &[], section: None, column: None }
+        Plugin { name, needs: &[], wants: &[], answers: &[], takes: &[], data: &[], reads: &[], keeps: &[], section: None, column: None }
     }
 
     pub fn manifest(&self) -> Manifest {
@@ -209,15 +261,19 @@ impl Plugin {
             needs: names(self.needs),
             wants: names(self.wants),
             answers: self.answers.iter().map(|(name, _)| name.to_string()).collect(),
+            takes: self.takes.iter().map(|(name, _)| name.to_string()).collect(),
             data: self.data.iter().map(|(kind, at)| Data { kind: kind.to_string(), at: at.to_string() }).collect(),
+            reads: names(self.reads),
+            keeps: names(self.keeps),
             section: self.section.map(|(name, rest)| Section { name: name.into(), rest }),
             column: self.column.map(|(title, class)| Column { title: title.into(), class: class.into() }),
         }
     }
 
-    /// Its answer to a request, if it answers that request and has anything to say.
+    /// Its answer to a request, if it answers that request and has anything to say. A message
+    /// it takes is asked the same way.
     pub fn ask(&self, name: &str, args: &Value) -> Option<Value> {
-        self.answers.iter().find(|(answers, _)| *answers == name).and_then(|(_, answer)| answer(args))
+        self.answers.iter().chain(self.takes).find(|(answers, _)| *answers == name).and_then(|(_, answer)| answer(args))
     }
 }
 
@@ -283,7 +339,7 @@ pub mod guest {
         let file = std::str::from_utf8(file).ok().map(str::to_string);
         // A file that is not text cannot be read.
         let given = crate::data::Given::from(state, file).unwrap_or(crate::data::Given::Unreadable);
-        crate::data::give(kind, key, given);
+        crate::data::give_as(kind, key, given, of["old"].as_bool().unwrap_or(false));
     }
 
     /// What the plugin has read since this was last called.
@@ -349,8 +405,9 @@ macro_rules! export {
         #[cfg(target_arch = "wasm32")]
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn crusti_ask(name_ptr: u32, name_len: u32, args_ptr: u32, args_len: u32) -> u32 {
-            // What the plugin asks other plugins goes to the core.
+            // What the plugin asks other plugins, and what it keeps, goes to the core.
             $crate::ask::host(__crusti_ask_others);
+            $crate::store::host(__crusti_keep_it);
             unsafe { $crate::abi::guest::ask(&$plugin, name_ptr, name_len, args_ptr, args_len) }
         }
 
@@ -373,6 +430,20 @@ macro_rules! export {
         unsafe extern "C" {
             #[link_name = "ask"]
             fn __crusti_ask(name_ptr: u32, name_len: u32, args_ptr: u32, args_len: u32, skip: u32) -> u32;
+            #[link_name = "keep"]
+            fn __crusti_keep(key_ptr: u32, key_len: u32, value_ptr: u32, value_len: u32, soon: u32);
+        }
+
+        /// Has the core keep something in the browser.
+        #[cfg(target_arch = "wasm32")]
+        fn __crusti_keep_it(key: &str, value: &str, soon: bool) {
+            let key = $crate::abi::guest::lent(key.as_bytes());
+            let value = $crate::abi::guest::lent(value.as_bytes());
+            unsafe {
+                __crusti_keep(key.0, key.1, value.0, value.1, u32::from(soon));
+                $crate::abi::guest::free(key.0, key.1);
+                $crate::abi::guest::free(value.0, value.1);
+            }
         }
 
         /// Asks the other plugins a request, through the core.
@@ -431,6 +502,15 @@ mod tests {
         assert!(!compatible("1.2.0", &versions(&["1.3.0"])));
         assert!(!compatible("1.2.0", &versions(&["2.0.0"])));
         assert!(!compatible("2.0.0", &versions(&["1.9.0"])));
+    }
+
+    #[test]
+    fn a_message_is_taken_like_a_request_and_listed_apart() {
+        let plugin = Plugin { takes: &[("mine/look", |args| Some(args.clone()))], ..Plugin::named("mine") };
+        let manifest = plugin.manifest();
+        assert!(manifest.answers.is_empty());
+        assert_eq!(manifest.takes, ["mine/look"]);
+        assert_eq!(plugin.ask("mine/look", &Value::from(1)), Some(Value::from(1)));
     }
 
     #[test]

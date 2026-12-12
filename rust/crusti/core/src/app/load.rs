@@ -1,12 +1,11 @@
-//! Loads the plugins that are built on their own.
+//! Loads the plugins.
 //!
 //! Each is a wasm module that speaks the ABI in `crusti_sdk::abi`. The site's page lists them
 //! by URL, and its configuration can add more. They are loaded as the site starts, while the
 //! first page is drawn, so the site's own pages do not wait for a plugin. Two things do, until
 //! the plugins have all arrived or been left out: a page under a name a section could claim,
 //! and whatever cannot tell yet whether a plugin it works with is there (`loading`). Whatever
-//! asked a request is drawn again when a plugin arrives, unless it is a widget: a widget's
-//! drawing is not tracked, so a widget that asks has to ask again itself. A plugin that
+//! asked a request is drawn again when a plugin arrives. A plugin that
 //! cannot be loaded, or that fails when it is asked something, is left out and the site says
 //! so. The site works without it.
 //!
@@ -26,6 +25,7 @@ use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, future_to_promise};
@@ -75,7 +75,7 @@ pub fn asked() {
 #[derive(Clone)]
 struct Answered {
     answer: Option<Rc<Value>>,
-    read: Rc<[(What, u64)]>,
+    read: Rc<[(Read, u64)]>,
 }
 
 /// Whether the plugins are still being loaded. Whatever is being drawn is drawn again when
@@ -87,28 +87,71 @@ pub fn loading() -> bool {
 /// Answers, by request and the JSON of its arguments.
 type Kept = HashMap<(String, Vec<u8>), Answered>;
 
-/// The state of something fetched, as a plugin is told it, and the file, if it is loaded. The
-/// file is kept so that another copy of it is never taken for the same one.
-type State = (&'static str, Option<std::sync::Arc<fetch::Raw>>);
+/// The state of something a plugin reads, as the plugin is told it: the state, the file if it
+/// is loaded, and whether it is from before it last changed. The file is kept so that
+/// another copy of it is never taken for the same one.
+type State = (&'static str, Option<Arc<fetch::Raw>>, bool);
 
-/// Whether two states are the same state of the same copy of the file.
+/// Whether two states are the same: the same state of the same copy of the file, or of a
+/// file that says the same.
 fn same(one: &State, other: &State) -> bool {
-    one.0 == other.0 && match (&one.1, &other.1) {
-        (Some(one), Some(other)) => std::sync::Arc::ptr_eq(one, other),
+    one.0 == other.0 && one.2 == other.2 && match (&one.1, &other.1) {
+        (Some(one), Some(other)) => Arc::ptr_eq(one, other) || one.get() == other.get(),
         (None, None) => true,
         _ => false,
+    }
+}
+
+/// Something a plugin reads, with the plugin's name: each plugin that reads a thing is told
+/// of it on its own.
+type Read = (&'static str, What);
+
+/// Text as a file that holds it, as JSON.
+fn text(text: &str) -> Option<Arc<fetch::Raw>> {
+    serde_json::value::RawValue::from_string(Value::from(text).to_string()).ok().map(Arc::new)
+}
+
+/// A report, and its file as it was written for a plugin.
+type Written = (Arc<crate::model::Report>, Arc<fetch::Raw>);
+
+/// A report as its file, for a plugin to read. The same copy is given for the same report.
+fn written(month: &str, report: &Arc<crate::model::Report>) -> Option<Arc<fetch::Raw>> {
+    thread_local! {
+        static WRITTEN: RefCell<BTreeMap<String, Written>> = const { RefCell::new(BTreeMap::new()) };
+    }
+    WRITTEN.with_borrow_mut(|written| {
+        if let Some((_, file)) = written.get(month).filter(|(of, _)| Arc::ptr_eq(of, report)) {
+            return Some(file.clone());
+        }
+        let file = Arc::new(serde_json::value::to_raw_value(&**report).ok()?);
+        written.insert(month.to_string(), (report.clone(), file.clone()));
+        Some(file)
+    })
+}
+
+/// A fetch as the state a plugin is told.
+fn state_of<T>(fetched: &fetch::Fetched<T>, file: impl FnOnce(&Arc<T>) -> Option<Arc<fetch::Raw>>, old: bool) -> State {
+    match fetched {
+        fetch::Fetched::Loading => ("loading", None, false),
+        fetch::Fetched::Missing => ("missing", None, false),
+        fetch::Fetched::Unreadable => ("unreadable", None, false),
+        fetch::Fetched::Failed => ("failed", None, false),
+        fetch::Fetched::Loaded(loaded) => match file(loaded) {
+            Some(file) => ("loaded", Some(file), old),
+            None => ("unreadable", None, false),
+        },
     }
 }
 
 thread_local! {
     /// The plugins that are running.
     static RUNNING: RefCell<Vec<Rc<Loaded>>> = const { RefCell::new(Vec::new()) };
-    /// What the plugin that reads each thing was last told of it.
-    static TOLD: RefCell<BTreeMap<What, State>> = const { RefCell::new(BTreeMap::new()) };
-    /// How many times each thing has changed since its plugin was first told of it.
-    static VERSIONS: RefCell<BTreeMap<What, u64>> = const { RefCell::new(BTreeMap::new()) };
+    /// What each plugin was last told of each thing it reads.
+    static TOLD: RefCell<BTreeMap<Read, State>> = const { RefCell::new(BTreeMap::new()) };
+    /// How many times each thing has changed since the plugin was first told of it.
+    static VERSIONS: RefCell<BTreeMap<Read, u64>> = const { RefCell::new(BTreeMap::new()) };
     /// What is read while each request that is being asked is worked out, the innermost last.
-    static READING: RefCell<Vec<Vec<What>>> = const { RefCell::new(Vec::new()) };
+    static READING: RefCell<Vec<Vec<Read>>> = const { RefCell::new(Vec::new()) };
 }
 
 thread_local! {
@@ -120,32 +163,18 @@ thread_local! {
 /// How many times a request is asked again because what it read had changed.
 const TRIES: usize = 4;
 
-/// The plugin that reads a kind of data, and the kind as it has it.
-fn reader(kind: &str) -> Option<(Rc<Loaded>, &'static str)> {
-    RUNNING.with_borrow(|running| running.iter().find_map(|plugin| Some((plugin.clone(), *plugin.kinds.iter().find(|of| **of == kind)?))))
-}
-
 /// The version of something a plugin reads. It is fetched if it has not been, and whatever
-/// is being drawn is drawn again when it changes. If it is not as its plugin was last told,
+/// is being drawn is drawn again when it changes. If it is not as the plugin was last told,
 /// the plugin is told, and it is a new version.
-fn version(what: &What) -> u64 {
-    let version = || VERSIONS.with_borrow(|versions| versions.get(what).copied().unwrap_or(0));
-    let Some((plugin, kind)) = reader(&what.kind) else { return version() };
-    // A key is the name of a file in the kind's directory. One that could name a file
-    // anywhere else is not fetched, and the plugin is told there is no such file.
-    let fetched = if key(&what.key) { fetch::raw(Kind(kind), &what.key) } else { fetch::Fetched::Missing };
-    let now: State = match &fetched {
-        fetch::Fetched::Loading => ("loading", None),
-        fetch::Fetched::Missing => ("missing", None),
-        fetch::Fetched::Unreadable => ("unreadable", None),
-        fetch::Fetched::Failed => ("failed", None),
-        fetch::Fetched::Loaded(file) => ("loaded", Some(file.clone())),
-    };
+fn version(read: &Read) -> u64 {
+    let version = || VERSIONS.with_borrow(|versions| versions.get(read).copied().unwrap_or(0));
+    let Some(plugin) = RUNNING.with_borrow(|running| running.iter().find(|plugin| plugin.name == read.0).cloned()) else { return version() };
+    let now = plugin.state(&read.1);
     // A plugin takes what it has not been given to be loading.
-    let same = TOLD.with_borrow(|told| told.get(what).map_or(now.0 == "loading", |told| same(told, &now)));
-    if !same && plugin.tell(what, now.0, fetched.loaded().map(|file| file.get())) {
-        TOLD.with_borrow_mut(|told| told.insert(what.clone(), now));
-        VERSIONS.with_borrow_mut(|versions| *versions.entry(what.clone()).or_default() += 1);
+    let same = TOLD.with_borrow(|told| told.get(read).map_or(now.0 == "loading", |told| same(told, &now)));
+    if !same && plugin.tell(&read.1, now.0, now.1.as_ref().map(|file| file.get()), now.2) {
+        TOLD.with_borrow_mut(|told| told.insert(read.clone(), now));
+        VERSIONS.with_borrow_mut(|versions| *versions.entry(read.clone()).or_default() += 1);
     }
     version()
 }
@@ -175,8 +204,16 @@ struct Loaded {
     ask: Function,
     data: Function,
     read: Function,
-    /// The kinds of data it reads.
-    kinds: Vec<&'static str>,
+    /// The kinds of data it reads, and whether each is one file.
+    kinds: Vec<(&'static str, bool)>,
+    /// What it reads of what the core has, by kind.
+    reads: Vec<String>,
+    /// The keys of what it keeps in the browser.
+    keeps: Vec<&'static str>,
+    /// The plugins it may ask requests named for them: those it needs and wants.
+    uses: Vec<String>,
+    /// The messages it takes.
+    takes: Vec<String>,
     /// The name its section of the site is under, if it has one.
     section: Option<&'static str>,
     /// Whether it is being asked something. It is not asked anything else until it answers.
@@ -188,8 +225,6 @@ struct Loaded {
     kept: RefCell<Kept>,
     /// The answer it gave last, to share with the next one that is the same.
     recent: RefCell<Option<Rc<Value>>>,
-    /// What it read that is not its own, and was told it cannot read.
-    refused: RefCell<std::collections::BTreeSet<What>>,
     /// The requests that were asked as often as one is in one go, and then once more.
     spent: RefCell<std::collections::HashSet<(String, Vec<u8>)>>,
 }
@@ -242,6 +277,7 @@ impl Loaded {
         }
         problem(format!("The plugin at {} stopped: {why}.", self.url));
         plugin::stopped(self.name);
+        super::store::disown(self.name);
         RUNNING.with_borrow_mut(|running| running.retain(|plugin| plugin.name != self.name));
         if let Some(section) = self.section {
             pages::unregister(section);
@@ -306,13 +342,46 @@ impl Loaded {
         answer.filter(|_| !self.dead.get()).map(Some).ok_or(())
     }
 
-    /// Gives the plugin something it reads: its state, and the file if it is loaded. Returns
-    /// whether the plugin took it.
-    fn tell(&self, what: &What, state: &str, file: Option<&str>) -> bool {
+    /// The state of something the plugin reads, as it is now. Whatever is being drawn is
+    /// drawn again when it changes. What the plugin cannot read is missing.
+    fn state(&self, what: &What) -> State {
+        let missing = ("missing", None, false);
+        if let Some((kind, one)) = self.kinds.iter().find(|(kind, _)| *kind == what.kind) {
+            // A key is the name of a file in the kind's directory. One that could name a
+            // file anywhere else is not fetched. A kind that is one file has no key.
+            if if *one { !what.key.is_empty() } else { !key(&what.key) } {
+                return missing;
+            }
+            let fetched = fetch::raw(Kind(kind), &what.key);
+            return state_of(&fetched, |file| Some(file.clone()), fetch::unrefreshed(Kind(kind), &what.key));
+        }
+        let reads = |kind: &str| what.kind == kind && self.reads.iter().any(|reads| reads == kind);
+        if reads(crate::core::REPORTS) && crate::model::is_month(&what.key) {
+            let fetched = fetch::report(&what.key);
+            return state_of(&fetched, |report| written(&what.key, report), fetch::unrefreshed(crate::model::MONTHS, &what.key));
+        }
+        if reads(crate::core::MONTHS) && what.key.is_empty() {
+            // Not said until it is known, so that the plugin does not take this year's months
+            // for all there are.
+            let months = fetch::known_months().and_then(|months| serde_json::value::to_raw_value(&months).ok()).map(Arc::new);
+            return months.map_or(missing, |months| ("loaded", Some(months), false));
+        }
+        if reads(crate::core::MINUTE) && what.key.is_empty() {
+            return ("loaded", text(&super::minute()), false);
+        }
+        if what.kind == crate::core::KEPT && self.keeps.iter().any(|keeps| *keeps == what.key) {
+            return super::store::kept(&what.key).map_or(missing, |kept| ("loaded", text(&kept), false));
+        }
+        missing
+    }
+
+    /// Gives the plugin something it reads: its state, the file if it is loaded, and whether
+    /// that is from before it last changed. Returns whether the plugin took it.
+    fn tell(&self, what: &What, state: &str, file: Option<&str>, old: bool) -> bool {
         if self.dead.get() || self.busy.get() {
             return false;
         }
-        let of = serde_json::json!({ "kind": what.kind, "key": what.key, "state": state }).to_string();
+        let of = serde_json::json!({ "kind": what.kind, "key": what.key, "state": state, "old": old }).to_string();
         let Some(of) = self.write(of.as_bytes()) else { return false };
         // No room is made for no file.
         let file = match file.filter(|file| !file.is_empty()) {
@@ -330,28 +399,67 @@ impl Loaded {
         took && !self.dead.get()
     }
 
-    /// What the plugin has read since it was last asked this: what is of the kinds that are
-    /// its own, and then what is not, which it cannot read. None if it would not say, or what
-    /// it said cannot be used: then what its answer depends on is not known.
-    fn reads(&self) -> Option<(Vec<What>, Vec<What>)> {
+    /// What the plugin has read since it was last asked this. None if it would not say, or
+    /// what it said cannot be used: then what its answer depends on is not known.
+    fn reads(&self) -> Option<Vec<Read>> {
         let at = self.call(&self.read, &[]).and_then(|at| number(&at))?;
         if at == 0 {
-            return Some(Default::default());
+            return Some(Vec::new());
         }
         let read: Vec<(String, String)> = reply(&self.memory, |ptr, len| self.free(ptr, len), at).and_then(|read| serde_json::from_slice(&read).ok())?;
-        Some(read.into_iter().map(|(kind, key)| What { kind, key }).partition(|what| self.kinds.iter().any(|of| *of == what.kind)))
+        Some(read.into_iter().map(|(kind, key)| (self.name, What { kind, key })).collect())
+    }
+
+    /// Keeps text in the browser for the plugin, under one of its keys.
+    fn keeps(&self, key: (u32, u32), value: (u32, u32), soon: bool) -> Option<()> {
+        let key = String::from_utf8(read(&self.memory, key.0, key.1)?).ok()?;
+        let value = String::from_utf8(read(&self.memory, value.0, value.1)?).ok()?;
+        // Not once it has stopped, when its keys are no longer its own.
+        if self.dead.get() {
+            return None;
+        }
+        let Some(key) = self.keeps.iter().find(|keeps| **keeps == key) else {
+            // Said, because the plugin goes on as if it were kept until the page is left.
+            web_sys::console::warn_1(&format!("{} keeps \"{key}\", which is not in its `keeps`, so it is not kept", self.name).into());
+            return None;
+        };
+        // While the plugin answers, something is being drawn, which must not change under it.
+        if soon || self.busy.get() { super::store::keep_soon(key, value) } else { super::store::keep(key, &value) }
+        Some(())
+    }
+
+    /// Sends the plugin a message, if it takes messages of that name. Its answer is not used.
+    fn message(&self, name: &str, args: &Value) {
+        if self.dead.get() || self.busy.get() || !self.takes.iter().any(|takes| takes == name) {
+            return;
+        }
+        let message = slot::Message { args: args.clone(), now: super::today() };
+        let Ok(message) = serde_json::to_vec(&message) else { return };
+        if self.asked(name, &message).is_err() {
+            self.stop("it could not be sent a message");
+            return;
+        }
+        // What it read is not fetched for it: a message is not asked again.
+        self.reads();
     }
 
     /// Answers what the plugin asks other plugins, from inside a request it is answering. It
     /// returns a reply in the plugin's memory, or None if there is no answer.
     fn asks(&self, name: (u32, u32), args: (u32, u32), skip: u32) -> Option<u32> {
         let name = String::from_utf8(read(&self.memory, name.0, name.1)?).ok()?;
-        // A request is named for the plugin that asks it.
-        if !name.strip_prefix(self.name).is_some_and(|rest| rest.starts_with('/')) {
-            return None;
-        }
+        let (named, _) = name.split_once('/')?;
         let args: Value = serde_json::from_slice(&read(&self.memory, args.0, args.1)?).ok()?;
-        let answer = serde_json::to_vec(&ask::nth(&name, &args, skip)?).ok()?;
+        let answer = if named == self.name {
+            // A request named for the plugin that asks it, which any other may answer.
+            ask::nth(&name, &args, skip)?
+        } else if skip == 0 && self.uses.iter().any(|uses| uses == named) {
+            // A request named for a plugin it needs or wants, which only that plugin answers.
+            asked();
+            plugin::answered(named, &name, &args)?
+        } else {
+            return None;
+        };
+        let answer = serde_json::to_vec(&answer).ok()?;
         self.write(&abi::framed(&answer)).map(|(at, _)| at)
     }
 
@@ -374,10 +482,10 @@ impl Loaded {
             if let Some(kept) = kept {
                 // Each is looked at, so that all are fetched at once, and so that whatever is
                 // being drawn is drawn again when any of them changes.
-                let changed = kept.read.iter().filter(|(what, was)| version(what) != *was).count();
+                let changed = kept.read.iter().filter(|(read, was)| version(read) != *was).count();
                 if changed == 0 {
                     // Whatever asked this depends on what this read.
-                    READING.with_borrow_mut(|reading| reading.last_mut().map(|reading| reading.extend(kept.read.iter().map(|(what, _)| what.clone()))));
+                    READING.with_borrow_mut(|reading| reading.last_mut().map(|reading| reading.extend(kept.read.iter().map(|(read, _)| read.clone()))));
                     return kept.answer.as_deref().cloned();
                 }
                 self.kept.borrow_mut().remove(&key);
@@ -387,19 +495,15 @@ impl Loaded {
             let before = REFUSED.replace(false);
             self.busy.set(true);
             let answer = self.asked(name, &key.1);
-            let reads = if self.dead.get() { Some(Default::default()) } else { self.reads() };
+            let own = if self.dead.get() { Some(Vec::new()) } else { self.reads() };
             self.busy.set(false);
             let unanswered = REFUSED.replace(before);
             REFUSED.set(before || unanswered);
-            let Some((own, others)) = reads else {
+            let Some(own) = own else {
                 READING.with_borrow_mut(|reading| reading.pop());
                 self.stop("it would not say what it read");
                 return None;
             };
-            // It is told once that it cannot read what is not its own, so that it does not
-            // wait for it. What it answered before it was told is not kept.
-            let told = |what: &What| !self.refused.borrow().contains(what) && self.tell(what, "missing", None) && self.refused.borrow_mut().insert(what.clone());
-            let refused = others.iter().filter(|what| told(what)).count() + usize::from(unanswered);
             let mut read = READING.with_borrow_mut(|reading| reading.pop()).unwrap_or_default();
             read.extend(own);
             read.sort();
@@ -420,21 +524,23 @@ impl Loaded {
             });
             // The versions as they are known now. The next turn looks at each, and asks again
             // if the plugin had not been told of one of them.
-            let read: Rc<[(What, u64)]> = VERSIONS.with_borrow(|versions| read.into_iter().map(|what| (versions.get(&what).copied().unwrap_or(0), what)).map(|(version, what)| (what, version)).collect());
-            last = Some(Answered { answer: shared, read });
-            if refused == 0 {
+            let read: Rc<[(Read, u64)]> = VERSIONS.with_borrow(|versions| read.into_iter().map(|read| (versions.get(&read).copied().unwrap_or(0), read)).map(|(version, read)| (read, version)).collect());
+            let answered = Answered { answer: shared, read };
+            // Not if a plugin it asked would not answer: it is asked again the next time.
+            if !unanswered {
                 let mut kept = self.kept.borrow_mut();
                 if kept.len() >= KEPT {
                     kept.clear();
                 }
-                kept.insert(key.clone(), last.clone()?);
+                kept.insert(key.clone(), answered.clone());
             }
+            last = Some(answered);
         }
         // It was asked as often as it is in one go, and what it read last has not been looked
         // at. Each is, so that it is fetched and whatever is being drawn is drawn again when
         // it changes, which asks this again.
         let last = last?;
-        let changed = last.read.iter().filter(|(what, was)| version(what) != *was).count();
+        let changed = last.read.iter().filter(|(read, was)| version(read) != *was).count();
         // Once for each request, so that a plugin which reads something else every time it
         // is asked does not have the page drawn without end.
         if changed > 0 && self.spent.borrow_mut().insert(key) {
@@ -442,7 +548,7 @@ impl Loaded {
             // else will have this asked again. Later, because something is being drawn.
             wasm_bindgen_futures::spawn_local(async { LOADED.with(|loaded| loaded.update(|loaded| *loaded += 1)) });
         }
-        READING.with_borrow_mut(|reading| reading.last_mut().map(|reading| reading.extend(last.read.iter().map(|(what, _)| what.clone()))));
+        READING.with_borrow_mut(|reading| reading.last_mut().map(|reading| reading.extend(last.read.iter().map(|(read, _)| read.clone()))));
         last.answer.as_deref().cloned()
     }
 }
@@ -463,6 +569,15 @@ fn asking(plugin: Rc<RefCell<Option<Rc<Loaded>>>>) -> JsValue {
     Closure::<dyn Fn(u32, u32, u32, u32, u32) -> u32>::new(ask).into_js_value()
 }
 
+/// What a plugin imports to keep something in the browser: `crusti.keep`.
+fn keeping(plugin: Rc<RefCell<Option<Rc<Loaded>>>>) -> JsValue {
+    let keep = move |key_ptr: u32, key_len: u32, value_ptr: u32, value_len: u32, soon: u32| {
+        let plugin = plugin.borrow().clone();
+        plugin.and_then(|plugin| plugin.keeps((key_ptr, key_len), (value_ptr, value_len), soon != 0));
+    };
+    Closure::<dyn Fn(u32, u32, u32, u32, u32)>::new(keep).into_js_value()
+}
+
 /// Text that is kept for as long as the site is open, as a plugin's names are.
 fn kept_text(text: &str) -> &'static str {
     Box::leak(text.to_string().into_boxed_str())
@@ -477,17 +592,25 @@ fn plain(name: &str) -> bool {
 /// The arguments of a request about a page of a plugin's section.
 fn page_of(rest: &str) -> slot::Page {
     // The day, and not the time, so that the plugin is asked the same thing all day.
-    slot::Page { rest: rest.into(), months: fetch::report_months(), year: super::this_year(), today: super::today()[..10].to_string() }
+    slot::Page {
+        rest: rest.into(),
+        query: super::ui::query(),
+        data: files::data(""),
+        months: fetch::report_months(),
+        year: super::this_year(),
+        today: super::today()[..10].to_string(),
+    }
 }
 
-/// Starts a plugin from its bytes, and registers what it answers. Returns its name.
-async fn load(url: &str, bytes: JsValue) -> Result<String, String> {
-    if bytes.is_null() {
+/// Starts a plugin from its module, and registers what it answers. Returns its name. The
+/// module is null if it could not be fetched, and undefined if it could not be compiled.
+async fn load(url: &str, module: JsValue) -> Result<String, String> {
+    if module.is_null() {
         return Err("it could not be fetched".into());
     }
-    let module: WebAssembly::Module = JsFuture::from(WebAssembly::compile(&bytes)).await.ok().and_then(|module| module.dyn_into().ok()).ok_or("it is not a plugin this site can run")?;
-    // A plugin imports `crusti.ask` and nothing else. One that imports more is for another
-    // ABI. Any other function it imports is replaced with one that fails if called, so that
+    let module: WebAssembly::Module = module.dyn_into().map_err(|_| "it is not a plugin this site can run")?;
+    // A plugin imports `crusti.ask` and `crusti.keep`, and nothing else. One that imports
+    // more is for another ABI. Any other function it imports is replaced with one that fails if called, so that
     // it can still say which ABI that is.
     let wanted = WebAssembly::Module::imports(&module);
     // By module, then name. The names are the plugin's, so they are gathered here first, and
@@ -506,9 +629,13 @@ async fn load(url: &str, bytes: JsValue) -> Result<String, String> {
     for (module, names) in functions {
         let from = bare();
         for name in names {
-            let provided = module == "crusti" && name == "ask";
-            others -= u32::from(provided);
-            let _ = Reflect::set(&from, &name.into(), &if provided { asking(running.clone()) } else { unprovided() });
+            let provided = match (module.as_str(), name.as_str()) {
+                ("crusti", "ask") => Some(asking(running.clone())),
+                ("crusti", "keep") => Some(keeping(running.clone())),
+                _ => None,
+            };
+            others -= u32::from(provided.is_some());
+            let _ = Reflect::set(&from, &name.into(), &provided.unwrap_or_else(unprovided));
         }
         let _ = Reflect::set(&imports, &module.into(), &from);
     }
@@ -547,22 +674,43 @@ async fn load(url: &str, bytes: JsValue) -> Result<String, String> {
     let (alloc, ask, given, read) = (export("crusti_alloc")?, export("crusti_ask")?, export("crusti_data")?, export("crusti_read")?);
     let fills = |request: &str| manifest.answers.iter().any(|answers| answers == request);
     let section = manifest.section.as_ref().filter(|_| fills(slot::PAGE)).map(|section| Claim { name: kept_text(&section.name), rest: section.rest });
+    if fills(slot::HEADER) && section.is_none() {
+        return Err("it has something for the header, and no section".into());
+    }
     if let Some(claim) = section {
         pages::free(claim)?;
     }
-    // The data it reads. A kind is named for the plugin, and its files are in a directory
-    // under the site's data.
+    // The data it reads. A kind is named for the plugin, and is a directory or one file under
+    // the site's data.
     for data in &manifest.data {
         let named = plain(&data.kind) && data.kind.strip_prefix(name).is_some_and(|rest| rest.starts_with('/'));
-        let placed = data.at.strip_suffix('/').is_some_and(|at| at.split('/').all(|part| plain(part) || (!part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))));
+        let placed = data.at.strip_suffix('/').unwrap_or(&data.at).split('/').all(key);
         if !named || !placed {
             return Err(format!("the data it reads, \"{}\" at \"{}\", cannot be read here", data.kind, data.at));
         }
     }
+    if let Some(reads) = manifest.reads.iter().find(|reads| !crate::core::KINDS.contains(&reads.as_str())) {
+        return Err(format!("it reads \"{reads}\", which this site does not have"));
+    }
+    // A message is named for the plugin, so that only its own views carry it (`view::own`).
+    let taken = |takes: &str| takes == slot::CHANGED || (plain(takes) && takes.strip_prefix(name).is_some_and(|rest| rest.starts_with('/')));
+    if let Some(takes) = manifest.takes.iter().find(|takes| !taken(takes) || manifest.answers.contains(takes)) {
+        return Err(format!("it takes \"{takes}\", which is not a message to it"));
+    }
+    let keeps: Vec<&'static str> = manifest.keeps.iter().map(|keeps| kept_text(keeps)).collect();
+    let twice = |at: usize, keeps: &str| manifest.keeps[..at].iter().any(|other| other == keeps);
+    if let Some((_, keeps)) = keeps.iter().enumerate().find(|(at, keeps)| !key(keeps) || !super::store::free(keeps) || twice(*at, keeps)) {
+        return Err(format!("it keeps \"{keeps}\", which it cannot here"));
+    }
     // All of its kinds are registered, or none is.
-    let reads: Vec<(Kind, Files)> = manifest.data.iter().map(|data| (Kind(kept_text(&data.kind)), Files { at: kept_text(&data.at), named: Named::Each })).collect();
+    let one = |at: &str| !at.ends_with('/');
+    let files = |data: &abi::Data| Files { at: kept_text(&data.at), named: if one(&data.at) { Named::One } else { Named::Each } };
+    let reads: Vec<(Kind, Files)> = manifest.data.iter().map(|data| (Kind(kept_text(&data.kind)), files(data))).collect();
     fetch::register_loaded(&reads).map_err(|why| format!("the data it reads cannot be read here: {why}"))?;
-    let kinds = reads.iter().map(|(kind, _)| kind.0).collect();
+    let kinds = reads.iter().map(|(kind, files)| (kind.0, files.named == Named::One)).collect();
+    for keeps in &keeps {
+        super::store::own(keeps, name);
+    }
     let loaded = Rc::new(Loaded {
         url: url.to_string(),
         name,
@@ -573,18 +721,22 @@ async fn load(url: &str, bytes: JsValue) -> Result<String, String> {
         data: given,
         read,
         kinds,
+        reads: manifest.reads.clone(),
+        keeps,
+        uses: manifest.needs.iter().chain(&manifest.wants).cloned().collect(),
+        takes: manifest.takes.clone(),
         section: section.map(|section| section.name),
         busy: Cell::new(false),
         dead: Cell::new(false),
         kept: RefCell::default(),
         recent: RefCell::default(),
-        refused: RefCell::default(),
         spent: RefCell::default(),
     });
     if let Some(claim) = section {
         let page = move |rest: &str| plugin::viewed(name, slot::PAGE, &page_of(rest));
         let crumbs = move |rest: &str| plugin::asked(name, slot::CRUMBS, &page_of(rest)).unwrap_or_default();
-        pages::register_loaded(claim, page, crumbs)?;
+        let header = fills(slot::HEADER).then(|| Rc::new(move || plugin::viewed(name, slot::HEADER, &serde_json::json!({}))) as Rc<dyn Fn() -> crate::view::View>);
+        pages::register_loaded(claim, page, crumbs, header)?;
     }
     *running.borrow_mut() = Some(loaded.clone());
     for request in &manifest.answers {
@@ -596,7 +748,14 @@ async fn load(url: &str, bytes: JsValue) -> Result<String, String> {
     }
     let column = manifest.column.as_ref().map(|column| (kept_text(&column.title), kept_text(&column.class)));
     let asked = loaded.clone();
-    plugin::loaded(plugin::Loaded { name, answers: manifest.answers, column, ask: Rc::new(move |request, args| asked.ask(request, args)) });
+    let told = loaded.clone();
+    plugin::loaded(plugin::Loaded {
+        name,
+        answers: manifest.answers,
+        column,
+        ask: Rc::new(move |request, args| asked.ask(request, args)),
+        tell: Rc::new(move |message, args| told.message(message, args)),
+    });
     RUNNING.with_borrow_mut(|running| running.push(loaded));
     forget_answers();
     LOADED.with(|loaded| loaded.update(|loaded| *loaded += 1));
@@ -606,19 +765,17 @@ async fn load(url: &str, bytes: JsValue) -> Result<String, String> {
     Ok(manifest.name)
 }
 
-/// Loads each plugin. They are all fetched at once, so that a slow one does not hold up the
-/// rest, and started in the order listed, so that a plugin can need one listed before it.
-/// Call it once the plugins built with the site are registered, because a plugin may need one
-/// of them and cannot take the name of one.
+/// Loads each plugin. They are all fetched and compiled at once, so that a slow one does not
+/// hold up the rest, and started in the order listed, so that a plugin can need one listed before it.
 pub async fn load_all(urls: Vec<String>) {
     let fetching: Vec<js_sys::Promise> = urls
         .iter()
         .cloned()
-        .map(|url| future_to_promise(async move { Ok(files::bytes(&url).await.map_or(JsValue::NULL, |bytes| Uint8Array::from(&bytes[..]).into())) }))
+        .map(|url| future_to_promise(async move { Ok(files::module(&url).await.map_or(JsValue::NULL, |module| module.map_or(JsValue::UNDEFINED, Into::into))) }))
         .collect();
     for (url, fetched) in urls.iter().zip(fetching) {
-        let bytes = JsFuture::from(fetched).await.unwrap_or(JsValue::NULL);
-        if let Err(why) = load(url, bytes).await {
+        let module = JsFuture::from(fetched).await.unwrap_or(JsValue::NULL);
+        if let Err(why) = load(url, module).await {
             problem(format!("The plugin at {url} was left out: {why}."));
         }
     }

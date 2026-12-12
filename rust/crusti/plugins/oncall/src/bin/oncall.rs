@@ -5,7 +5,7 @@
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
-    match crusti_oncall::cli::run(&args, &crusti::model::time_of(now as i64)) {
+    match crusti_oncall::cli::run(&args, &crusti_sdk::model::time_of(now as i64)) {
         Ok(said) => {
             print!("{said}");
             std::process::ExitCode::SUCCESS

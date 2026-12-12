@@ -6,14 +6,10 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-crusti.workspace = true
+crusti-sdk.workspace = true
 crusti-junit.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-leptos.workspace = true
-web-sys.workspace = true
 
 # What `oncall` needs, which is not built for the web.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

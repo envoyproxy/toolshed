@@ -2,7 +2,7 @@
 //! for pages that can only show an image, such as a README.
 
 use crate::Status;
-use crusti::chart::escape;
+use crusti_sdk::chart::escape;
 
 /// The size of the text, in pixels, and the height of the badge.
 const FONT: f64 = 13.6;

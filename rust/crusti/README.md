@@ -99,7 +99,7 @@ Whatever updates the data writes the manifest; crusti does not.
 
 ## Layout
 
-A cargo workspace of seven crates:
+A cargo workspace of eight crates:
 
 | Crate | Path | What it is |
 |---|---|---|
@@ -107,32 +107,36 @@ A cargo workspace of seven crates:
 | `crusti-junit` | `plugins/junit/` | Test results. Built on its own and loaded by the site. This crate is its library. |
 | `crusti-junit-plugin` | `plugins/junit/plugin/` | JUnit as the wasm file the site loads. It only exports the library's plugin. |
 | `crusti-engflow` | `plugins/engflow/` | Marks links to logs on EngFlow. Built on its own and loaded by the site. Does nothing without JUnit. |
-| `crusti-oncall` | `plugins/oncall/` | The on-call rotation and task lists, and the `oncall` command. Built with the site. It reads test results if JUnit is loaded, and uses JUnit's library to read them. |
-| `crusti-sdk` | `sdk/` | What a plugin is built against: the reports and routes (`model`, `route`, `chart`, `forge`), the views (`view`), the slots (`slot`), a plugin's data (`data`), asking other plugins (`ask`) and the ABI (`abi`). It does not depend on the core. |
-| `crusti-site` | `.` | The site: `src/main.rs` starts the core with the plugins, and trunk builds it from `index.html`. |
+| `crusti-oncall` | `plugins/oncall/` | The on-call rotation and task lists, and the `oncall` command. Built on its own and loaded by the site. This crate is its library. It asks JUnit for test results if JUnit is loaded. |
+| `crusti-oncall-plugin` | `plugins/oncall/plugin/` | On-call as the wasm file the site loads. It only exports the library's plugin. |
+| `crusti-sdk` | `sdk/` | What a plugin is built against: the reports and routes (`model`, `route`, `chart`, `forge`), the views (`view`), the slots (`slot`), a plugin's data (`data`), what the core has (`core`), what a plugin keeps in the browser (`store`), asking other plugins (`ask`) and the ABI (`abi`). It does not depend on the core. |
+| `crusti-site` | `.` | The site: `src/main.rs` starts the core, and trunk builds it from `index.html`. |
 
-In a plugin built with the site, the crate root is browser-free and tested natively. Its `app` module is the browser part: it fetches the plugin's data and holds the `Plugin` it registers. `crusti::app::plugin` defines what a plugin is, and `crusti::ask` how plugins ask each other for things: a plugin asks a request by name with JSON arguments, and whichever plugin answers it does. JUnit asks `junit/log-mark` for what to mark a log's link with.
+Every plugin here is built on its own and loaded by the site. A plugin's crate is browser-free and tested natively. Plugins ask each other for things by name, with JSON arguments, through the core (`crusti_sdk::ask`). JUnit asks `junit/log-mark` for what to mark a log's link with, and whichever plugin answers it does. On-call asks JUnit `junit/runs` for the runs it needs of the test results, and knows nothing of where JUnit keeps them.
 
-A plugin does not draw. It returns a `crusti::view::View`, which is plain data naming components the core has (tables, links, charts, folds), and the core renders it. JUnit and EngFlow work this way. For what the components cannot express, a view can name a widget (`Node::Widget`) that the plugin registered and draws itself. On-call's page is built from components, apart from its calendar, which is a widget.
+A plugin does not draw. It returns a `crusti::view::View`, which is plain data naming components the core has (tables, links, charts, folds, a calendar), and the core renders it.
 
 ### Plugins built on their own
 
-A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.2): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit and EngFlow are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`). Trunk runs that after it builds the site.
+A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.3): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow and on-call are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`). Trunk runs that after it builds the site.
 
-Such a plugin can do what JUnit does:
+Such a plugin can:
 
-- **Answer requests.** This is all EngFlow does. A plugin can also ask the other plugins a request, through the core.
-- **Read data.** Its manifest lists the kinds of data it reads and the directory each is in under the site's data. The plugin fetches nothing: it reads what it needs (`crusti_sdk::data`), and the core fetches the file, gives it to the plugin, and asks again whatever read it. The core gives a file again when it changes.
+- **Answer requests.** This is all EngFlow does. A plugin can also ask the other plugins a request named for itself, and ask a plugin it needs or wants a request named for that plugin.
+- **Read data.** Its manifest lists the kinds of data it reads and where each is under the site's data: a directory, or one file. The plugin fetches nothing: it reads what it needs (`crusti_sdk::data`), and the core fetches the file, gives it to the plugin, and asks again whatever read it. The core gives a file again when it changes.
 - **Fill slots on CI's pages.** The core asks for each slot as a request named `crusti/…` (`crusti_sdk::slot`): what to show under a month, a day or a year, a column of the table of commits, and what a search finds.
-- **Have a section of the site.** Its manifest names the section, and the core asks it for each page under `#/<name>/…`.
+- **Have a section of the site.** Its manifest names the section, and the core asks it for each page under `#/<name>/…`. It can show something in the header of every page too (`crusti/header`).
+- **Read what the core has** (`crusti_sdk::core`): the report of a month, the months that have reports, and the time to the minute. Whatever read the time is asked again each minute.
+- **Keep state in the browser** (`crusti_sdk::store`), under the keys its manifest lists. It is given what is kept as data, again when it changes in this tab or another.
+- **Take messages.** Its manifest lists them in `takes`. A link in its view can carry an `Action` named for the plugin, and the core asks the plugin a request of that name when the reader follows the link. Only the core sends a message: no other plugin can.
 
-The core keeps each answer with the data it was worked out from, and asks again only when that data changes or a plugin arrives or stops. A plugin that is loaded cannot yet draw a widget, keep state in the browser, take the messages links carry, or put anything in the header. On-call needs those, so it is still built with the site.
+The core keeps each answer with the data it was worked out from, and asks again only when that data changes or a plugin arrives or stops.
 
-A site loads the plugins its page lists, which are the ones it was built with, and then any its `config.json` adds (`"plugins": [...]`, each a URL or a path from the site's). A plugin that is missing, is built for another ABI, or needs a plugin that is not there is left out. The site works without it and says so in the footer. Each plugin's wasm file is also released on its own, as `crusti-plugin-<name>-<version>.wasm`.
+A site loads the plugins its page lists, which are the ones it was built with, and then any its `config.json` adds (`"plugins": [...]`, each a URL or a path from the site's). A plugin that is missing, is built for another ABI, or needs a plugin that is not there is left out. Plugins start in the order listed, so list a plugin after those it needs or wants: until a plugin it wants has started, it answers without it. The site works without it and says so in the footer. Each plugin's wasm file is also released on its own, as `crusti-plugin-<name>-<version>.wasm`.
 
 ### Messages and state
 
-A view can also be acted on. A link can carry an `Action`: a message with a name and JSON arguments, which the core sends to the plugin's `receive` hook when the reader follows the link. A plugin keeps state in the browser through the core (`crusti::app::store`), not directly: it lists the keys it keeps, reads and writes them through the store, and is sent a message when another tab changes one. A view that reads what is kept is asked for again when it changes. On-call's task lists use both, to note which pull requests' changes have been looked at.
+A view can also be acted on. A link can carry an `Action`: a message with a name and JSON arguments, which the core sends to the plugin when the reader follows the link. A plugin keeps state in the browser through the core, not directly: it lists the keys it keeps, reads and writes them through the store, and is sent a message when another tab changes one. A view that reads what is kept is asked for again when it changes. On-call's task lists use both, to note which pull requests' changes have been looked at.
 
 ## oncall
 
