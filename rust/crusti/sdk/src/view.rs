@@ -30,6 +30,16 @@ pub struct Point {
     pub href: Option<String>,
 }
 
+/// A rate to compare a line chart with. It is drawn as a faint line across the chart, with
+/// its name at the right end. `class` sets its dashes and colour.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mark {
+    pub name: String,
+    pub value: f64,
+    pub class: String,
+}
+
 /// What is shown, in order.
 pub type View = Vec<Node>;
 
@@ -143,6 +153,9 @@ pub struct GridCell {
     /// Where it goes. The link is only made if it is safe (`safe_href`).
     pub href: Option<String>,
     pub rate: Rate,
+    /// What a cell with no text shows by its colour, for its flash: it flashes when this
+    /// changes. Without it, it flashes when its title changes.
+    pub shows: Option<String>,
 }
 
 /// A row of a grid: what it is of, its cells, and its total.
@@ -437,6 +450,9 @@ pub struct Tab {
     /// With a key, the count flashes when it changes. A key starts with the plugin's name
     /// and a `/`.
     pub flash: Option<String>,
+    /// What a day or month in a strip shows by its colour, for its flash: it flashes when this
+    /// changes. Without it, it flashes when its title changes.
+    pub shows: Option<String>,
 }
 
 /// A small link in the header of every page, which says how something is going.
@@ -679,7 +695,8 @@ pub enum Node {
         #[serde(default)]
         most: f64,
     },
-    /// A line chart of rates out of 100, with labels under the points at these indexes.
+    /// A line chart of rates out of 100, with labels under the points at these indexes, and
+    /// the rates it is compared with (`marks`) drawn across it.
     Trend {
         #[serde(default)]
         name: String,
@@ -687,6 +704,8 @@ pub enum Node {
         points: Vec<Point>,
         #[serde(default)]
         labels: Vec<(usize, String)>,
+        #[serde(default)]
+        marks: Vec<Mark>,
     },
     /// A column chart, with labels under the points at these indexes.
     Columns {
@@ -833,15 +852,15 @@ mod tests {
 
     #[test]
     fn the_nodes_ci_pages_use_survive_being_serialized() {
-        let tab = Tab { text: "main".into(), href: "#/2026/main".into(), rate: Some(Rate::Good), flash: Some("x".into()), ..Tab::default() };
-        let cell = GridCell { text: "90.0%".into(), title: "t".into(), href: Some("#/2026-11/main".into()), rate: Rate::Good };
+        let tab = Tab { text: "main".into(), href: "#/2026/main".into(), rate: Some(Rate::Good), flash: Some("x".into()), shows: Some("y".into()), ..Tab::default() };
+        let cell = GridCell { text: "90.0%".into(), title: "t".into(), href: Some("#/2026-11/main".into()), rate: Rate::Good, shows: Some("90.0%".into()) };
         let view: View = vec![
             Node::Tabs(vec![Tab { rate: Some(Rate::All), ..Tab::default() }, tab.clone()]),
             Node::Days(vec![tab.clone()]),
             Node::Months(vec![tab]),
             Node::Rate { text: "75.1%".into(), rate: Rate::Low, flash: Some("headline".into()) },
             Node::Dots(vec![Dot { went: Went::Failed, href: Some("https://example.com/run".into()), title: "a: failure".into() }, Dot { went: Went::None, ..Dot::default() }]),
-            Node::Trend { name: "by day".into(), points: vec![Point { value: Some(50.0), tip: "half".into(), href: None }], labels: vec![(0, "01".into())] },
+            Node::Trend { name: "by day".into(), points: vec![Point { value: Some(50.0), tip: "half".into(), href: None }], labels: vec![(0, "01".into())], marks: vec![Mark { name: "this month 80.0%".into(), value: 80.0, class: "compare-own rate-80".into() }] },
             Node::Grid(Grid { head: vec![("Jan".into(), Some("#/2026-01".into()))], total: "2026".into(), rows: vec![GridRow { name: "main".into(), href: None, cells: vec![cell.clone()], total: cell }], current: Some(0), dots: true, flash: Some("branches".into()) }),
             Node::Link(Link { mark: Some(Marked::Forge), ..Link::default() }),
             Node::Table(Table { rows: vec![vec![Cell::Rate { text: "100%".into(), rate: Rate::Full }]], faded: vec![0], picks: vec![Some(Action { name: "crusti/failed".into(), args: serde_json::json!({ "workflow": "a" }) })], pick_title: Some("pick".into()), picked: Some(0), ..Table::default() }),

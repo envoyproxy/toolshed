@@ -528,8 +528,12 @@ fn grid(grid: Grid) -> AnyView {
     let key = grid.flash.as_ref().map(|key| flash::on_page(key));
     let new = key.as_ref().map(|key| flash::rows(key, grid.rows.iter().map(|row| (row.name.as_str(), 0)))).unwrap_or_default();
     let changed = |row: &str, at: &str, cell: &GridCell| {
-        // A dot has no text, so it flashes when its title changes.
-        let says = if cell.text.trim().is_empty() { &cell.title } else { &cell.text };
+        // A dot has no text, so it flashes when what it shows changes, or else its title.
+        let says = match (cell.text.trim().is_empty(), &cell.shows) {
+            (true, Some(shows)) => shows,
+            (true, None) => &cell.title,
+            (false, _) => &cell.text,
+        };
         key.as_ref().is_some_and(|key| flash::value(&format!("{key} {row} {at}"), says)) || new.contains(row)
     };
     let (current, dots) = (grid.current, grid.dots);
@@ -590,8 +594,10 @@ fn days(days: Vec<Tab>, months: bool) -> AnyView {
         .into_iter()
         .map(|day| {
             let class = classes(&["day", if months { "month" } else { "" }, rated(day.rate.unwrap_or_default()), if day.current { "selected" } else { "" }]);
-            // The day shows how it went only by its colour, so it flashes when its title changes.
-            let changed = day.flash.as_ref().is_some_and(|key| flash::value(&flash::on_page(key), day.title.as_deref().unwrap_or_default()));
+            // The day shows how it went only by its colour, so it flashes when what it shows
+            // changes, or else its title.
+            let says = day.shows.as_deref().or(day.title.as_deref()).unwrap_or_default();
+            let changed = day.flash.as_ref().is_some_and(|key| flash::value(&flash::on_page(key), says));
             // One that goes nowhere is not a link.
             match Some(day.href).filter(|href| !href.is_empty() && safe_href(href)) {
                 Some(href) => view! { <a class=class href=href title=day.title use:flash=changed>{day.text}</a> }.into_any(),
@@ -767,7 +773,7 @@ fn node(node: Node) -> AnyView {
         Node::Fetching(what) => ui::fetching(what),
         Node::Table(of) => table(of),
         Node::Bars { name, points, most } => ui::svg("spark", chart::bars(&name, &safe(points), most)).into_any(),
-        Node::Trend { name, points, labels } => ui::svg("chart", chart::line(&name, &safe(points), &labels)).into_any(),
+        Node::Trend { name, points, labels, marks } => ui::svg("chart", chart::line(&name, &safe(points), &labels, &marks)).into_any(),
         Node::Columns { name, points, labels } => ui::svg("chart", chart::columns(&name, &safe(points), &labels)).into_any(),
         Node::Fold(of) => fold(of),
         Node::Steps { title, before, after } => {
