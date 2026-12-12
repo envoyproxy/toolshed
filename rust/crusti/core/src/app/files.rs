@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::JsValue;
 use wasm_bindgen::closure::Closure;
 
 /// What says where the data is, beside the site, if whoever serves it says.
@@ -64,6 +65,14 @@ pub async fn text(url: &str) -> Option<String> {
 /// be fetched, and an error if it could not be compiled. The fetch is given up after
 /// `BYTES_MS`, so that one that never answers does not hold up whatever waits for it.
 pub async fn module(url: &str) -> Option<Result<js_sys::WebAssembly::Module, ()>> {
+    // Use the module the page compiled while loading, if it did and that worked.
+    let had = match preloaded(Some("modules"), url) {
+        Some(compiling) => wasm_bindgen_futures::JsFuture::from(compiling).await.ok().and_then(|module| module.dyn_into().ok()),
+        None => None,
+    };
+    if let Some(module) = had {
+        return Some(Ok(module));
+    }
     let stop = web_sys::AbortController::new().ok()?;
     // Kept until the fetch is over, and then dropped with its timer.
     let give_up = Closure::<dyn FnMut()>::new({
@@ -72,12 +81,14 @@ pub async fn module(url: &str) -> Option<Result<js_sys::WebAssembly::Module, ()>
     });
     let window = web_sys::window()?;
     let timer = window.set_timeout_with_callback_and_timeout_and_arguments_0(give_up.as_ref().unchecked_ref(), BYTES_MS).ok()?;
-    let module = match request(url).abort_signal(Some(&stop.signal())).send().await {
+    // A plugin's file is named for its contents, so the browser's cached copy is used
+    // without checking it again.
+    let module = match gloo_net::http::Request::get(url).abort_signal(Some(&stop.signal())).send().await {
         Ok(response) if response.ok() => {
             let wasm = response.headers().get("content-type").is_some_and(|kind| kind.split(';').next().is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/wasm")));
             let compiling = if wasm {
                 let response: web_sys::Response = response.into();
-                Some(js_sys::WebAssembly::compile_streaming(&js_sys::Promise::resolve(&wasm_bindgen::JsValue::from(response))))
+                Some(js_sys::WebAssembly::compile_streaming(&js_sys::Promise::resolve(&JsValue::from(response))))
             } else {
                 // Something that serves it as anything else has it compiled once it is all here.
                 response.binary().await.ok().map(|bytes| js_sys::WebAssembly::compile(&js_sys::Uint8Array::from(&bytes[..])))
@@ -109,8 +120,37 @@ fn request(url: &str) -> gloo_net::http::RequestBuilder {
     gloo_net::http::Request::get(url).cache(web_sys::RequestCache::NoCache)
 }
 
+/// Takes something the page started fetching while it loaded (the script in `index.html`).
+/// `group` is `modules` or `data`, and `key` is the URL. Without a group, `key` names a
+/// single entry. An entry can be taken once, because a response can be read once. Entries
+/// older than `PRELOADED_MS` are dropped, because the data may have changed since.
+fn preloaded(group: Option<&str>, key: &str) -> Option<js_sys::Promise> {
+    use js_sys::Reflect;
+    let all = Reflect::get(&web_sys::window()?.into(), &"crustiPreloaded".into()).ok().filter(JsValue::is_object)?;
+    let at = Reflect::get(&all, &"at".into()).ok().and_then(|at| at.as_f64())?;
+    let of = match group {
+        Some(group) => Reflect::get(&all, &group.into()).ok().filter(JsValue::is_object)?,
+        None => all,
+    };
+    let found = Reflect::get(&of, &key.into()).ok()?.dyn_into::<js_sys::Promise>().ok()?;
+    let _ = Reflect::delete_property(of.unchecked_ref::<js_sys::Object>(), &key.into());
+    (js_sys::Date::now() - at < PRELOADED_MS).then_some(found)
+}
+
+/// How long a preloaded entry stays usable, in milliseconds.
+const PRELOADED_MS: f64 = 30_000.0;
+
 async fn get(url: String) -> Got {
-    match request(&url).send().await {
+    // Use the response the page fetched while loading, if there is one. Otherwise fetch.
+    let had = match preloaded(Some("data"), &url) {
+        Some(fetching) => wasm_bindgen_futures::JsFuture::from(fetching).await.ok().and_then(|response| response.dyn_into::<web_sys::Response>().ok()),
+        None => None,
+    };
+    let response = match had {
+        Some(response) => Ok(gloo_net::http::Response::from(response)),
+        None => request(&url).send().await,
+    };
+    match response {
         Err(_) => Got::Failed,
         // The bucket says that there is none either way, as it is not listed to everyone.
         Ok(response) if matches!(response.status(), 403 | 404) => Got::Missing,
@@ -130,20 +170,31 @@ pub fn data(path: &str) -> String {
 /// plugin list, if there is one.
 pub async fn configure() -> Option<Vec<String>> {
     let warn = |problem: &str| web_sys::console::warn_1(&format!("config.json: {problem}").into());
-    let config = match request(CONFIG).send().await {
-        // No `config.json` is normal. The bucket answers 403 or 404 for a missing file.
-        Ok(response) if matches!(response.status(), 403 | 404) => None,
-        Ok(response) if response.ok() => {
-            let config = response.text().await.ok().and_then(|text| Config::parse(&text));
-            if config.is_none() {
-                warn("it is not a JSON object, so the defaults are used");
+    let parsed = |text: Option<String>| {
+        let config = text.and_then(|text| Config::parse(&text));
+        if config.is_none() {
+            warn("it is not a JSON object, so the defaults are used");
+        }
+        config
+    };
+    // Use the configuration the page fetched while loading. It is the text, or null if
+    // there is no `config.json`. If that fetch failed, the file is fetched again here.
+    let had = match preloaded(None, "config") {
+        Some(fetching) => wasm_bindgen_futures::JsFuture::from(fetching).await.ok(),
+        None => None,
+    };
+    let config = match had {
+        Some(text) if text.is_null() => None,
+        Some(text) => parsed(text.as_string()),
+        None => match request(CONFIG).send().await {
+            // No `config.json` is normal. The bucket answers 403 or 404 for a missing file.
+            Ok(response) if matches!(response.status(), 403 | 404) => None,
+            Ok(response) if response.ok() => parsed(response.text().await.ok()),
+            _ => {
+                warn("it could not be fetched, so the defaults are used");
+                None
             }
-            config
-        }
-        _ => {
-            warn("it could not be fetched, so the defaults are used");
-            None
-        }
+        },
     };
     let location = window().location();
     let (host, path) = (location.host().unwrap_or_default(), location.pathname().unwrap_or_default());

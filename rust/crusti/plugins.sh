@@ -2,7 +2,10 @@
 
 # Builds the plugins that are built on their own, and puts each in a directory as
 # plugin-<name>-<hash>.wasm, where <hash> is of its contents. If the site's page is in the
-# directory, the page is told to load them. Trunk runs this after it builds the site.
+# directory, the script writes two lists into it from the plugins' manifests: the plugins to
+# load, ordered so each comes after the plugins it needs or wants, and the plugin data to
+# fetch while the page loads. `assemble.js` reads the manifests, and needs node.
+# Trunk runs this after it builds the site.
 #
 # A plugin's file is named for its contents, as the site's own files are, so that a page
 # never loads a plugin from another build of the site.
@@ -10,8 +13,7 @@
 set -euo pipefail
 
 OUT="${1:?Usage: plugins.sh <directory>}"
-# Each plugin, and the package that builds it if that is not crusti-<plugin>. They are loaded
-# in this order.
+# Each plugin, and the package that builds it if that is not crusti-<plugin>.
 PLUGINS=(junit engflow oncall)
 package() {
     case "$1" in
@@ -48,13 +50,19 @@ for plugin in "${PLUGINS[@]}"; do
     built+=("plugin-${plugin}-${hash}.wasm")
 done
 
+# The load order and the data to preload, from the manifests.
+assembled=$(node "$(pwd)/assemble.js" "${built[@]/#/${OUT}/}")
+ordered=$(sed -n 1p <<< "$assembled")
+preload=$(sed -n 2p <<< "$assembled")
+
 # Whatever the page listed before is replaced, so this can be run again on the same directory.
 PAGE="${OUT}/index.html"
 if [[ -f "$PAGE" ]]; then
-    sed "s|<meta name=\"crusti-plugins\" content=\"[^\"]*\">|<meta name=\"crusti-plugins\" content=\"${built[*]}\">|" "$PAGE" > "${PAGE}.new"
-    if ! grep -q "name=\"crusti-plugins\" content=\"${built[*]}\"" "${PAGE}.new"; then
+    sed -e "s|<meta name=\"crusti-plugins\" content=\"[^\"]*\">|<meta name=\"crusti-plugins\" content=\"${ordered}\">|" \
+        -e "s|<meta name=\"crusti-preload-plugins\" content=\"[^\"]*\">|<meta name=\"crusti-preload-plugins\" content=\"${preload}\">|" "$PAGE" > "${PAGE}.new"
+    if ! grep -q "name=\"crusti-plugins\" content=\"${ordered}\"" "${PAGE}.new" || ! grep -q "name=\"crusti-preload-plugins\" content=\"${preload}\"" "${PAGE}.new"; then
         rm -f "${PAGE}.new"
-        echo "plugins.sh: ${PAGE} has nowhere to list the plugins" >&2
+        echo "plugins.sh: ${PAGE} has nowhere to list the plugins, or what to fetch for them" >&2
         exit 1
     fi
     mv "${PAGE}.new" "$PAGE"

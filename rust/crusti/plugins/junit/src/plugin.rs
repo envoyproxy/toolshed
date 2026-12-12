@@ -31,6 +31,8 @@ pub static PLUGIN: Plugin = Plugin {
         (super::RUNS, |args| answered(args, runs)),
     ],
     data: &[(super::TESTS.0, super::FILES.at)],
+    // Most pages, and on-call's header, name the tests that failed lately.
+    preload: &[super::TESTS.0],
     section: Some((CLAIM.name, CLAIM.rest)),
     column: Some(("Tests", "tests")),
     ..Plugin::named(NAME)
@@ -164,6 +166,7 @@ mod tests {
         assert_eq!(manifest.name, "junit");
         assert_eq!(manifest.answers, [slot::PERIOD, slot::YEAR, slot::CELL, slot::SHOWN, slot::SEARCH, slot::PAGE, slot::CRUMBS, "junit/runs"]);
         assert_eq!(manifest.data.iter().map(|data| (data.kind.as_str(), data.at.as_str())).collect::<Vec<_>>(), [("junit/tests", "junit/months/")]);
+        assert_eq!(manifest.preload, ["junit/tests"]);
         assert_eq!(manifest.section.map(|section| (section.name, section.rest)), Some(("test".to_string(), true)));
         assert_eq!(manifest.column.map(|column| column.title), Some("Tests".to_string()));
     }
