@@ -137,7 +137,7 @@ tasks:
 oncalled:
   route: '2026'
   has: '<a class="badge rate-none" href="#/oncall"[^>]*><span class="state[a-z ]*"[^>]*>on-call</span>'
-# A branch which has no badges, whose search is still at the right.
+# A branch which has no badges, whose tools are still at the right.
 legacy:
   route: '2026/release/v1.36'
-  has: '<div class="badges"></div>'
+  has: '</nav><div class="badges"></div><div class="tools">'
