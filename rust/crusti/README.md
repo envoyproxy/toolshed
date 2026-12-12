@@ -79,7 +79,8 @@ arrive) and the data every page needs. The core uses each result once, and fetch
 if one is missing, failed or more than 30 seconds old. A plugin gets 30 seconds in all.
 
 The data to preload is listed in the page. `<meta name="crusti-preload">` has the core's: the
-manifest, the badges and this month's report, plus the year's other months on the home page.
+manifest, the badges, this month's report and this year's index, plus the year's other months
+on the home page if the year has no index.
 `<meta name="crusti-preload-plugins">` has the plugins'. `plugins.sh` writes it from each
 plugin's manifest, where `preload` lists the kinds of data every page needs (`<kind>`, or
 `<kind>@last` for last month's file). Files of other months are fetched only if the
@@ -132,6 +133,7 @@ A field with a bad value is ignored, and the site logs a warning in the browser 
 Under the data:
 
 - `stats/month/<YYYY-MM>.json`: the report of a month.
+- `stats/year/<YYYY>.json`: the index of a year, if there is one (see below).
 - `junit/months/<YYYY-MM>.json`: the test results of a month.
 - `stats/badge/<branch>/<name>.json`: the badges of a branch.
 - `<short sha>/`: what is kept of a commit.
@@ -158,6 +160,40 @@ site's own origin, or its server sends `Access-Control-Expose-Headers: ETag`.
 Without a manifest, a page does not look again.
 
 Whatever updates the data writes the manifest; crusti does not.
+
+### The index of a year
+
+The reports of a year are megabytes, and the pages of a year draw a few hundred numbers from
+them. The index of a year has only what those pages read of each month
+(`sdk/src/model/year.rs`): for each branch, how many commits CI ran on and how many were not
+green, over the month and on each day, how the runs of each workflow concluded on each day, and
+the jobs of each failed run, by the day of its commit. It also has the MD5 of each month's
+report it was made from, in base64, and its `version`, which is 1. A page reads an index of
+another version as if there were none.
+
+A page of a year, and the year's line on the chart of a month, read the index, and fetch no
+reports of months. A month is read from the index only if the manifest lists the same hash for
+its report as the index does. Without a manifest, the index is taken to be up to date. The
+report of a month that the index is out of date for, or does not have, is read in full: from
+what the page already has, or else fetched, as is any month's if there is no index or it cannot
+be read. While the index itself is being fetched again after it changed, the months in it that
+the page has no report of are read from it as they are, so that a page left open does not fetch
+a month's report in full on each update. A month page draws its year's line only from the
+index, or from reports it already has: it does not fetch the year's reports for it.
+
+`yearindex` writes the index of each year there are reports of, beside them:
+
+```sh
+cargo build --release --locked -p crusti-sdk --bin yearindex
+target/release/yearindex "$DATA"    # reads $DATA/stats/month/, writes $DATA/stats/year/
+```
+
+Run it each time the reports are written, before the manifest is, so that the manifest lists
+the indexes as well. The same reports give the same index, byte for byte. A report it cannot
+read is left out with a warning, and the page fetches that month's report instead. The index of
+a year with no reports left is removed. The page uses the index for a month only when the
+manifest's hash of that month's report is the base64 MD5 of its bytes. It is released with the
+other bins.
 
 ## Layout
 
@@ -260,10 +296,11 @@ oncall badge --rotation <rotation.yaml> --tasks <tasks.json> --reports <director
 
 ```sh
 cargo test --locked
-cargo build --release --locked --bin oncall
+cargo build --release --locked --bin oncall --bin yearindex
 ./build.sh "$SITE/ci"                           # add --for-release for the release build
 ./reports.sh <bucket> "$SITE"                   # the reports in a public GCS bucket, beside the site
 ./example.sh "$SITE" target/release/oncall      # an example rotation and tasks, if there are none
+target/release/yearindex "$SITE"                # the indexes of the years, beside the reports
 python3 -m http.server -d "$SITE" 8000          # then http://localhost:8000/ci/index.html
 ./look.sh "$SITE" "$PAGES" pages.yaml           # screenshot and check each page in pages.yaml
 ```

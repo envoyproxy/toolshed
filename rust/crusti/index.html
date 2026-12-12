@@ -10,9 +10,10 @@
   <!-- Data to fetch while the page loads, as paths under the site's data. The first list is
        the core's. `plugins.sh` fills in the second from the plugins' manifests. `{month}`
        is this month and `{last}` is last month. `{months}` is this month, or every month of
-       this year on the home page. The badges are those of `main`: a page of another branch
-       does not use them, and the site fetches its own. -->
-  <meta name="crusti-preload" content="manifest.json stats/badge/main/status.json stats/badge/main/week.json stats/badge/main/month.json stats/month/{months}.json">
+       this year on the home page, unless the year has an index. `{year}` is this year. The
+       badges are those of `main`: a page of another branch does not use them, and the site
+       fetches its own. -->
+  <meta name="crusti-preload" content="manifest.json stats/badge/main/status.json stats/badge/main/week.json stats/badge/main/month.json stats/month/{months}.json stats/year/{year}.json">
   <meta name="crusti-preload-plugins" content="">
   <!-- Starts fetching the configuration, the plugins and that data right away, instead of
        waiting for the site's own wasm to download and start. The site uses each result if
@@ -65,12 +66,15 @@
         };
         // Files that are always there, and this month's, are fetched right away. Files of
         // other months are fetched only if the manifest lists them.
-        var later = [];
+        // The other months of the year are not needed if the year has an index (`stats/year/`).
+        var later = [], ofYear = [], index = "stats/year/" + month.slice(0, 4) + ".json";
         listed("crusti-preload").concat(shipped ? listed("crusti-preload-plugins") : []).forEach(function (path) {
           if (path.indexOf("{last}") >= 0) return later.push(path.replace("{last}", last));
+          if (path.indexOf("{year}") >= 0) return later.push(path.replace("{year}", month.slice(0, 4)));
           get(path.replace("{months}", month).replace("{month}", month));
-          if (path.indexOf("{months}") >= 0) others.forEach(function (of) { later.push(path.replace("{months}", of)); });
+          if (path.indexOf("{months}") >= 0) others.forEach(function (of) { ofYear.push(path.replace("{months}", of)); });
         });
+        later = later.concat(ofYear);
         if (!later.length) return;
         // The site reads the manifest's response itself, so this reads a copy.
         get("manifest.json").then(function (got) { return got.ok ? got.clone().json() : null; }).then(function (manifest) {
@@ -78,7 +82,8 @@
           // Once the site has started it fetches what it needs itself.
           if (all.started) return;
           // These are fetched at low priority, so they do not slow the site's own wasm.
-          later.forEach(function (path) { if (Object.prototype.hasOwnProperty.call(files, path)) get(path, "low"); });
+          var has = function (path) { return Object.prototype.hasOwnProperty.call(files, path); };
+          later.forEach(function (path) { if (has(path) && !(has(index) && ofYear.indexOf(path) >= 0)) get(path, "low"); });
         }).catch(function () {});
       };
       all.config.then(start, function () { start(null); });

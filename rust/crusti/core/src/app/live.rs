@@ -38,6 +38,9 @@ thread_local! {
     static KEEPING_UP: Cell<bool> = const { Cell::new(true) };
     /// Whether it is being looked at.
     static LOOKING: Cell<bool> = const { Cell::new(false) };
+    /// Told when the manifest is first read and each time it changes, for those that read it
+    /// with `last_tracked`.
+    static SEEN: ArcTrigger = ArcTrigger::new();
 }
 
 /// Starts keeping up, once which months there are reports of is found, so that it is kept up with
@@ -85,6 +88,13 @@ pub(super) fn last<T>(read: impl FnOnce(&Manifest) -> T) -> Option<T> {
     LAST.with_borrow(|last| last.as_ref().map(read))
 }
 
+/// Reads the manifest as `last` does, and has whatever reads it worked out again when the
+/// manifest is first read or changes.
+pub(super) fn last_tracked<T>(read: impl FnOnce(&Manifest) -> T) -> Option<T> {
+    SEEN.with(|seen| seen.track());
+    last(read)
+}
+
 async fn look(tell: Tell) {
     let Some(_looking) = Looking::start() else { return };
     tell(Told::Looking);
@@ -104,7 +114,11 @@ async fn look(tell: Tell) {
         tell(Told::Looked);
         return wait(tell);
     };
-    match LAST.replace(Some(manifest.clone())) {
+    let before = LAST.replace(Some(manifest.clone()));
+    if before.as_ref() != Some(&manifest) {
+        SEEN.with(|seen| seen.notify());
+    }
+    match before {
         Some(before) if before != manifest => {
             flash::went_live();
             tell(Told::Listed(files::whats(manifest.listed_since(&before))));

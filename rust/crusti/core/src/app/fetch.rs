@@ -7,7 +7,7 @@
 
 use super::source::{Got, Source, Told};
 use super::{files, flash, this_year, today};
-use crate::model::{self, Badge, Kind, Report, What};
+use crate::model::{self, Badge, Kind, Report, What, YearIndex};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::de::DeserializeOwned;
@@ -107,6 +107,9 @@ impl<T> Of<T> {
 pub const MONTHS: Of<Report> = Of::new(model::MONTHS).listed(model::is_month);
 /// The badges of branches.
 pub const BADGES: Of<Badge> = Of::new(model::BADGES);
+/// The indexes of years. They are not listed, which would be a request more before a page is
+/// drawn: a year without one is missing as the manifest does not list it, or when it is fetched.
+pub const YEARS: Of<YearIndex> = Of::new(model::YEARS);
 /// What the bucket lists of commits, by the short sha each is kept under.
 const ARTIFACTS: Of<Listing> = Of::new(files::ARTIFACTS);
 
@@ -267,6 +270,7 @@ impl Stores {
     pub fn provide() -> Stores {
         register(MONTHS, files::source());
         register(BADGES, files::source());
+        register(YEARS, files::source());
         register(ARTIFACTS, files::bucket());
         let stores = Stores {
             unrefreshed: RwSignal::new(BTreeSet::new()),
@@ -688,6 +692,72 @@ pub fn reports(months: &[String]) -> Option<Reports> {
         problems: fetched.iter().filter(|(_, f)| f.is_problem()).map(|(m, _)| m.clone()).collect(),
         months: fetched.into_iter().map(|(m, f)| (m, f.loaded().cloned())).collect(),
     })
+}
+
+/// The index of a year, which is fetched if it has not been. It is missing, without asking for
+/// it, if there is a manifest and it does not list it, so that a page of a year on a site with no
+/// index fetches the months' reports at once.
+pub fn year_index(year: i32) -> Fetched<YearIndex> {
+    let key = year.to_string();
+    if super::live::last_tracked(|manifest| !manifest.files.contains_key(&model::YEARS_AT.path(&key))) == Some(true) {
+        return Fetched::Missing;
+    }
+    fetched(YEARS, &key)
+}
+
+/// The index of a year, if it is fetched already and can be read as one. This fetches it if it
+/// has not been, and waits for nothing.
+pub fn year_index_had(year: i32) -> Option<Arc<YearIndex>> {
+    year_index(year).loaded().filter(|index| index.is_of(year)).cloned()
+}
+
+/// A month as the index of its year has it, if the index is up to date for it: the manifest
+/// lists the same hash for the month's report as the index has, or there is no manifest yet.
+/// Whatever reads this is worked out again when the manifest arrives or changes, so that a month
+/// the index is out of date for is then read in full.
+pub fn indexed(index: &YearIndex, month: &str) -> Option<Arc<Report>> {
+    let listed = super::live::last_tracked(|manifest| manifest.files.get(&model::MONTHS_AT.path(month)).cloned()).flatten();
+    index.month(month, listed.as_deref()).cloned()
+}
+
+/// A month as the index of its year has it, up to date or not, only while the index changed and
+/// is being fetched again: what changed in the month is then on its way in the index, so that a
+/// page left open does not fetch the month's whole report on each update. Not once fetching it
+/// again failed, as what it has may then stay out of date.
+pub fn indexed_reloading(index: &YearIndex, month: &str) -> Option<Arc<Report>> {
+    let what = model::YEARS.of(&index.year.to_string());
+    let failed = use_context::<Stores>().is_some_and(|stores| stores.unrefreshed.with(|unrefreshed| unrefreshed.contains(&what)));
+    let fetching = STALE.with_borrow(|stale| stale.get(&what).is_some_and(|this| this.fetching));
+    (fetching && !failed).then(|| index.month(month, None).cloned()).flatten()
+}
+
+/// The reports of the months of a year, once they are had. Each is from the year's index if it
+/// is up to date for it, so that a page of a year fetches one small file, or else its full report
+/// if that is had already, or else from the index while that is being fetched again. Any other
+/// month's report is fetched, and without an index, all of them are, one by one.
+pub fn year_reports(year: i32, months: &[String]) -> Option<Reports> {
+    let index = match year_index(year) {
+        Fetched::Loading => return None,
+        Fetched::Loaded(index) if index.is_of(year) => index,
+        _ => return reports(months),
+    };
+    let mut had = Vec::new();
+    let mut fetching = Vec::new();
+    for month in months {
+        // A month there is no report of is missing, as `reports` has it, whatever is still had.
+        let report = has_report(month)
+            .then(|| indexed(&index, month).or_else(|| report_had(month)).or_else(|| indexed_reloading(&index, month)))
+            .flatten();
+        match report {
+            Some(report) => had.push((month.clone(), Some(report))),
+            None => fetching.push(month.clone()),
+        }
+    }
+    let fetched = reports(&fetching)?;
+    let mut all = Reports { months: had, problems: fetched.problems };
+    all.months.extend(fetched.months);
+    all.months.sort_by_key(|(month, _)| months.iter().position(|m| m == month));
+    Some(all)
 }
 
 /// A badge of a branch, `status`, `week` or `month`.
