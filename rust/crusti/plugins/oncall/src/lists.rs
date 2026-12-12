@@ -3,7 +3,7 @@
 //! green lately, from the reports.
 
 use super::{Ci, Decision, Deploy, Issue, Known, Pull, Tasks, Viewed, is_branch, viewed_key};
-use crusti_sdk::model::{Commit, Report, age_since, failure_of, is_failed, job_label, job_labels, seconds_of};
+use crusti_sdk::model::{Commit, Report, age_since, day_number, failure_of, is_failed, job_label, job_labels, seconds_of};
 use crusti_junit::{TestFailure, TestRun, failed_count, runs_of_commit};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,12 +17,24 @@ pub const OVERDUE_HOURS: i64 = 24;
 /// overdue, in hours: as it is stalled already, it is to be seen to, but not at once.
 pub const STALLED_OVERDUE_HOURS: i64 = 4 * 24;
 
+/// How long a run may wait for approval before it is overdue, in hours. Whoever is on-call has
+/// to check its code first, and that can take some days.
+pub const APPROVAL_OVERDUE_HOURS: i64 = 4 * 24;
+
+/// How many of the listed commits of the default branch may have a failed workflow before the
+/// list is red. Above this the list is red even if nothing failed in the latest runs and every
+/// failure was run again to a pass, because that much flakiness needs looking at.
+pub const FAILED_COMMITS: usize = 3;
+
 /// What the list of what is failing on the default branch is called in the URL.
 pub const FAILING: &str = "failing";
 
 /// What the list of what is failing says, as its chip is: red if a job failed in the latest two
-/// runs of its workflow, and else orange.
+/// runs of its workflow, or more than `FAILED_COMMITS` commits failed, and else orange.
 pub const FAILING_LATEST: &str = "Failing on the latest runs";
+pub const FAILED_OFTEN: &str = "Failed on more than 3 commits";
+// What `FAILED_OFTEN` says has to be `FAILED_COMMITS`.
+const _: () = assert!(FAILED_COMMITS == 3);
 pub const FAILED_EARLIER: &str = "Failed, but not on the latest runs";
 pub const CANCELLED_UNPASSED: &str = "Cancelled, and not run again to a pass";
 pub const UNSTARTED: &str = "Didn't start, and not run again";
@@ -81,21 +93,34 @@ impl Status {
     }
 }
 
-/// How on-call is going, as the header says: as the worst of the lists of what is waiting, and
-/// of what is failing on the default branch only if it is red, as what failed only once may be
-/// flaky, and is not what is to be done first.
-pub fn overall(lists: &[List]) -> Status {
+/// Whether `now` (`YYYY-MM-DD…`, UTC) is on a Saturday or a Sunday.
+pub fn weekend(now: &str) -> bool {
+    // 1970-01-01 was a Thursday, so a day number of 2 or 3 after a multiple of 7 is a
+    // Saturday or a Sunday.
+    now.get(..10).and_then(day_number).is_some_and(|day| matches!(day.rem_euclid(7), 2 | 3))
+}
+
+/// How on-call is going, as of `now`, as the header says: the worst of the lists of what is
+/// waiting. What is failing on the default branch counts only if that list is red. A few
+/// failures that happened once may be flaky, and are not what to do first. At a weekend (UTC)
+/// what is waiting can wait, so a list that is red because something waited too long makes
+/// on-call amber at most. A list that is red because what is in it is not known (the lists
+/// could not be had, are out of date, or GitHub did not return all of one) still makes it
+/// red, as does failing on the default branch. Each list keeps its own colour.
+pub fn overall(lists: &[List], now: &str) -> Status {
     let counted = |list: &&List| list.key != FAILING || list.status == Status::Overdue;
-    lists.iter().filter(counted).map(|list| list.status).max().unwrap_or(Status::Clear)
+    let weekend = weekend(now);
+    let status = |list: &List| if weekend && list.waited_too_long() { list.status.min(Status::Soon) } else { list.status };
+    lists.iter().filter(counted).map(status).max().unwrap_or(Status::Clear)
 }
 
 /// How on-call is going, as the header says, as `overall` has it, of what is failing only if all
 /// it is of is known, `failing`: if it is not, it is not known to be failing, so it is no part of
 /// it, and it is as the rest are. What is waiting is as its lists say, whether they were had or
 /// not, as the page says the same.
-pub fn oncall_status(lists: &[List], failing: Known) -> Status {
+pub fn oncall_status(lists: &[List], failing: Known, now: &str) -> Status {
     let known = |list: &&List| list.key != FAILING || failing.may_be_clear();
-    overall(&lists.iter().filter(known).cloned().collect::<Vec<_>>())
+    overall(&lists.iter().filter(known).cloned().collect::<Vec<_>>(), now)
 }
 
 /// A title, or what it is if it has none, as one made plain may be left with nothing, so that
@@ -207,7 +232,7 @@ impl CiSaid {
 /// How long something has waited, as its age is shaded, in the shades of the chips, so that the
 /// two say the same: as a list which can wait, until it is overdue, and as one which cannot,
 /// after, and more so, in steps of two days, so that each is told from the next. The step is
-/// that of `td.waited-<step>`.
+/// that of `td.step-<step>`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Waited {
     pub overdue: bool,
@@ -232,11 +257,6 @@ impl Waited {
             _ => format!("Waiting {} days or more", days(ends[ends.len() - 1])),
         };
         Some(Waited { overdue: seconds >= overdue_hours * 3_600, step, why })
-    }
-
-    /// The class of its shade.
-    pub fn class(&self) -> String {
-        format!("waited-{}", self.step)
     }
 }
 
@@ -349,6 +369,10 @@ pub struct List {
     /// That what is in it is not known, as what it is of could not be had: it is not counted,
     /// and why is said in place of it.
     pub unknown: bool,
+    /// That it may be missing some of what is waiting: the task lists are out of date, or
+    /// GitHub did not return all of this one. Its colour stands for more than how long its
+    /// items waited, so it is not made amber at a weekend.
+    pub unsure: bool,
 }
 
 /// Which of the columns of a list any of it has anything in, which are those that are shown.
@@ -408,8 +432,9 @@ impl List {
     /// tests failed in it, or it failed in two runs of its workflow in a row, whenever that was,
     /// as `repeated` finds them, and orange if it failed once, otherwise than of its tests:
     /// `runs` are the test results there are, or `None` if there are none to be had, in
-    /// which case a job which failed once is not said to have had no failed tests. The list is red only if a
-    /// job failed in the latest two runs of its workflow, whatever else is in it, and else
+    /// which case a job which failed once is not said to have had no failed tests. The list is
+    /// red if a job failed in the latest two runs of its workflow, whatever else is in it, or
+    /// if more than `FAILED_COMMITS` of its commits had a failed workflow, and else
     /// orange if anything failed, or was cancelled and not run again on its commit to a pass, as
     /// it has not passed either, or, as of `now`, is still queued so long after it was queued that
     /// it did not start. What is
@@ -431,10 +456,13 @@ impl List {
             }
         }
         let unsure = known.said().filter(|_| !known.may_be_clear());
+        let failed_workflow = |(_, commit): &&(&Report, &Commit)| commit.not_green_workflows().iter().any(|(_, worst, _)| *worst == "failure");
+        let failed_commits = commits.iter().filter(failed_workflow).count();
         let (status, why) = match unsure {
             Some(said) => (Status::Soon, said),
             None if known.may_be_clear() && repeats.iter().any(|repeat| repeat.latest) => (Status::Overdue, FAILING_LATEST),
-            None if commits.iter().any(|(_, commit)| commit.not_green_workflows().iter().any(|(_, worst, _)| *worst == "failure")) => (Status::Soon, FAILED_EARLIER),
+            None if known.may_be_clear() && failed_commits > FAILED_COMMITS => (Status::Overdue, FAILED_OFTEN),
+            None if failed_commits > 0 => (Status::Soon, FAILED_EARLIER),
             None if commits.iter().any(|(_, commit)| commit.not_green_workflows().iter().any(|(_, worst, passed)| *worst == "cancelled" && !passed)) => {
                 (Status::Soon, CANCELLED_UNPASSED)
             }
@@ -556,6 +584,7 @@ impl List {
             status,
             why,
             unknown: false,
+            unsure: false,
         }
     }
 }
@@ -845,7 +874,7 @@ fn named(tests: &[&FailedTest], of_commits: &BTreeMap<&str, usize>, by_job: bool
 /// which is empty is shown as clear, and why is said of it.
 pub fn as_known(lists: Vec<List>, known: Known) -> Vec<List> {
     let Some(said) = known.said().filter(|_| !known.may_be_clear()) else { return lists };
-    let unclear = |list: List| if list.status == Status::Clear { List { status: Status::Overdue, why: said, ..list } } else { list };
+    let unclear = |list: List| if list.status == Status::Clear { List { status: Status::Overdue, why: said, unsure: true, ..list } } else { List { unsure: true, ..list } };
     lists.into_iter().map(unclear).collect()
 }
 
@@ -875,8 +904,27 @@ fn waiting(items: &[Item], now: &str, (overdue, soon): (&'static str, &'static s
 }
 
 /// What a list says of itself, if it is overdue, and if it is not yet.
-const WAITED_A_DAY: (&str, &str) = ("Something has waited more than a day", "Nothing has waited a day yet");
+const WAITED_A_DAY: (&str, &str) = ("Something has waited a day or more", "Nothing has waited a day yet");
 const STALLED_DAYS: (&str, &str) = ("Something has been stalled 4 days or more", "Nothing has been stalled 4 days yet");
+const WAITED_DAYS: (&str, &str) = ("Something has waited 4 days or more", "Nothing has waited 4 days yet");
+
+impl List {
+    /// Whether the list is red only because something in it has waited too long, and not
+    /// because what is in it is not known.
+    fn waited_too_long(&self) -> bool {
+        self.status == Status::Overdue && !self.unknown && !self.unsure && [WAITED_A_DAY.0, STALLED_DAYS.0, WAITED_DAYS.0].contains(&self.why)
+    }
+}
+// What the texts say is in days, so the hours they are about have to be that many.
+const _: () = assert!(OVERDUE_HOURS == 24 && STALLED_OVERDUE_HOURS == 4 * 24 && APPROVAL_OVERDUE_HOURS == 4 * 24);
+
+/// How long the things in a list may wait before the list is overdue, in hours, and what the
+/// list says when they have and when they have not. The two go together, so that a list never
+/// says a time other than the one it goes by.
+type Overdue = (i64, (&'static str, &'static str));
+const A_DAY: Overdue = (OVERDUE_HOURS, WAITED_A_DAY);
+const STALLED: Overdue = (STALLED_OVERDUE_HOURS, STALLED_DAYS);
+const APPROVAL: Overdue = (APPROVAL_OVERDUE_HOURS, WAITED_DAYS);
 
 impl Tasks {
     /// The lists there would be, if what is in them were known, as it is not, for why, `said`:
@@ -888,7 +936,7 @@ impl Tasks {
 
     /// What there is to do, in lists of each, as of `now`.
     pub fn lists(&self, now: &str) -> Vec<List> {
-        let pull = |pull: &Pull, overdue_hours: Option<i64>| Item {
+        let pull = |pull: &Pull| Item {
             href: self.href(&format!("pull/{}", pull.number)),
             number: Some(pull.number),
             title: titled(&pull.title, format!("#{}", pull.number)),
@@ -898,7 +946,6 @@ impl Tasks {
             review: ReviewSaid::of(pull),
             ci: CiSaid::of(pull),
             since: pull.updated.clone(),
-            overdue_hours,
             ..Item::default()
         };
         let issue = |issue: &Issue| Item {
@@ -930,13 +977,19 @@ impl Tasks {
             ..Item::default()
         };
         // Of what GitHub did not give all of, none is clear, as it may not be, which is said.
-        let list = |key, (short, name, about, heed): (&str, &str, &str, Option<&'static str>), (each, notes), since, items: Vec<Item>| {
-            let said = if key == "stalled" { STALLED_DAYS } else { WAITED_A_DAY };
+        let list = |key, (short, name, about, heed): (&str, &str, &str, Option<&'static str>), (each, notes), since, (hours, said): Overdue, mut items: Vec<Item>| {
+            // Each thing in the list may wait as long as the list says.
+            if hours != OVERDUE_HOURS {
+                for item in &mut items {
+                    item.overdue_hours = Some(hours);
+                }
+            }
+            let partial = self.partial.iter().any(|partial| partial == key);
             let (status, why) = match waiting(&items, now, said) {
-                (Status::Clear, _) if self.partial.iter().any(|partial| partial == key) => (Status::Overdue, PARTIAL),
+                (Status::Clear, _) if partial => (Status::Overdue, PARTIAL),
                 waited => waited,
             };
-            List { key, short: short.into(), name: name.into(), about: about.into(), heed, each, notes, since, items, status, why, unknown: false }
+            List { key, short: short.into(), name: name.into(), about: about.into(), heed, each, notes, since, items, status, why, unknown: false, unsure: partial }
         };
         vec![
             list(
@@ -944,20 +997,23 @@ impl Tasks {
                 ("Unassigned", "Unassigned pull requests", "No maintainer assigned.", None),
                 ("Pull request", ""),
                 "Since last update",
-                self.unassigned.iter().map(|each| pull(each, None)).collect(),
+                A_DAY,
+                self.unassigned.iter().map(pull).collect(),
             ),
             list(
                 "stalled",
                 ("Stalled", "Stalled pull requests", "Review overdue.", None),
                 ("Pull request", ""),
                 "Since last update",
-                self.stalled.iter().map(|each| pull(each, Some(STALLED_OVERDUE_HOURS))).collect(),
+                STALLED,
+                self.stalled.iter().map(pull).collect(),
             ),
             list(
                 "triage",
                 ("Triage", "Issues to triage", "Need labels and the right people pinged.", None),
                 ("Issue", ""),
                 "Since opened",
+                A_DAY,
                 self.triage.iter().map(issue).collect(),
             ),
             list(
@@ -965,6 +1021,7 @@ impl Tasks {
                 ("CI approval needed", "Pull requests needing CI approval", "Pull requests from new contributors whose CI is waiting for approval.", Some("Check the code before approving.")),
                 ("Pull request", "CI"),
                 "Since waiting",
+                APPROVAL,
                 self.deploys.iter().map(deploy).collect(),
             ),
         ]
@@ -1053,9 +1110,10 @@ mod tests {
             ("Approve run", Some("https://github.com/envoyproxy/envoy/actions/runs/11"), true)
         );
         assert_eq!(run.age(NOW), "1d 3h");
-        // Said and shaded, as it is waiting.
+        // It is said and shaded because it is waiting. It is not overdue until 4 days.
         let (aged, waited) = run.aged(NOW);
-        assert_eq!((aged.as_str(), waited.map(|w| w.class())), ("1d 3h", Some("waited-1".to_string())));
+        assert_eq!((aged.as_str(), waited.map(|w| w.step)), ("1d 3h", Some(0)));
+        assert_eq!(run.aged("2026-12-10T09:00:00Z").1.map(|w| (w.overdue, w.step)), Some((true, 1)));
         assert_eq!(run.age("now"), "");
         // Only the columns which have anything in them.
         assert_eq!(lists[0].columns(), Columns { author: true, assignees: true, ..Columns::default() });
@@ -1087,7 +1145,8 @@ mod tests {
         let was = as_known(tasks().lists(NOW), stale);
         let fresh = tasks().lists(NOW);
         assert_eq!((fresh[1].status, was[1].status, was[1].why, was[1].empty()), (Status::Clear, Status::Overdue, stale.said().unwrap(), stale.said().unwrap()));
-        assert_eq!((&was[0], was[1].items.len()), (&fresh[0], 0));
+        // A list that was not empty is as it was, but marked as possibly missing some.
+        assert_eq!((&List { unsure: false, ..was[0].clone() }, was[0].unsure, was[1].items.len()), (&fresh[0], true, 0));
         assert_eq!(as_known(tasks().lists(NOW), Known::Complete), fresh);
         // As they are if they are old, though they were had.
         let later = "2026-12-07T18:00:01Z";
@@ -1124,16 +1183,24 @@ mod tests {
     }
 
     #[test]
-    fn lists_are_overdue_once_something_has_waited_a_day() {
+    fn lists_are_overdue_once_something_has_waited_as_long_as_it_may() {
         let lists = tasks().lists(NOW);
         let statuses: Vec<Status> = lists.iter().map(|l| l.status).collect();
-        // Waiting 6 days, none, 1.5 days, and 1 day and 3 hours.
-        assert_eq!(statuses, vec![Status::Overdue, Status::Clear, Status::Overdue, Status::Overdue]);
-        assert_eq!(lists[0].why, "Something has waited more than a day");
+        // Waiting 6 days, none, 1.5 days, and 1 day and 3 hours. The last is an approval, and an
+        // approval may wait 4 days.
+        assert_eq!(statuses, vec![Status::Overdue, Status::Clear, Status::Overdue, Status::Soon]);
+        assert_eq!(lists[3].why, "Nothing has waited 4 days yet");
+        let approvals = tasks().lists("2026-12-10T09:00:00Z");
+        assert_eq!((approvals[3].status, approvals[3].why), (Status::Overdue, "Something has waited 4 days or more"));
+        assert_eq!(lists[0].why, "Something has waited a day or more");
         assert_eq!(lists[1].why, "Nothing to do");
         let soon = tasks().lists("2026-12-06T20:00:00Z");
-        assert_eq!((soon[3].status, soon[3].why), (Status::Soon, "Nothing has waited a day yet"));
-        assert_eq!(soon[2].status, Status::Soon);
+        assert_eq!((soon[2].status, soon[2].why), (Status::Soon, "Nothing has waited a day yet"));
+        assert_eq!((soon[3].status, soon[3].why), (Status::Soon, "Nothing has waited 4 days yet"));
+        // A run to approve is not overdue, and its age is not red, until it has waited 4 days.
+        let approval = |now: &str| (tasks().lists(now)[3].status, tasks().lists(now)[3].items[0].waited(now).map(|w| w.step));
+        assert_eq!(approval("2026-12-10T08:59:59Z"), (Status::Soon, Some(0)));
+        assert_eq!(approval("2026-12-10T09:00:00Z"), (Status::Overdue, Some(1)));
         assert_eq!([Status::Clear, Status::Soon, Status::Overdue].map(Status::class), ["rate-100", "rate-80", "rate-0"]);
         // A stalled pull request is to be seen to, but is not overdue until it has been stalled 4
         // days, so neither it nor its age is red until then.
@@ -1173,8 +1240,8 @@ mod tests {
         let why = CiSaid::of(&Pull { ci: Some(Ci::NotRun), ..Pull::default() }).unwrap().why;
         assert!(why.contains("base branch to be merged in"), "{why}");
         assert_eq!(ci(None), None);
-        let waited = |since: &str| Waited::of(since, NOW, OVERDUE_HOURS).map(|w| (w.overdue, w.class(), w.why));
-        let is = |overdue, step: usize, why: &str| Some((overdue, format!("waited-{step}"), why.to_string()));
+        let waited = |since: &str| Waited::of(since, NOW, OVERDUE_HOURS).map(|w| (w.overdue, w.step, w.why));
+        let is = |overdue, step, why: &str| Some((overdue, step, why.to_string()));
         assert_eq!(waited("2026-12-07T00:00:00Z"), is(false, 0, "Waiting less than a day"));
         assert_eq!(waited("2026-12-06T12:00:01Z"), is(false, 0, "Waiting less than a day"));
         assert_eq!(waited("2026-12-06T12:00:00Z"), is(true, 1, "Waiting 1–3 days"));
@@ -1185,7 +1252,7 @@ mod tests {
         assert_eq!(waited("2026-11-01T12:00:00Z"), is(true, 3, "Waiting 5 days or more"));
         assert_eq!(waited("soon"), None);
         // What may wait longer is shaded as it may, in the same steps after.
-        let stalled = |since: &str| Waited::of(since, NOW, STALLED_OVERDUE_HOURS).map(|w| (w.overdue, w.class(), w.why));
+        let stalled = |since: &str| Waited::of(since, NOW, STALLED_OVERDUE_HOURS).map(|w| (w.overdue, w.step, w.why));
         assert_eq!(stalled("2026-12-03T12:00:01Z"), is(false, 0, "Waiting less than 4 days"));
         assert_eq!(stalled("2026-12-03T12:00:00Z"), is(true, 1, "Waiting 4–6 days"));
         assert_eq!(stalled("2026-12-01T12:00:00Z"), is(true, 2, "Waiting 6–8 days"));
@@ -1696,7 +1763,7 @@ mod tests {
     }
 
     #[test]
-    fn failing_is_red_only_if_failing_on_the_latest_runs() {
+    fn failing_is_red_only_if_failing_on_the_latest_runs_or_often() {
         // How the list goes, and each commit, and each job of each, of a branch whose commits
         // had these runs, as of `now`.
         // Of a report made at `generated`, and whose first commit's Build is still queued.
@@ -1727,6 +1794,24 @@ mod tests {
         // Failed twice in a row, then fixed: red, of each run, but not of all.
         let fixed = listed(&[&[passed(4)], &[tested(3, &["compile"], &[("compile", "//a")])], &[tested(2, &["compile"], &[("compile", "//a")])]], Known::Complete, NOW);
         assert_eq!(fixed, (Status::Soon, FAILED_EARLIER, vec![item("c1", red), item("c2", red)]));
+        // More than 3 commits failed, though nothing failed twice in a row. That much flakiness
+        // makes the list red, unless some of the reports are missing.
+        let often = [&[failed(7, &["a"])][..], &[passed(6)], &[failed(5, &["b"])], &[failed(4, &["c"])], &[passed(3)], &[failed(2, &["d"])], &[passed(1)]];
+        let many = listed(&often, Known::Complete, NOW);
+        assert_eq!((many.0, many.1), (Status::Overdue, FAILED_OFTEN));
+        assert!(FAILED_OFTEN.ends_with(&format!("more than {FAILED_COMMITS} commits")));
+        assert_eq!(listed(&often[1..], Known::Complete, NOW).1, FAILED_EARLIER);
+        let waiting = listed(&often, Known::Waiting, NOW);
+        assert_eq!((waiting.0, waiting.1), (Status::Soon, FAILED_EARLIER));
+        // What timed out, or failed and then passed, counts, as it failed; what was cancelled not.
+        let timed_out = Run { tries: &["timed_out"], ..failed(7, &["a"]) };
+        let rerun = Run { tries: &["failure", "success"], ..failed(7, &["a"]) };
+        let cancelled = Run { tries: &["cancelled"], ..passed(7) };
+        for (first, why) in [(timed_out, FAILED_OFTEN), (rerun, FAILED_OFTEN), (cancelled, FAILED_EARLIER)] {
+            let first = [first];
+            let commits = [&first[..], often[1], often[2], often[3], often[4], often[5], often[6]];
+            assert_eq!(listed(&commits, Known::Complete, NOW).1, why);
+        }
         // Failed once: orange, unless tests failed in it, as a test which failed is to be looked
         // at, though it may be flaky; and not of all, either way.
         assert_eq!(listed(&[&[passed(2)], &[failed(1, &["build"])]], Known::Complete, NOW), (Status::Soon, FAILED_EARLIER, vec![item("c1", once)]));
@@ -1854,7 +1939,7 @@ mod tests {
     #[test]
     fn oncall_is_as_the_worst_of_what_is_waiting_and_of_what_is_failing_only_if_red() {
         let list = |key: &'static str, status: Status| List { key, status, ..Tasks::default().lists(NOW).remove(0) };
-        let all = |waiting: Status, failing: Status| overall(&[list("unassigned", Status::Clear), list("triage", waiting), list(FAILING, failing)]);
+        let all = |waiting: Status, failing: Status| overall(&[list("unassigned", Status::Clear), list("triage", waiting), list(FAILING, failing)], NOW);
         assert_eq!(all(Status::Clear, Status::Clear), Status::Clear);
         assert_eq!(all(Status::Soon, Status::Clear), Status::Soon);
         assert_eq!(all(Status::Overdue, Status::Clear), Status::Overdue);
@@ -1864,22 +1949,62 @@ mod tests {
         // What is failing makes it red.
         assert_eq!(all(Status::Clear, Status::Overdue), Status::Overdue);
         assert_eq!(all(Status::Soon, Status::Overdue), Status::Overdue);
-        assert_eq!(overall(&[]), Status::Clear);
+        assert_eq!(overall(&[], NOW), Status::Clear);
         // Of what is failing, in the header, only if all it is of is known: else it is as the
         // rest are.
         let lists = |waiting: Status, failing: Status| [list("triage", waiting), list(FAILING, failing)];
         let missing = crate::known(crate::Source::Report, crate::Had::Failed, true);
-        assert_eq!(oncall_status(&lists(Status::Soon, Status::Clear), Known::Complete), Status::Soon);
-        assert_eq!(oncall_status(&lists(Status::Clear, Status::Overdue), Known::Complete), Status::Overdue);
-        assert_eq!(oncall_status(&lists(Status::Clear, Status::Overdue), missing), Status::Clear);
-        assert_eq!(oncall_status(&lists(Status::Soon, Status::Soon), missing), Status::Soon);
-        assert_eq!(oncall_status(&lists(Status::Overdue, Status::Soon), missing), Status::Overdue);
-        assert_eq!(oncall_status(&[list("triage", Status::Clear)], Known::Waiting), Status::Clear);
+        assert_eq!(oncall_status(&lists(Status::Soon, Status::Clear), Known::Complete, NOW), Status::Soon);
+        assert_eq!(oncall_status(&lists(Status::Clear, Status::Overdue), Known::Complete, NOW), Status::Overdue);
+        assert_eq!(oncall_status(&lists(Status::Clear, Status::Overdue), missing, NOW), Status::Clear);
+        assert_eq!(oncall_status(&lists(Status::Soon, Status::Soon), missing, NOW), Status::Soon);
+        assert_eq!(oncall_status(&lists(Status::Overdue, Status::Soon), missing, NOW), Status::Overdue);
+        assert_eq!(oncall_status(&[list("triage", Status::Clear)], Known::Waiting, NOW), Status::Clear);
         // As what is waiting is shown on the page, whether it was had or not.
         let mut all = Tasks::unknown(NOW, "The task lists aren't there, so what's waiting isn't known.");
         all.push(list(FAILING, Status::Clear));
-        assert_eq!(oncall_status(&all, Known::Complete), Status::Overdue);
+        assert_eq!(oncall_status(&all, Known::Complete, NOW), Status::Overdue);
         assert_eq!(Status::Overdue.oncall_said(), "something is overdue");
         assert_eq!([Status::Clear, Status::Soon, Status::Overdue].map(Status::text_class), ["clear", "soon", "overdue"]);
+        // At a weekend (UTC) what has waited too long makes it amber at most. Only what is
+        // failing, or a list that is not known, makes it red then.
+        let waited = |status: Status| List { why: if status == Status::Overdue { WAITED_A_DAY.0 } else { "Nothing has waited a day yet" }, ..list("triage", status) };
+        let on = |now: &str, waiting: Status, failing: Status| overall(&[waited(waiting), list(FAILING, failing)], now);
+        for saturday_or_sunday in ["2026-12-12T00:00:00Z", "2026-12-12T12:00:00Z", "2026-12-13T23:59:59Z"] {
+            assert!(weekend(saturday_or_sunday), "{saturday_or_sunday}");
+            assert_eq!(on(saturday_or_sunday, Status::Overdue, Status::Clear), Status::Soon);
+            assert_eq!(on(saturday_or_sunday, Status::Overdue, Status::Soon), Status::Soon);
+            assert_eq!(on(saturday_or_sunday, Status::Clear, Status::Clear), Status::Clear);
+            assert_eq!(on(saturday_or_sunday, Status::Clear, Status::Overdue), Status::Overdue);
+            assert_eq!(on(saturday_or_sunday, Status::Overdue, Status::Overdue), Status::Overdue);
+        }
+        for weekday in ["2026-12-11T23:59:59Z", "2026-12-14T00:00:00Z", NOW] {
+            assert!(!weekend(weekday), "{weekday}");
+            assert_eq!(on(weekday, Status::Overdue, Status::Clear), Status::Overdue);
+        }
+        assert!(!weekend("soon"));
+        // The lists keep their own colours.
+        let lists = [waited(Status::Overdue)];
+        assert_eq!(overall(&lists, "2026-12-12T12:00:00Z"), Status::Soon);
+        assert_eq!(lists[0].status, Status::Overdue);
+        // A list that is red because it is not known stays red at a weekend: the lists could
+        // not be had, are out of date, or GitHub did not return all of one.
+        let saturday = "2026-12-12T12:00:00Z";
+        let unknown = Tasks::unknown(saturday, "The task lists aren't there, so what's waiting isn't known.");
+        assert_eq!(overall(&unknown, saturday), Status::Overdue);
+        let stale = crate::known(crate::Source::Tasks, crate::Had::Partial, true);
+        assert_eq!(overall(&as_known(Tasks::default().lists(saturday), stale), saturday), Status::Overdue);
+        let partial = Tasks { partial: vec!["triage".into()], ..Tasks::default() };
+        let lists = partial.lists(saturday);
+        assert!(lists.iter().any(|list| list.why == PARTIAL));
+        assert_eq!(overall(&lists, saturday), Status::Overdue);
+        // So does one that is out of date or partial, though it has items that waited too long.
+        let waited_long = tasks().lists(saturday);
+        assert!(waited_long.iter().any(|list| list.waited_too_long()));
+        assert_eq!(overall(&waited_long, saturday), Status::Soon);
+        assert_eq!(overall(&as_known(tasks().lists(saturday), stale), saturday), Status::Overdue);
+        let keys: Vec<String> = waited_long.iter().filter(|list| list.waited_too_long()).map(|list| list.key.to_string()).collect();
+        let partly = Tasks { partial: keys, ..tasks() };
+        assert_eq!(overall(&partly.lists(saturday), saturday), Status::Overdue);
     }
 }

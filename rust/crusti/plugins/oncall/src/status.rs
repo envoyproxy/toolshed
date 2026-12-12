@@ -186,9 +186,9 @@ pub fn waiting(now: &str, tasks: Option<Rc<Tasks>>, fetched: Had, old: bool) -> 
     Some(Waiting { tasks, of_tasks, lists })
 }
 
-/// How on-call is going overall, as the header badge says. `failed` is what is failing, once
-/// that is known.
-pub fn overall(waiting: Waiting, failed: Option<Failed>) -> Status {
+/// How on-call is going overall, as of `now`, as the header badge says. `failed` is what is
+/// failing, once that is known.
+pub fn overall(waiting: Waiting, failed: Option<Failed>, now: &str) -> Status {
     let mut lists = waiting.lists;
     let known = match failed {
         Some(failed) => {
@@ -197,5 +197,5 @@ pub fn overall(waiting: Waiting, failed: Option<Failed>) -> Status {
         }
         None => Known::Waiting,
     };
-    crate::oncall_status(&lists, known)
+    crate::oncall_status(&lists, known, now)
 }

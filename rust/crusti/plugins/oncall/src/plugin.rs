@@ -163,7 +163,7 @@ fn badge() -> View {
         None
     } else {
         let (waiting, failing) = (waiting(&now), failing(&now));
-        waiting.map(|waiting| status::overall(waiting, failing))
+        waiting.map(|waiting| status::overall(waiting, failing, &now))
     };
     vec![views::badge(&who, status)]
 }

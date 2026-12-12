@@ -283,7 +283,7 @@ fn written(args: &[String], now: &str, warned: &mut Vec<String>) -> Result<Strin
     let failed = status::repeats(day, &files).and_then(|repeats| status::failed(now, heard.as_deref(), repeats, &files));
     let known = failed.as_ref().is_none_or(|failed| failed.known == crate::Known::Complete);
     // The site works out no status when nobody is on-call, so the badge shows none either.
-    let status = who.map(|_| status::overall(waiting, failed));
+    let status = who.map(|_| status::overall(waiting, failed, now));
     // Say so if the failing list was left out and no file explains why.
     if who.is_some() && !warn_of_months(&files, heard.as_deref(), now, warned) && !known {
         warned.push("What failed lately is not fully known, so the badge leaves it out".into());
@@ -392,6 +392,24 @@ mod tests {
         std::fs::write(kept.0.join("reports/2026-12.json"), FAILING).unwrap();
         assert_eq!(kept.run(&[]).as_deref(), Ok("bob: something is overdue\n"));
         assert!(kept.badge().contains(r#"<text class="overdue""#));
+    }
+
+    #[test]
+    fn it_is_overdue_when_main_failed_on_more_than_3_commits() {
+        // Four commits each failed once, in a different workflow, so nothing failed twice in a row.
+        let commit = |n: u32| format!(r#"{{"sha": "c{n}", "date": "2026-12-09T{:02}:00:00Z", "title": "c{n}", "checks": {{"W{n}": ["failure"]}}, "runs": {{"W{n}": ["{n}"]}}}}"#, 7 + n);
+        let failure = |n: u32| format!(r#"{{"sha": "c{n}", "workflow": "W{n}", "run_id": {n}, "jobs": ["linux"]}}"#);
+        let report = |commits: u32| {
+            let (history, failures): (Vec<String>, Vec<String>) = (1..=commits).rev().map(|n| (commit(n), failure(n))).unzip();
+            format!(r#"{{"repo": "o/r", "generated": "2026-12-09T11:30:00Z", "branches": {{"main": {{"history": [{}], "failures": [{}]}}}}}}"#, history.join(","), failures.join(","))
+        };
+        let kept = Kept::new("often");
+        clear_tasks(&kept);
+        std::fs::write(kept.0.join("reports/2026-12.json"), report(4)).unwrap();
+        assert_eq!(kept.run(&[]).as_deref(), Ok("bob: something is overdue\n"));
+        // Three is not more than 3.
+        std::fs::write(kept.0.join("reports/2026-12.json"), report(3)).unwrap();
+        assert_eq!(kept.run(&[]).as_deref(), Ok("bob: nothing is overdue\n"));
     }
 
     #[test]
