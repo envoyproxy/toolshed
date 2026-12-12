@@ -2,10 +2,10 @@
 //! function is given the test results it is of.
 
 use super::{TestFailure, TestRun, TestTally, shards};
-use crusti::chart::{self, Point};
-use crusti::model::{self, Commit, when};
-use crusti::route::{Claim, Route};
-use crusti::view::{Cell, Fold, Head, Item, Link, LinkLook, Node, Shade, Table, TableLook, Tone, View, safe_href};
+use crusti_sdk::chart::{self, Point};
+use crusti_sdk::model::{self, Commit, when};
+use crusti_sdk::route::{Claim, Route};
+use crusti_sdk::view::{Cell, Fold, Head, Item, Link, LinkLook, Node, Shade, Table, TableLook, Tone, View, safe_href};
 
 /// Where a test target is: `#/test/<package>:<target>`, which is its name as Bazel has it,
 /// without the `//` it starts with.

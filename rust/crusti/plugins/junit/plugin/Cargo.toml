@@ -1,0 +1,15 @@
+# The JUnit plugin as the site loads it: a wasm file built on its own (`plugins.sh`). All that
+# is here is what exports the plugin. The plugin itself is the library in the directory above.
+[package]
+name = "crusti-junit-plugin"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+# A `cdylib` to be loaded, and nothing else, so that the release profile's LTO applies.
+crate-type = ["cdylib"]
+
+[dependencies]
+crusti-junit.workspace = true
+crusti-sdk.workspace = true

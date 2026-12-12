@@ -2,8 +2,8 @@
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
-    // EngFlow is built on its own (`plugins.sh`) and loaded from beside the site.
-    crusti::app::start(vec![crusti_junit::app::plugin(), crusti_oncall::app::plugin()]);
+    // JUnit and EngFlow are built on their own (`plugins.sh`) and loaded from beside the site.
+    crusti::app::start(vec![crusti_oncall::app::plugin()]);
 }
 
 // The site is only built for the web: this is so that its tests build anywhere.
@@ -14,8 +14,9 @@ fn main() {}
 mod tests {
     use crusti::model::{FILES, add_files};
 
-    // The file source builds this table as the plugins register, from each plugin's `KEPT`. A
-    // clash panics the site at startup, so check the real paths here.
+    // The file source builds this table as the plugins register, from each plugin's `KEPT`,
+    // and from the manifest of each plugin that is loaded. A clash panics the site at startup,
+    // or leaves the loaded plugin out, so check the real paths here.
     #[test]
     fn the_files_of_the_plugins_do_not_overlap() {
         let mut table = FILES.to_vec();

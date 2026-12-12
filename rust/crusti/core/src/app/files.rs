@@ -132,6 +132,23 @@ pub fn keep(kind: model::Kind, files: model::Files) -> Rc<dyn Source> {
     source()
 }
 
+/// Adds the kinds that a plugin loaded after the site started reads. Unlike `keep` it can be
+/// called once the site is watching, because nothing of the kinds has been fetched yet, so
+/// nothing the manifest said before matters. It fails as `model::add_files` does, and then
+/// none is added.
+pub fn keep_loaded(reads: &[(model::Kind, model::Files)]) -> Result<Rc<dyn Source>, String> {
+    KEPT.with_borrow_mut(|kept| {
+        // Added to a copy, which only takes the table's place if all of them can be added.
+        let mut all = kept.clone();
+        for (kind, files) in reads {
+            model::add_files(&mut all, *kind, *files)?;
+        }
+        *kept = all;
+        Ok::<(), String>(())
+    })?;
+    Ok(source())
+}
+
 /// The files under the data.
 pub struct Files;
 

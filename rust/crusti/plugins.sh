@@ -10,7 +10,15 @@
 set -euo pipefail
 
 OUT="${1:?Usage: plugins.sh <directory>}"
-PLUGINS=(engflow)
+# Each plugin, and the package that builds it if that is not crusti-<plugin>. They are loaded
+# in this order.
+PLUGINS=(junit engflow)
+package() {
+    case "$1" in
+        junit) echo crusti-junit-plugin ;;
+        *) echo "crusti-$1" ;;
+    esac
+}
 
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
@@ -32,8 +40,9 @@ hashed() {
 
 built=()
 for plugin in "${PLUGINS[@]}"; do
-    cargo build --release --locked --target wasm32-unknown-unknown -p "crusti-${plugin}"
-    wasm="${TARGET}/wasm32-unknown-unknown/release/crusti_${plugin}.wasm"
+    package=$(package "$plugin")
+    cargo build --release --locked --target wasm32-unknown-unknown -p "$package"
+    wasm="${TARGET}/wasm32-unknown-unknown/release/${package//-/_}.wasm"
     hash=$(hashed "$wasm" | cut -c1-16)
     cp "$wasm" "${OUT}/plugin-${plugin}-${hash}.wasm"
     built+=("plugin-${plugin}-${hash}.wasm")

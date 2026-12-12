@@ -5,7 +5,6 @@
 use crusti::app::fetch;
 use crusti::app::store;
 use crusti::model;
-use crusti_junit::app as junit;
 use crate as own;
 use crate::status::{self, Failed, Inputs, Waiting};
 use crate::views;
@@ -25,11 +24,32 @@ struct Fetching;
 
 impl Inputs for Fetching {
     fn reports(&self, months: &[String]) -> Option<status::Reports> {
-        fetch::reports(months).map(|reports| status::Reports { months: reports.months, problems: reports.problems })
+        // Whether there are test results is not known until JUnit has arrived, or the plugins
+        // have all been loaded without it: a plugin's name is not known until it arrives.
+        // Nothing is worked out without them in the meantime.
+        // The reports are asked for first, so that they are fetched in the meantime.
+        let reports = fetch::reports(months);
+        if crusti::app::load::loading() && !self.with_tests() {
+            return None;
+        }
+        reports.map(|reports| status::Reports { months: reports.months, problems: reports.problems })
     }
 
     fn tested(&self, months: &[String]) -> Option<status::Tested> {
-        junit::tested(months).map(|tested| status::Tested { months: tested.months, problems: tested.problems, missing: tested.missing })
+        // All of them are asked for before any is waited for, so that they are fetched at once.
+        let fetched: Vec<fetch::Fetched<crusti_junit::TestMonth>> = months.iter().map(|month| fetch::read(crusti_junit::TESTS, month)).collect();
+        let mut found = status::Tested { months: Vec::new(), problems: false, missing: false };
+        for (month, fetched) in months.iter().zip(fetched) {
+            match fetched {
+                fetch::Fetched::Loading => return None,
+                fetch::Fetched::Loaded(tests) => found.months.push(tests),
+                // A month need not have test results if it has no report either, because then
+                // nothing in it is listed as having failed.
+                fetch::Fetched::Missing => found.missing |= fetch::has_report(month),
+                fetched => found.problems |= fetched.is_problem(),
+            }
+        }
+        Some(found)
     }
 
     fn old(&self, kind: model::Kind, month: &str) -> bool {
@@ -41,7 +61,9 @@ impl Inputs for Fetching {
     }
 
     fn with_tests(&self) -> bool {
-        junit::there()
+        // JUnit is loaded after the site starts. Whatever asks this is asked again when it
+        // arrives.
+        crusti::app::plugin::has(crusti_junit::plugin::NAME)
     }
 }
 

@@ -7,6 +7,9 @@
 //!
 //! A request is named for the plugin that asks it, such as `junit/log-mark`. Nothing here
 //! touches the browser.
+//!
+//! This is where the answers are kept. A plugin asks with `crusti_sdk::ask`, which comes here
+//! once anything answers.
 
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
@@ -23,6 +26,8 @@ thread_local! {
 
 /// Answers a request from now on.
 pub fn answer(name: &str, with: impl Fn(&Value) -> Option<Value> + 'static) {
+    // What plugins built with the site ask comes here.
+    crusti_sdk::ask::host(nth);
     ANSWERS.with_borrow_mut(|answers| answers.push((name.to_string(), Rc::new(with))));
 }
 
@@ -36,6 +41,13 @@ pub fn on_ask(told: fn()) {
 /// answers it, or nothing that does has anything to say.
 pub fn first(name: &str, args: &Value) -> Option<Value> {
     first_that(name, args, Some)
+}
+
+/// The answer to a request after passing over the first `skip` answers. Only answers with
+/// something to say count. None if there are no more.
+pub fn nth(name: &str, args: &Value, skip: u32) -> Option<Value> {
+    let passed = Cell::new(0);
+    first_that(name, args, |answer| (passed.replace(passed.get() + 1) == skip).then_some(answer))
 }
 
 /// The first answer to a request that `take` accepts. An answer it turns down is passed over,
@@ -72,6 +84,10 @@ mod tests {
         assert_eq!(first("a/name", &json!({"n": 1})), Some(json!(2)));
         assert_eq!(first("a/name", &json!({})), Some(json!("late")));
         assert_eq!(first("a/other", &json!({})), Some(json!("other")));
+        // The answers after the first, which is what a plugin that turns one down asks for.
+        assert_eq!(nth("a/name", &json!({"n": 1}), 1), Some(json!("late")));
+        assert_eq!(nth("a/name", &json!({"n": 1}), 2), None);
+        assert_eq!(crusti_sdk::ask::first_that("a/name", &json!({"n": 1}), |answer| answer.as_str().map(str::to_string)), Some("late".to_string()));
     }
 
     #[test]

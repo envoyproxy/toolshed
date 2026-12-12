@@ -375,7 +375,8 @@ pub fn crumbs(route: &Route) -> AnyView {
     }
     steps
         .into_iter()
-        .map(|(text, href)| match href {
+        // A plugin may have given the steps, so a link is only made if it is safe.
+        .map(|(text, href)| match href.filter(|href| crate::view::safe_href(href)) {
             Some(href) => view! { <span class="crumb"><a href=href>{text}</a></span> }.into_any(),
             None => view! { <span class="crumb">{text}</span> }.into_any(),
         })

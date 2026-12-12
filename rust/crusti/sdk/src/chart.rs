@@ -2,7 +2,7 @@
 
 use std::fmt::Write;
 
-pub use crusti_sdk::view::Point;
+pub use crate::view::Point;
 
 /// What a point is hovered and clicked on as.
 fn hit(point: &Point, x: f64, y: f64, width: f64, height: f64) -> String {

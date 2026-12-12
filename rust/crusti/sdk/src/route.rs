@@ -99,6 +99,14 @@ fn is_date(text: &str, len: usize) -> bool {
     if len == 7 { is_month(text) } else { is_day(text) }
 }
 
+/// Whether a section can claim a name: it is a name, and not one that CI's own pages are
+/// under, as the parser has them.
+pub fn claimable(name: &str) -> bool {
+    let taken = [SEARCH, RUNS, THIS_MONTH, THIS_YEAR].contains(&name) || Window::ALL.iter().any(|window| name == window.names().0 || name == window.names().1);
+    let named = name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    named && name.bytes().next().is_some_and(|b| b.is_ascii_lowercase()) && !taken
+}
+
 /// What a section of the site claims of where the site is: all that is under a name, as
 /// `#/<name>`, or `#/<name>/...`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,11 +121,7 @@ impl Claim {
     /// Whether it can be claimed: a name, which is not one that CI's own pages are under, as
     /// the parser has them. One which cannot be is not taken as claimed.
     pub fn allowed(&self) -> bool {
-        let name = self.name;
-        let taken = [SEARCH, RUNS, THIS_MONTH, THIS_YEAR].contains(&name)
-            || Window::ALL.iter().any(|window| name == window.names().0 || name == window.names().1);
-        let named = name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        named && name.bytes().next().is_some_and(|b| b.is_ascii_lowercase()) && !taken
+        claimable(self.name)
     }
 
     /// The link to what is under it, at what is after its name, if it has that there: none to

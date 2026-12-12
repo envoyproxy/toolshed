@@ -26,7 +26,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
 /// Starts the site with these plugins, registered in this order. The plugins that are built
-/// on their own are loaded too: those the page lists (`load::listed`), and any the site's
+/// on their own are loaded too, after these: those the page lists (`load::listed`), and any the site's
 /// configuration adds.
 pub fn start(plugins: Vec<plugin::Plugin>) {
     console_error_panic_hook::set_once();
@@ -45,10 +45,45 @@ pub fn start(plugins: Vec<plugin::Plugin>) {
         }
         let listed = all;
         crate::ask::on_ask(load::asked);
+        // What plugins built with the site ask goes to the answers here, from the start, so
+        // that whatever asks before anything answers is drawn again when something does.
+        crusti_sdk::ask::host(crate::ask::nth);
         mount_to_body(move || app(plugins));
         // After the plugins built with the site are registered, and without the page waiting.
         wasm_bindgen_futures::spawn_local(load::load_all(listed));
     });
+}
+
+thread_local! {
+    /// Where the page is, once the app has started.
+    static ROUTE: std::cell::Cell<Option<RwSignal<Route>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Reads where the page is again. `load` calls this when a plugin's section arrives or goes,
+/// because the address may now be a page of it, or no longer be.
+fn reroute() {
+    if let Some(route) = ROUTE.get() {
+        let now = current_route();
+        if route.get_untracked() != now {
+            route.set(now);
+        }
+    }
+}
+
+/// Whether the address may be a page of a section whose plugin has not arrived yet: it is
+/// under a name a section could claim and none has, and the plugins are still being loaded.
+/// The page waits for them, and does not show another page first.
+fn awaits_section() -> bool {
+    let hash = window().location().hash().unwrap_or_default();
+    let path = hash.trim_start_matches('#').split('?').next().unwrap_or_default().trim_matches('/');
+    let first = path.split('/').next().unwrap_or_default();
+    if !crate::route::claimable(first) || pages::claims().iter().any(|claim| claim.name == first) {
+        return false;
+    }
+    // Looked at again each time a plugin arrives, because it may be the one. Only a page
+    // that is waiting is, so that no other page is drawn again when a plugin arrives.
+    load::asked();
+    load::loading()
 }
 
 fn window() -> web_sys::Window {
@@ -129,6 +164,7 @@ fn app(plugins: Vec<plugin::Plugin>) -> impl IntoView {
     }
     store::listen();
     let route = RwSignal::new(current_route());
+    ROUTE.set(Some(route));
     ui::open_elsewhere();
     let ready = RwSignal::new(false);
     spawn_local(async move {
@@ -179,16 +215,22 @@ fn app(plugins: Vec<plugin::Plugin>) -> impl IntoView {
             {live::newer(stores.newer)}
         </header>
         <main>
-            {move || if !ready.get() {
+            {move || {
+                // Read first, so that this is drawn again when the address changes, whatever
+                // is shown now.
+                let route = route.get();
+                if !ready.get() {
                 view! { <p class="note">"Finding the reports…"</p> }.into_any()
-            } else { match route.get() {
+            } else if awaits_section() {
+                view! { <p class="note">"Loading…"</p> }.into_any()
+            } else { match route {
                 Route::Year(year) => year::year_page(year.unwrap_or_else(this_year)),
                 Route::Branch { year, branch } => year::branch_year_page(year, branch),
                 Route::Search { query } => search::search_page(query),
                 Route::Section { name, rest } => pages::page(&name, &rest),
                 Route::Month { month, day, branch, runs } => month::month_page(month, day, branch, runs),
                 Route::Days { window, end, branch } => days::days_page(window, end, branch),
-            }}}
+            }}}}
         </main>
         <footer>
             {live::updated_line(stores)}
