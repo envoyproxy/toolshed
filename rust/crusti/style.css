@@ -476,6 +476,7 @@ footer {
   border-top: 1px solid var(--line);
   background: color-mix(in oklab, var(--muted) 3%, var(--page));
 }
+footer .problem { color: var(--bad-text); }
 footer .crusti { font-weight: bold; font-size: 1.25em; text-decoration: none; letter-spacing: 0.01em; }
 footer .crusti .c { color: light-dark(#2f7d40, #4f9a5e); }
 footer .crusti .rust { color: light-dark(#8a5222, #a8672e); }

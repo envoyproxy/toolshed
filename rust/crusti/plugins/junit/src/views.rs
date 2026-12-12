@@ -20,7 +20,7 @@ fn test_link(target: &str) -> Node {
     Node::Link(Link { href: href(target), text: target.into(), title: Some(target.into()), look: LinkLook::Code, ..Link::default() })
 }
 
-/// The link to the log that says why a test failed, if there is one. Whatever fills `LogMark`
+/// The link to the log that says why a test failed, if there is one. Whatever answers `LOG_MARK`
 /// gives it an icon, if it knows where the log is.
 fn log_link(failure: &TestFailure) -> Option<Node> {
     // Only a log the core will link to. The core draws nothing for any other.

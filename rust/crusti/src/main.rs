@@ -1,8 +1,9 @@
-//! The site: the core, started with the plugins this build has.
+//! The site: the core, started with the plugins this build has, and the plugins it loads.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
-    crusti::app::start(vec![crusti_junit::app::plugin(), crusti_engflow::app::plugin(), crusti_oncall::app::plugin()]);
+    // EngFlow is built on its own (`plugins.sh`) and loaded from beside the site.
+    crusti::app::start(vec![crusti_junit::app::plugin(), crusti_oncall::app::plugin()]);
 }
 
 // The site is only built for the web: this is so that its tests build anywhere.

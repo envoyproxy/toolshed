@@ -2,7 +2,7 @@
 //! it:
 //!
 //! ```json
-//! {"data": "data/", "bucket": "<bucket>"}
+//! {"data": "data/", "bucket": "<bucket>", "plugins": ["https://example.com/plugin-mine.wasm"]}
 //! ```
 //!
 //! - `data`: where the reports (`stats/month/`), the test results (`junit/months/`), the badges
@@ -14,6 +14,10 @@
 //!   commit, can be listed with its API. By default the bucket that the site is served from, if
 //!   it is served from one. Without one, the reports are listed from `data` as a local server
 //!   lists a directory, and what is kept of commits is not.
+//!
+//! - `plugins`: more plugins to load that are built on their own, each as the URL of its wasm
+//!   file, or its path from the site's. They are loaded after those the site's page lists,
+//!   which are the ones the site was built with.
 //!
 //! So that the site can be served from elsewhere than its data, as from a website which proxies
 //! the data under the site, or which the data can be fetched from (CORS).
@@ -33,6 +37,14 @@ pub struct Config {
     pub data: Option<String>,
     #[serde(default)]
     pub bucket: Option<String>,
+    #[serde(default, deserialize_with = "listed")]
+    pub plugins: Option<Vec<String>>,
+}
+
+/// A list of strings, or nothing if it is anything else, so that a mistake in it does not
+/// lose the rest of the configuration.
+fn listed<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Vec<String>>, D::Error> {
+    Ok(serde_json::Value::deserialize(from).ok().and_then(|value| serde_json::from_value(value).ok()))
 }
 
 /// Where the data is, as the site was configured, or else as it is served.
@@ -90,6 +102,16 @@ impl Where {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_plugins_to_load_are_listed_or_left_to_the_site() {
+        assert_eq!(Config::parse("{}").unwrap().plugins, None);
+        assert_eq!(Config::parse(r#"{"plugins": []}"#).unwrap().plugins, Some(Vec::new()));
+        // A mistake in the list loses the list only.
+        let wrong = Config::parse(r#"{"data": "d/", "plugins": "plugin-a.wasm"}"#).unwrap();
+        assert_eq!((wrong.plugins, wrong.data.as_deref()), (None, Some("d/")));
+        assert_eq!(Config::parse(r#"{"plugins": ["plugins/a.wasm"]}"#).unwrap().plugins, Some(vec!["plugins/a.wasm".to_string()]));
+    }
 
     #[test]
     fn by_default_the_data_is_beside_the_site() {

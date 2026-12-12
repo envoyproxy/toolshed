@@ -13,8 +13,11 @@
 //! has a `receive` hook. A message has a name and JSON arguments, so a plugin that is not
 //! built with the site can take one too.
 //!
-//! A plugin can offer slots of its own for other plugins to fill. Those are not known here:
-//! see `slot`. A plugin fills other plugins' slots as it is registered.
+//! A plugin can ask other plugins for things, and answer what they ask: see `ask`. A plugin
+//! registers what it answers in its `provides` hook.
+//!
+//! A plugin can also be built on its own and loaded as the site starts (`load`). Such a
+//! plugin has no `Plugin` here: so far it only answers requests.
 
 use super::pages::{self, Section};
 use super::render;
@@ -77,8 +80,6 @@ pub struct Plugin {
     pub name: &'static str,
     /// Registers the kinds of data which it reads, and where each is from.
     pub data: fn(),
-    /// Fills the slots which other plugins have, with `slot::fill`.
-    pub fills: fn(),
     /// Runs once at startup, to set up state that the plugin's pages share. It must not ask
     /// `has` about other plugins directly, only from code that runs later, because plugins that
     /// register after it are not there yet.
@@ -108,19 +109,20 @@ pub struct Plugin {
 
 thread_local! {
     static PLUGINS: RefCell<Vec<Plugin>> = const { RefCell::new(Vec::new()) };
+    /// The names of the plugins that were built on their own and loaded.
+    static LOADED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Registers a plugin, which is then there for as long as the site is open, with its data and
-/// its section. It also runs the plugin's `fills` and `provides` hooks, once, here only. Not
+/// its section. It also runs the plugin's `provides` hook, once, here only. Not
 /// one of a name which another has.
 pub fn register(plugin: Plugin) {
     let name = plugin.name;
     PLUGINS.with_borrow_mut(|plugins| {
-        assert!(plugins.iter().all(|other| other.name != name), "{name} is a plugin already");
+        assert!(plugins.iter().all(|other| other.name != name) && !LOADED.with_borrow(|loaded| loaded.iter().any(|loaded| loaded == name)), "{name} is a plugin already");
         plugins.push(plugin);
     });
     (plugin.data)();
-    (plugin.fills)();
     (plugin.provides)();
     for (widget, draw) in plugin.widgets {
         assert!(widget.strip_prefix(name).is_some_and(|rest| rest.starts_with('/')), "the widget {widget} of {name} must be named {name}/…");
@@ -153,9 +155,21 @@ pub fn send_to(plugin: &str, name: &str, args: &serde_json::Value) {
 
 /// Whether a plugin with this name is registered. A plugin that optionally depends on another
 /// uses this to work without it. Only plugins registered so far count, so ask after startup,
-/// not from `data`, `fills` or `provides`.
+/// not from `data` or `provides`. A plugin that was loaded counts once it has arrived, which
+/// is after the first page is drawn, and nothing is drawn again because it has. To use what
+/// a loaded plugin offers, ask it a request (`ask`), which is drawn again.
 pub fn has(name: &str) -> bool {
-    PLUGINS.with_borrow(|plugins| plugins.iter().any(|plugin| plugin.name == name))
+    PLUGINS.with_borrow(|plugins| plugins.iter().any(|plugin| plugin.name == name)) || LOADED.with_borrow(|loaded| loaded.iter().any(|loaded| loaded == name))
+}
+
+/// Forgets a plugin that was loaded and has stopped. `load` calls this.
+pub fn stopped(name: &str) {
+    LOADED.with_borrow_mut(|loaded| loaded.retain(|loaded| loaded != name));
+}
+
+/// Notes a plugin that was built on its own and loaded. `load` calls this.
+pub fn loaded(name: &str) {
+    LOADED.with_borrow_mut(|loaded| loaded.push(name.to_string()));
 }
 
 /// What each plugin has for a slot, in the order they were registered.

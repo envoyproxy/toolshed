@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+
+# Builds the plugins that are built on their own, and puts each in a directory as
+# plugin-<name>-<hash>.wasm, where <hash> is of its contents. If the site's page is in the
+# directory, the page is told to load them. Trunk runs this after it builds the site.
+#
+# A plugin's file is named for its contents, as the site's own files are, so that a page
+# never loads a plugin from another build of the site.
+
+set -euo pipefail
+
+OUT="${1:?Usage: plugins.sh <directory>}"
+PLUGINS=(engflow)
+
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
+cd "$(dirname "${BASH_SOURCE[0]}")"
+# The directory cargo builds into.
+TARGET=$(cargo metadata --format-version=1 --no-deps --locked | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')
+if [[ -z "$TARGET" ]]; then
+    echo "plugins.sh: cargo did not say where it builds to" >&2
+    exit 1
+fi
+# sha256sum, or shasum where there is none.
+hashed() {
+    if command -v sha256sum > /dev/null; then
+        sha256sum "$1"
+    else
+        shasum -a 256 "$1"
+    fi
+}
+
+built=()
+for plugin in "${PLUGINS[@]}"; do
+    cargo build --release --locked --target wasm32-unknown-unknown -p "crusti-${plugin}"
+    wasm="${TARGET}/wasm32-unknown-unknown/release/crusti_${plugin}.wasm"
+    hash=$(hashed "$wasm" | cut -c1-16)
+    cp "$wasm" "${OUT}/plugin-${plugin}-${hash}.wasm"
+    built+=("plugin-${plugin}-${hash}.wasm")
+done
+
+# Whatever the page listed before is replaced, so this can be run again on the same directory.
+PAGE="${OUT}/index.html"
+if [[ -f "$PAGE" ]]; then
+    sed "s|<meta name=\"crusti-plugins\" content=\"[^\"]*\">|<meta name=\"crusti-plugins\" content=\"${built[*]}\">|" "$PAGE" > "${PAGE}.new"
+    if ! grep -q "name=\"crusti-plugins\" content=\"${built[*]}\"" "${PAGE}.new"; then
+        rm -f "${PAGE}.new"
+        echo "plugins.sh: ${PAGE} has nowhere to list the plugins" >&2
+        exit 1
+    fi
+    mv "${PAGE}.new" "$PAGE"
+fi
+
+# The plugins of an earlier run, once the page no longer lists them.
+for old in "${OUT}"/plugin-*.wasm; do
+    [[ " ${built[*]} " == *" $(basename "$old") "* ]] || rm -f "$old"
+done

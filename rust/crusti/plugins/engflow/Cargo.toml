@@ -1,10 +1,20 @@
-# The EngFlow plugin: marks links to logs which are on EngFlow.
+# The EngFlow plugin: marks links to logs which are on EngFlow. It is built on its own, as a
+# wasm file the site loads (`plugins.sh`), so it depends on the SDK only.
 [package]
 name = "crusti-engflow"
 version.workspace = true
 edition.workspace = true
 publish = false
 
+[lib]
+# A `cdylib` to be loaded, and nothing else, so that the release profile's LTO applies.
+crate-type = ["cdylib"]
+
 [dependencies]
+crusti-sdk.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# To test that what this answers is what JUnit asks.
 crusti.workspace = true
 crusti-junit.workspace = true

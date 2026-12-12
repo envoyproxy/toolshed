@@ -1,17 +1,8 @@
 //! Charts, as SVG, which the pages put in as they are.
 
-use serde::{Deserialize, Serialize};
 use std::fmt::Write;
 
-/// A week, or whatever a chart is of: its value, if there is one, what is said of it on hover,
-/// and where it links to, if anywhere.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Point {
-    pub value: Option<f64>,
-    pub tip: String,
-    pub href: Option<String>,
-}
+pub use crusti_sdk::view::Point;
 
 /// What a point is hovered and clicked on as.
 fn hit(point: &Point, x: f64, y: f64, width: f64, height: f64) -> String {

@@ -1,3 +1,9 @@
 # The tools trunk downloads. wasm-bindgen is the version of it in Cargo.lock.
 [tools]
 wasm_opt = "version_131"
+
+# The plugins that are built on their own go beside the site, where it loads them from.
+[[hooks]]
+stage = "post_build"
+command = "bash"
+command_arguments = ["-c", "\"$TRUNK_SOURCE_DIR/plugins.sh\" \"$TRUNK_STAGING_DIR\""]

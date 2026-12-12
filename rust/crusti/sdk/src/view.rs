@@ -16,8 +16,17 @@
 //! must be finite: JSON has no NaN or infinity. A field that is missing from the JSON is its
 //! default, so a plugin built before a field was added is still read.
 
-use crate::chart::Point;
 use serde::{Deserialize, Serialize};
+
+/// A point of a chart, such as a week: its value, if there is one, what is said of it on
+/// hover, and where it links to, if anywhere.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Point {
+    pub value: Option<f64>,
+    pub tip: String,
+    pub href: Option<String>,
+}
 
 /// What is shown, in order.
 pub type View = Vec<Node>;

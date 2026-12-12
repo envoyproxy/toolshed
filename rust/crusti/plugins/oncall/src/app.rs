@@ -112,7 +112,6 @@ pub fn plugin() -> Plugin {
             fetch::register(ROTATION, files::source());
             fetch::register(TASKS, files::source());
         },
-        fills: || {},
         provides: tasks::provide_failing,
         widgets: &[(CALENDAR_WIDGET, calendar_widget)],
         keeps: &[own::VIEWED_KEY],

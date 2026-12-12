@@ -5,7 +5,6 @@ pub mod app;
 pub mod views;
 
 use crusti::model::{Commit, Files, Kind, Named, Reason, bad_runs, fingerprint, forge, string_or_number, week_of, words_match};
-use crusti::slot::{self, Slot};
 use crusti::view::Icon;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -17,16 +16,15 @@ pub const FILES: Files = Files { at: "junit/months/", named: Named::Each };
 /// Every kind the plugin keeps as files, with where. The plugin registers exactly these.
 pub const KEPT: [(Kind, Files); 1] = [(TESTS, FILES)];
 
-/// A slot for whoever knows where logs are kept. It is given the link to a log, and returns
-/// the icon to mark that link with, if it knows the place.
-pub struct LogMark(pub fn(&str) -> Option<Icon>);
+/// A request for whoever knows where logs are kept. Its arguments are the link to a `log`. The
+/// answer is the `Icon` to mark that link with, from a plugin that knows the place.
+pub const LOG_MARK: &str = "junit/log-mark";
 
-impl Slot for LogMark {}
-
-/// What the link to a log is marked with, by the first of whatever fills `LogMark` to know
-/// where it is, if any does.
+/// What the link to a log is marked with: the first answer to `LOG_MARK` that is an icon with
+/// something to draw, if there is one.
 pub fn log_mark(log: &str) -> Option<Icon> {
-    slot::first(|mark: &LogMark| (mark.0)(log))
+    let drawn = |icon| serde_json::from_value(icon).ok().filter(|icon: &Icon| !icon.paths.is_empty());
+    crusti::ask::first_that(LOG_MARK, &serde_json::json!({ "log": log }), drawn)
 }
 
 /// The runs of a month whose test results are kept, as `junit/months/<month>.json`.
@@ -274,6 +272,19 @@ pub fn shards(failure: &TestFailure) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_log_is_marked_by_the_first_answer_that_is_an_icon() {
+        use serde_json::json;
+        assert_eq!(log_mark("https://logs.example/1"), None);
+        // Neither of these is an icon with something to draw, so they are passed over.
+        crusti::ask::answer(LOG_MARK, |_| Some(json!(true)));
+        crusti::ask::answer(LOG_MARK, |_| Some(json!({})));
+        assert_eq!(log_mark("https://logs.example/1"), None);
+        crusti::ask::answer(LOG_MARK, |args| (args["log"] == "https://logs.example/1").then(|| json!({ "paths": ["M0 0"] })));
+        assert_eq!(log_mark("https://logs.example/1").map(|icon| icon.paths), Some(vec!["M0 0".to_string()]));
+        assert_eq!(log_mark("https://logs.example/2"), None);
+    }
 
     #[test]
     fn a_target_is_what_its_link_is_to() {

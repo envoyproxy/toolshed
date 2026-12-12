@@ -37,7 +37,6 @@ pub fn plugin() -> Plugin {
             }
             fetch::register(TESTS, files::source());
         },
-        fills: || {},
         provides: || {},
         widgets: &[],
         keeps: &[],
