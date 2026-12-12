@@ -165,7 +165,7 @@ pub fn page(target: &str, runs: &[&TestRun], year: i32, starts: &[String], probl
         return problem(problems).into_iter().chain([Node::note("It did not fail in any of the runs whose tests were collected.")]).collect();
     }
     let names: Vec<String> = seen.iter().map(|(run, _)| run.branch.clone()).collect();
-    let by_branch = model::branch_order(&names)
+    let by_branch = model::branch_order(&names, &crusti_sdk::core::branches())
         .into_iter()
         .map(|branch| {
             let on = seen.iter().filter(|(run, _)| run.branch == branch).count();

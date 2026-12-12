@@ -83,21 +83,55 @@ pub fn percent(rate: Option<f64>) -> String {
     rate.map_or_else(|| "–".into(), |rate| format!("{rate:.1}%"))
 }
 
-/// `main`, then the release branches, newest first, then any others.
-pub fn branch_order<'a>(names: impl IntoIterator<Item = &'a String>) -> Vec<String> {
-    let mut names: Vec<String> = names.into_iter().cloned().collect();
-    names.sort_by_key(|name| {
-        let version: Option<Vec<u32>> = name
-            .strip_prefix("release/v")
-            .map(|v| v.split('.').map(|part| part.parse().unwrap_or(0)).collect());
-        match (name.as_str(), version) {
-            ("main", _) => (0, Vec::new(), String::new()),
-            (_, Some(version)) => (1, version.iter().map(|v| u32::MAX - v).collect(), String::new()),
-            _ => (2, Vec::new(), name.clone()),
+/// The default order of branches, for a site whose `config.json` gives no `branches`: names
+/// and globs, in order. A glob has `*` for any text, `/` included.
+pub const BRANCHES: [&str; 2] = ["main", "release/v*"];
+
+/// Whether a branch name matches a pattern, where `*` is any text, `/` included.
+pub fn branch_matches(pattern: &str, name: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = name.strip_prefix(first) else { return false };
+    let parts: Vec<&str> = parts.collect();
+    let Some((last, middle)) = parts.split_last() else { return rest.is_empty() };
+    for part in middle {
+        match rest.find(part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
         }
+    }
+    rest.len() >= last.len() && rest.ends_with(last)
+}
+
+/// The version a branch name ends in: its last part, with or without a `v`, as numbers split
+/// by dots, such as `2.10` of `stable/v2.10`. None if that part is not a version.
+fn version_of(name: &str) -> Option<Vec<u64>> {
+    let last = name.rsplit('/').next().unwrap_or(name);
+    let last = last.strip_prefix('v').unwrap_or(last);
+    let number = |part: &str| (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).then(|| part.parse().ok()).flatten();
+    last.split('.').map(number).collect()
+}
+
+/// Branches in the order that `order` gives (`BRANCHES` by default). A branch goes where the
+/// first name or glob that matches it is. Of those a glob matches, the newest version goes
+/// first, and any whose last part is not a version go after them, by name. Branches that
+/// nothing matches go last, by name.
+pub fn branch_order<'a>(names: impl IntoIterator<Item = &'a String>, order: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = names.into_iter().cloned().collect();
+    names.sort_by_cached_key(|name| {
+        let place = order.iter().position(|pattern| branch_matches(pattern, name)).unwrap_or(order.len());
+        // Newer first. Of two versions that start the same, the longer is newer.
+        let unmatched = place == order.len();
+        let version = if unmatched { None } else { version_of(name) };
+        (place, version.is_none(), std::cmp::Reverse(version.unwrap_or_default()), name.clone())
     });
     names.dedup();
     names
+}
+
+/// The default order of branches (`BRANCHES`), as owned names.
+pub fn default_branches() -> Vec<String> {
+    BRANCHES.iter().map(|branch| branch.to_string()).collect()
 }
 
 /// The short name of a job, which is what GitHub names it within its workflow and caller:
@@ -156,8 +190,9 @@ pub struct YearRow {
 }
 
 /// The branches over the months of a year, from the reports of those months there are.
-pub fn year_rows(months: &[Option<&Report>]) -> Vec<YearRow> {
-    let names = branch_order(months.iter().flatten().flat_map(|report| report.branches.keys()));
+/// They are in the order `order` gives (`branch_order`).
+pub fn year_rows(months: &[Option<&Report>], order: &[String]) -> Vec<YearRow> {
+    let names = branch_order(months.iter().flatten().flat_map(|report| report.branches.keys()), order);
     names
         .into_iter()
         .map(|branch| {
@@ -329,6 +364,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn branches_are_in_the_order_given() {
+        let names: Vec<String> = ["lts/v3", "stable/v2.9", "other", "stable/main", "stable/v2.10", "lts/v10", "stable/next", "stable/v2.10.1", "alpha"]
+            .map(String::from)
+            .to_vec();
+        let order = |patterns: &[&str]| branch_order(&names, &patterns.iter().map(|p| p.to_string()).collect::<Vec<_>>());
+        // A name first, then the versions of a glob newest first, then those of it that are
+        // not versions, by name. Then another glob, then what nothing matches, by name.
+        assert_eq!(
+            order(&["stable/main", "stable/*", "lts/*"]),
+            ["stable/main", "stable/v2.10.1", "stable/v2.10", "stable/v2.9", "stable/next", "lts/v10", "lts/v3", "alpha", "other"]
+        );
+        // A branch goes where the first pattern that matches it is. Within a glob, versions
+        // are compared whatever comes before them.
+        assert_eq!(order(&["*/v*", "stable/main"])[..6], ["lts/v10", "lts/v3", "stable/v2.10.1", "stable/v2.10", "stable/v2.9", "stable/main"]);
+        // A version without a `v` is one too.
+        let plain: Vec<String> = ["stable/1.9", "stable/1.40", "stable/main", "stable/1.39"].map(String::from).to_vec();
+        let given: Vec<String> = ["stable/main", "stable/*"].map(String::from).to_vec();
+        assert_eq!(branch_order(&plain, &given), ["stable/main", "stable/1.40", "stable/1.39", "stable/1.9"]);
+        // With no order, all are by name.
+        assert_eq!(order(&[])[..3], ["alpha", "lts/v10", "lts/v3"]);
+        // The default is main, then the release branches, newest first, then any others.
+        let names: Vec<String> = ["release/v1.9", "zeta", "main", "release/v1.40", "alpha", "release/v1.39"].map(String::from).to_vec();
+        assert_eq!(branch_order(&names, &default_branches()), ["main", "release/v1.40", "release/v1.39", "release/v1.9", "alpha", "zeta"]);
+    }
+
+    #[test]
+    fn globs_match_any_text() {
+        assert!(branch_matches("release/v*", "release/v1.40"));
+        assert!(!branch_matches("release/v*", "release/1.40"));
+        assert!(branch_matches("*", "a/b"));
+        assert!(branch_matches("a*b*c", "a/x/b/y/c"));
+        assert!(!branch_matches("a*b*c", "a/x/c"));
+        assert!(branch_matches("main", "main"));
+        assert!(!branch_matches("main", "mainline"));
+        assert!(!branch_matches("ab*ba", "aba"));
+        assert!(branch_matches("x*", "x"));
+        assert_eq!(version_of("stable/v2.10"), Some(vec![2, 10]));
+        assert_eq!(version_of("stable/1.40"), Some(vec![1, 40]));
+        assert_eq!(version_of("stable/v+2"), None);
+        assert_eq!(version_of("stable/v1.40-rc"), None);
+        assert_eq!(version_of("stable/v"), None);
+    }
+
+    #[test]
     fn depth_is_of_the_most() {
         assert_eq!(depth(2.0, 4.0), 0.5);
         assert_eq!(depth(5.0, 4.0), 1.0);
@@ -370,7 +449,7 @@ mod tests {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        assert_eq!(branch_order(&names), vec!["main", "release/v1.40", "release/v1.39", "release/v1.9", "other"]);
+        assert_eq!(branch_order(&names, &default_branches()), vec!["main", "release/v1.40", "release/v1.39", "release/v1.9", "other"]);
     }
 
     #[test]
@@ -433,7 +512,7 @@ mod tests {
                              "release/v1.39": {"commits_with_ci": 4, "commits_not_green": 0}}}"#,
         );
         let december = report(r#"{"branches": {"main": {"commits_with_ci": 5, "commits_not_green": 5}}}"#);
-        let rows = year_rows(&[None, Some(&november), Some(&december)]);
+        let rows = year_rows(&[None, Some(&november), Some(&december)], &default_branches());
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].branch, "main");
         assert_eq!(

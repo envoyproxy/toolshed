@@ -3,7 +3,7 @@
 //!
 //! ```json
 //! {"data": "data/", "bucket": "<bucket>", "title": "Our CI", "logo": "ours.svg", "prefix": "ours",
-//!  "plugins": ["junit", "https://example.com/plugin-mine.wasm"]}
+//!  "plugins": ["junit", "https://example.com/plugin-mine.wasm"], "branches": ["main", "stable/*"]}
 //! ```
 //!
 //! - `data`: where the reports (`stats/month/`), the test results (`junit/months/`), the badges
@@ -28,6 +28,11 @@
 //!   with the site (the page lists those), or a URL or relative path to a wasm file. The
 //!   default is every shipped plugin. A list replaces the default. This lets a site be
 //!   assembled from a release without building anything.
+//! - `branches`: the order of the branches wherever they are listed, as names and globs (`*`
+//!   is any text). A branch goes where the first that matches it is. Of those a glob matches,
+//!   the newest version first: the version is the branch name's last part, with or without a
+//!   `v`, such as `2.10` of `stable/v2.10`. Branches that nothing matches go last, by name. The
+//!   default is `["main", "release/v*"]`.
 //!
 //! So that the site can be served from elsewhere than its data, as from a website which proxies
 //! the data under the site, or which the data can be fetched from (CORS).
@@ -48,6 +53,7 @@ pub struct Config {
     pub logo: Option<String>,
     pub prefix: Option<String>,
     pub plugins: Option<Vec<String>>,
+    pub branches: Option<Vec<String>>,
     /// What is wrong with the file, one message per bad field. A bad field is ignored and
     /// the rest of the configuration is kept. The site logs these.
     pub problems: Vec<String>,
@@ -132,7 +138,32 @@ impl Config {
                 Some(Vec::new())
             }
         };
-        Some(Config { data, bucket, title, logo, prefix, plugins, problems })
+        // A list that cannot be read is ignored, and the default order is kept.
+        let branches = match fields.get("branches") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::Array(listed)) => {
+                let named: Vec<String> = listed.iter().filter_map(|entry| entry.as_str()).map(|entry| entry.trim().to_string()).filter(|entry| !entry.is_empty()).collect();
+                if named.is_empty() && !listed.is_empty() {
+                    problems.push("no entry of \"branches\" is the name or glob of a branch, so the default order is used".to_string());
+                    None
+                } else {
+                    if named.len() != listed.len() {
+                        problems.push("an entry of \"branches\" is not the name or glob of a branch, so it is left out".to_string());
+                    }
+                    Some(named)
+                }
+            }
+            Some(_) => {
+                problems.push("\"branches\" is not a list, so the default order is used".to_string());
+                None
+            }
+        };
+        Some(Config { data, bucket, title, logo, prefix, plugins, branches, problems })
+    }
+
+    /// The order of the branches: the configured one, or the default (`model::BRANCHES`).
+    pub fn branches(&self) -> Vec<String> {
+        self.branches.clone().unwrap_or_else(crate::model::default_branches)
     }
 
     /// Returns the prefix for the browser storage keys of plugins.
@@ -222,6 +253,20 @@ mod tests {
         let mixed = Config::parse(r#"{"plugins": [" junit ", 3, ""]}"#).unwrap();
         assert_eq!((mixed.plugins, mixed.problems.len()), (Some(vec!["junit".to_string()]), 1));
         assert_eq!(Config::parse(r#"{"plugins": ["plugins/a.wasm"]}"#).unwrap().plugins, Some(vec!["plugins/a.wasm".to_string()]));
+    }
+
+    #[test]
+    fn the_branches_are_in_the_order_listed_or_the_default() {
+        assert_eq!(Config::parse("{}").unwrap().branches(), ["main", "release/v*"]);
+        let listed = Config::parse(r#"{"branches": ["stable/main", " stable/* ", 3, ""]}"#).unwrap();
+        assert_eq!((listed.branches(), listed.problems.len()), (vec!["stable/main".to_string(), "stable/*".to_string()], 1));
+        let wrong = Config::parse(r#"{"branches": "main"}"#).unwrap();
+        assert_eq!((wrong.branches(), wrong.problems), (vec!["main".to_string(), "release/v*".to_string()], vec!["\"branches\" is not a list, so the default order is used".to_string()]));
+        // A list with nothing usable in it keeps the default. An empty one puts every branch
+        // in name order.
+        let none = Config::parse(r#"{"branches": [1, ""]}"#).unwrap();
+        assert_eq!((none.branches(), none.problems.len()), (vec!["main".to_string(), "release/v*".to_string()], 1));
+        assert!(Config::parse(r#"{"branches": []}"#).unwrap().branches().is_empty());
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 use super::failures::{Filter, failure_table, most_failed_jobs};
 use super::fetch::{self, Fetched};
+use super::files;
 use super::flash;
 use super::runs::{Runs, runs_table};
 use super::plugin;
@@ -166,7 +167,7 @@ fn branch_page(shape: Shape, of: &Of) -> AnyView {
     });
     let tabs = of.live(|of, report| {
         let link = of.link();
-        let tabs = report.branch_names().into_iter().map(|name| ui::branch_tab(&name, Some(report.tally(Some(&name), of.day())), link(&of.month, of.day(), &name), name == of.branch));
+        let tabs = report.branch_names(&files::branches()).into_iter().map(|name| ui::branch_tab(&name, Some(report.tally(Some(&name), of.day())), link(&of.month, of.day(), &name), name == of.branch));
         vec![ui::tab_bar(link(&of.month, of.day(), ""), of.branch.is_empty(), tabs)]
     });
     let (summary_class, runs_class) = if runs { ("", "current") } else { ("current", "") };
@@ -320,7 +321,7 @@ fn all_branches(of: &Of, ran: bool) -> AnyView {
         ui::no_headline();
         let days = of.live(|of, report| {
             // The branches are noted even when CI did not run, so a new one flashes when it does.
-            flash::rows(&flash::on_page("branches"), report.branch_names().iter().map(|name| (name.as_str(), 0)));
+            flash::rows(&flash::on_page("branches"), report.branch_names(&files::branches()).iter().map(|name| (name.as_str(), 0)));
             vec![ui::day_strip(&of.month, of.day(), "", of.link(), &|date| of.tally_on(report, date))]
         });
         return view! { {days} {nothing("any branch", day)} {plugin::period(month, day, "")} }.into_any();
@@ -328,7 +329,7 @@ fn all_branches(of: &Of, ran: bool) -> AnyView {
     let page = of.live(|of, report| {
         let (month, day, link) = (of.month.as_str(), of.day(), of.link());
         let tally_of = |date: &str| report.tally(None, Some(date));
-        let names = report.branch_names();
+        let names = report.branch_names(&files::branches());
         let dates = model::days_of(month);
         let cell = |name: &str, date: &str| {
             let on = Some(report.tally(Some(name), Some(date))).filter(|t| t.with_ci > 0);

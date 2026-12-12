@@ -13,11 +13,14 @@ pub const REPORTS: &str = "crusti/reports";
 pub const MONTHS: &str = "crusti/months";
 /// Now, to the minute, in UTC (`YYYY-MM-DDTHH:MM`). Its key is empty.
 pub const MINUTE: &str = "crusti/minute";
+/// The order of the branches, as the site's configuration gives it: names and globs
+/// (`model::branch_order`). Its key is empty.
+pub const BRANCHES: &str = "crusti/branches";
 /// What the plugin keeps in the browser, by its key (`store`).
 pub const KEPT: &str = "crusti/kept";
 
 /// Every kind a manifest's `reads` can list.
-pub const KINDS: [&str; 3] = [REPORTS, MONTHS, MINUTE];
+pub const KINDS: [&str; 4] = [REPORTS, MONTHS, MINUTE, BRANCHES];
 
 /// The report of a month.
 pub fn report(month: &str) -> Fetched<Report> {
@@ -34,6 +37,15 @@ pub fn months() -> Option<std::rc::Rc<Vec<String>>> {
     match data::fetched(MONTHS, "") {
         Fetched::Loaded(months) => Some(months),
         _ => None,
+    }
+}
+
+/// The order of the branches, as the site's configuration gives it, to pass to
+/// `model::branch_order`. The default order (`model::BRANCHES`) until the core has said.
+pub fn branches() -> Vec<String> {
+    match data::fetched::<Vec<String>>(BRANCHES, "") {
+        Fetched::Loaded(branches) => branches.to_vec(),
+        _ => crate::model::default_branches(),
     }
 }
 

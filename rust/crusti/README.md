@@ -85,6 +85,7 @@ configuration can be left out, and so can the file (`core/src/config.rs`):
 ```json
 {"title": "Our CI", "logo": "ours.svg", "prefix": "ours",
  "plugins": ["junit", "https://example.com/plugin-mine.wasm"],
+ "branches": ["main", "stable/*"],
  "data": "data/", "bucket": "<bucket>"}
 ```
 
@@ -101,6 +102,11 @@ configuration can be left out, and so can the file (`core/src/config.rs`):
   the site (`junit`, `engflow`, `oncall`), or a URL or relative path to a wasm file. The
   default is every shipped plugin. A list replaces the default: a shipped plugin that is
   not listed is not loaded.
+- `branches`: the order of the branches wherever they are listed, as names and globs (`*` is
+  any text). A branch goes where the first entry that matches it is. Of the branches a glob
+  matches, the newest version goes first: the version is the last part of the branch name,
+  with or without a `v`, so `stable/*` puts `stable/1.40` before `stable/1.9`. Branches that
+  nothing matches go last, by name. The default is `["main", "release/v*"]`.
 
 A field with a bad value is ignored, and the site logs a warning in the browser console. A
 `plugins` value that is not a list loads no plugins.
@@ -162,7 +168,7 @@ A plugin does not draw. It returns a `crusti::view::View`, which is plain data n
 
 ### Plugins built on their own
 
-A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.6): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow and on-call are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`), ordered so each comes after the plugins it needs or wants. Trunk runs that after it builds the site.
+A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.7): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow and on-call are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`), ordered so each comes after the plugins it needs or wants. Trunk runs that after it builds the site.
 
 Such a plugin can:
 
@@ -170,7 +176,7 @@ Such a plugin can:
 - **Read data.** Its manifest lists the kinds of data it reads and where each is under the site's data: a directory, or one file. The plugin fetches nothing: it reads what it needs (`crusti_sdk::data`), and the core fetches the file, gives it to the plugin, and asks again whatever read it. The core gives a file again when it changes.
 - **Fill slots on CI's pages.** The core asks for each slot as a request named `crusti/…` (`crusti_sdk::slot`): what to show under a month, a day or a year, a column of the table of commits, and what a search finds.
 - **Have a section of the site.** Its manifest names the section, and the core asks it for each page under `#/<name>/…`. It can show something in the header of every page too (`crusti/header`).
-- **Read what the core has** (`crusti_sdk::core`): the report of a month, the months that have reports, and the time to the minute. Whatever read the time is asked again each minute.
+- **Read what the core has** (`crusti_sdk::core`): the report of a month, the months that have reports, the order of the branches, and the time to the minute. Whatever read the time is asked again each minute.
 - **Keep state in the browser** (`crusti_sdk::store`), under the keys its manifest lists. The core stores each key as `<prefix>.<plugin>.<key>`, so a plugin cannot read or write another plugin's keys. It is given what is kept as data, again when it changes in this tab or another.
 - **Take messages.** Its manifest lists them in `takes`. A link, a row that can be picked, a control (`Filters`) or a paging line (`More`) in its view can carry an `Action` named for the plugin, and the core asks the plugin a request of that name when the reader uses it. Only the core sends a message: no other plugin can.
 
