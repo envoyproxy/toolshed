@@ -57,7 +57,7 @@ Usage: oncall <command> ...
         --slo-monday-hours <hours>       and on a Monday (72).
         --stalled-after-hours <hours>    How long after it is due it is stalled (36).
   badge --rotation <rotation.yaml> --tasks <tasks.json> --reports <directory> --out <badge.svg>
-        [--tests <directory>] [--avatar <image> [--avatar-of <login>]]
+        [--checked <checked.json>] [--tests <directory>] [--avatar <image> [--avatar-of <login>]]
         [--now <YYYY-MM-DDTHH:MM:SSZ>]
       Write who is on-call as an SVG image, for a page that can only show an image. The
       image says `on-call` in the colour the site shows, then who it is. The reports and
@@ -71,8 +71,9 @@ Usage: oncall <command> ...
       read are left out of the colour, as on the site. Task lists it cannot read make the
       badge overdue, and task lists more than 6 hours old count as overdue where they are
       empty, as on the site. This month's report counts as out of date only if both it
-      and the task lists are more than 6 hours old. If the task lists cannot be read, or
-      do not say when they were made, the report's own age decides.
+      and --checked, the time the reports were last checked, are more than 6 hours old.
+      The file holds that time as `checked`, as YYYY-MM-DDTHH:MM:SSZ. Without --checked,
+      or if the file cannot be used, the time the task lists were made stands in.
 ";
 
 /// What is said at the top of the rotation, as it is written.

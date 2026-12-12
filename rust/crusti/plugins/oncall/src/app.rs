@@ -97,8 +97,10 @@ const CALENDAR_WIDGET: &str = "oncall/calendar";
 const ROTATION: Of<Rotation> = Of::new(own::ROTATION);
 /// The on-call task list.
 const TASKS: Of<own::Tasks> = Of::new(own::TASKS);
+/// When the reports were last checked.
+const CHECKED: Of<own::Checked> = Of::new(own::CHECKED);
 
-/// The on-call plugin. It registers the on-call page, the header badge, and its two data kinds.
+/// The on-call plugin. It registers the on-call page, the header badge, and its data kinds.
 /// At startup it sets up the "failing" state that its pages share. It keeps which pull
 /// requests have been looked at in the browser, and takes a message when one is. It fills none
 /// of the slots on CI's pages.
@@ -111,6 +113,7 @@ pub fn plugin() -> Plugin {
             }
             fetch::register(ROTATION, files::source());
             fetch::register(TASKS, files::source());
+            fetch::register(CHECKED, files::source());
         },
         provides: tasks::provide_failing,
         widgets: &[(CALENDAR_WIDGET, calendar_widget)],
@@ -143,6 +146,11 @@ fn rotation() -> Fetched<Rotation> {
 /// The on-call task list. There is only one.
 fn todo() -> Fetched<own::Tasks> {
     fetch::fetched(TASKS, "")
+}
+
+/// When the reports were last checked. There is only one. A site need not have it.
+fn checked() -> Fetched<own::Checked> {
+    fetch::fetched(CHECKED, "")
 }
 
 /// Who is on-call, in the header of every page, with how the tasks are going.

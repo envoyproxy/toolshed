@@ -77,8 +77,8 @@ pub fn repeats(day: &str, read: &impl Inputs) -> Option<Vec<Repeat>> {
 
 /// What is failing, as of `now`: the commits of the default branch that were not green lately,
 /// and those of what is still failing, whenever they were. `repeats` is what `repeats` found.
-/// `heard` is when the task lists were made, if there are any: the reports are not out of
-/// date while those are still being made (`of_reports_at`).
+/// `heard` is when whatever makes the reports was last heard from (`known::heard`): the
+/// reports are not out of date while it is still running (`of_reports_at`).
 pub fn failed(now: &str, heard: Option<&str>, repeats: Vec<Repeat>, read: &impl Inputs) -> Option<Failed> {
     let months = model::failing_months(now);
     let reports = read.reports(&months)?;

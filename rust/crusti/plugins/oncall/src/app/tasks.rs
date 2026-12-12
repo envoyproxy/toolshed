@@ -54,10 +54,19 @@ struct Failing {
 
 pub fn provide_failing() {
     let repeats = Memo::new(|_| status::repeats(&super::day(), &Fetching));
-    // The task lists are made every time the reports are checked, so their time shows that
-    // an old report is not out of date.
-    let heard = move || super::todo().loaded().map(|tasks| tasks.generated.clone());
-    let list = Memo::new(move |_| status::failed(&now(), heard().as_deref(), repeats.get()?, &Fetching));
+    let list = Memo::new(move |_| {
+        // All of these are asked for before any is waited for, so that they are fetched at
+        // once.
+        let (checked, tasks, repeats) = (super::checked(), super::todo(), repeats.get());
+        // When the reports were last checked shows that an old report is not out of date. The
+        // task lists stand in if that cannot be had. Both are waited for, so that the reports
+        // are not taken as out of date in the meantime.
+        if checked.is_loading() || tasks.is_loading() {
+            return None;
+        }
+        let heard = crate::heard(checked.loaded().map(|checked| checked.checked.as_str()), tasks.loaded().map(|tasks| tasks.generated.as_str()));
+        status::failed(&now(), heard, repeats?, &Fetching)
+    });
     provide_context(Failing { list });
 }
 

@@ -417,8 +417,8 @@ impl List {
     /// failed may be more, or other, than they have, so the list is not red, nor clear, and why
     /// is said.
     ///
-    /// `heard` is when the task lists were made. A run that is still queued in an old report
-    /// was still queued then (`known::true_at`).
+    /// `heard` is when whatever makes the reports was last heard from (`known::heard`). A run
+    /// that is still queued in an old report was still queued then (`known::true_at`).
     #[allow(clippy::too_many_arguments)]
     pub fn failing(commits: &[(&Report, &Commit)], branch: &str, hours: u32, now: &str, heard: Option<&str>, runs: Option<&[&TestRun]>, known: Known, repeats: &[Repeat]) -> List {
         // The tests which failed of each commit, and how many of the commits each failed of.
@@ -755,8 +755,8 @@ pub fn untested(listed: &[(&Report, &Commit)], now: &str, had: &[(String, Option
 /// (`YYYY-MM-DDTHH:MM:SSZ`), and those of the latest two runs of any job which failed in both,
 /// `repeats`, whenever they were, so that what is failing is listed until it passes.
 ///
-/// `heard` is when the task lists were made. A run that is still queued in an old report was
-/// still queued then (`known::true_at`).
+/// `heard` is when whatever makes the reports was last heard from (`known::heard`). A run
+/// that is still queued in an old report was still queued then (`known::true_at`).
 pub fn failing_commits<'a>(history: &[(&'a Report, &'a Commit)], now: &str, heard: Option<&str>, hours: u32, repeats: &[Repeat]) -> Vec<(&'a Report, &'a Commit)> {
     let since = seconds_of(now).map(|now| now - i64::from(hours) * 3_600);
     let unpassed = |report: &Report, commit: &Commit| commit.not_green(None) || !stuck(report, commit, now, heard).is_empty();

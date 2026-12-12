@@ -25,7 +25,7 @@ mod tasks;
 mod viewed;
 pub mod views;
 
-pub use known::{Had, Known, Source, known, of_failing, of_failing_reports, of_failing_tests, of_reports_at};
+pub use known::{Had, Known, Source, heard, known, of_failing, of_failing_reports, of_failing_tests, of_reports_at};
 pub use lists::*;
 pub use reviews::{Ci, Decision, Review};
 pub use tasks::*;
@@ -48,8 +48,20 @@ pub const ROTATION_FILES: Files = Files { at: "oncall/rotation", named: Named::O
 pub const TASKS: Kind = Kind("tasks");
 /// Where the task list is kept: one file.
 pub const TASKS_FILES: Files = Files { at: "oncall/tasks", named: Named::One };
+/// When the reports were last checked, as a kind of data.
+pub const CHECKED: Kind = Kind("checked");
+/// Where that is kept: one file, beside the reports.
+pub const CHECKED_FILES: Files = Files { at: "stats/checked", named: Named::One };
 /// Every kind the plugin keeps as files, with where. The plugin registers exactly these.
-pub const KEPT: [(Kind, Files); 2] = [(ROTATION, ROTATION_FILES), (TASKS, TASKS_FILES)];
+pub const KEPT: [(Kind, Files); 3] = [(ROTATION, ROTATION_FILES), (TASKS, TASKS_FILES), (CHECKED, CHECKED_FILES)];
+
+/// When the reports were last checked, as `stats/checked.json` has it. Whatever makes the
+/// reports writes it every time it makes one, whether or not the report changed.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Checked {
+    pub checked: String,
+}
 
 /// The most days an override may be for, which is a year: more than that is of the rotation.
 pub const LONGEST_OVERRIDE: i64 = 366;
