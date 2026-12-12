@@ -30,6 +30,17 @@ impl<T> Fetched<T> {
     pub fn is_problem(&self) -> bool {
         matches!(self, Fetched::Unreadable | Fetched::Failed)
     }
+
+    pub fn is_loading(&self) -> bool {
+        matches!(self, Fetched::Loading)
+    }
+
+    pub fn loaded(&self) -> Option<&Rc<T>> {
+        match self {
+            Fetched::Loaded(loaded) => Some(loaded),
+            _ => None,
+        }
+    }
 }
 
 /// What the core says of something a plugin reads.
@@ -64,6 +75,8 @@ impl Given {
 /// What is had of something: what the core gave, and what it was read as, once it has been.
 struct Held {
     given: Given,
+    /// Whether it is from before it last changed.
+    old: bool,
     read: Option<Rc<dyn Any>>,
 }
 
@@ -78,7 +91,20 @@ thread_local! {
 
 /// Takes what the core gives of something. Tests call this to stand in for the core.
 pub fn give(kind: &str, key: &str, given: Given) {
-    HELD.with_borrow_mut(|held| held.insert((kind.to_string(), key.to_string()), Held { given, read: None }));
+    give_as(kind, key, given, false);
+}
+
+/// As `give`. `old` is whether it changed since and could not be fetched again.
+pub fn give_as(kind: &str, key: &str, given: Given, old: bool) {
+    HELD.with_borrow_mut(|held| held.insert((kind.to_string(), key.to_string()), Held { given, old, read: None }));
+}
+
+/// Whether what is had of something is from before it last changed, because it could not be
+/// fetched again.
+pub fn old(kind: &str, key: &str) -> bool {
+    let what = (kind.to_string(), key.to_string());
+    READ.with_borrow_mut(|read| read.push(what.clone()));
+    HELD.with_borrow(|held| held.get(&what).is_some_and(|held| held.old))
 }
 
 /// What has been read since this was last called, each once. The core asks for this after

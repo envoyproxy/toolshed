@@ -3,13 +3,13 @@
 //! A plugin never calls another. It asks a request by name, with JSON arguments, and whichever
 //! plugins answer that request are asked in turn until one has something to say. If none
 //! does, the plugin that asked works without. So a plugin can be loaded, replaced or left out
-//! on its own, and a plugin that is not built with the site can answer too.
+//! on its own.
 //!
 //! A request is named for the plugin that asks it, such as `junit/log-mark`. Nothing here
 //! touches the browser.
 //!
-//! This is where the answers are kept. A plugin asks with `crusti_sdk::ask`, which comes here
-//! once anything answers.
+//! This is where the answers are kept. A plugin asks with `crusti_sdk::ask`, which the core
+//! brings here (`app::load`).
 
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
@@ -26,8 +26,6 @@ thread_local! {
 
 /// Answers a request from now on.
 pub fn answer(name: &str, with: impl Fn(&Value) -> Option<Value> + 'static) {
-    // What plugins built with the site ask comes here.
-    crusti_sdk::ask::host(nth);
     ANSWERS.with_borrow_mut(|answers| answers.push((name.to_string(), Rc::new(with))));
 }
 
@@ -87,6 +85,8 @@ mod tests {
         // The answers after the first, which is what a plugin that turns one down asks for.
         assert_eq!(nth("a/name", &json!({"n": 1}), 1), Some(json!("late")));
         assert_eq!(nth("a/name", &json!({"n": 1}), 2), None);
+        // What a plugin asks through the SDK, once it is brought here.
+        crusti_sdk::ask::host(nth);
         assert_eq!(crusti_sdk::ask::first_that("a/name", &json!({"n": 1}), |answer| answer.as_str().map(str::to_string)), Some("late".to_string()));
     }
 

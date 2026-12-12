@@ -1,7 +1,7 @@
 //! The rotation as a calendar (RFC 5545), to be subscribed to.
 
 use super::{Override, Rotation};
-use crusti::model::{day_number, day_numbered};
+use crusti_sdk::model::{day_number, day_numbered};
 use std::collections::BTreeSet;
 
 /// A day as a calendar has them: `20261213`.

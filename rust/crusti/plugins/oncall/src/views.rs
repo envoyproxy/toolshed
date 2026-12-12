@@ -1,11 +1,9 @@
 //! What on-call shows, as views for the core to render. Nothing here touches the browser.
-//!
-//! The calendar is not here: the plugin draws that itself, as a widget.
 
 use crate::{Item, List, Look, Note, Rotation, Shift, Turn, Viewed, chosen};
-use crusti::model::{is_month, short_day};
-use crusti::route::{self, Claim};
-use crusti::view::{self, Action, Cell, Head, Link, LinkLook, Marked, Node, State, Tab, Table, TableLook, View};
+use crusti_sdk::model::{self, is_month, month_step, period_name, short_day};
+use crusti_sdk::route::{self, Claim};
+use crusti_sdk::view::{self, Action, Cell, Day, Head, Link, LinkLook, Marked, Node, Span, State, Tab, Table, TableLook, View, Week, When};
 
 /// Where it is: `#/oncall`, with nothing after it.
 pub const CLAIM: Claim = Claim { name: "oncall", rest: false };
@@ -100,6 +98,53 @@ pub fn tabs(showing: &Showing, this: &str) -> Node {
         .map(|(view, name)| Tab { text: name.into(), href: view.href(this), current: std::mem::discriminant(&view) == std::mem::discriminant(showing), ..Tab::default() })
         .collect();
     Node::Tabs(tabs)
+}
+
+/// How many hues there are for those in the rotation, which `style.css` has as `hue-1` and on.
+const HUES: usize = 8;
+
+/// A month as a calendar: its weeks, each from a Sunday, with whose days they are under them,
+/// between links to the months around it.
+pub fn calendar(rotation: &Rotation, month: &str, today: &str) -> View {
+    let weeks = rotation
+        .calendar(month)
+        .into_iter()
+        .map(|(sunday, week)| {
+            let days = (0..7)
+                .map(|day| model::day_step_by(&sunday, day))
+                .map(|day| Day { text: day[8..].trim_start_matches('0').to_string(), title: short_day(&day), today: day == today, other: !day.starts_with(month) })
+                .collect();
+            let spans = week
+                .iter()
+                .map(|shift| Span {
+                    // Under its days, which are not all of the week's if it is not known from its first.
+                    from: model::day_number(&shift.start).zip(model::day_number(&sunday)).map_or(1, |(start, sunday)| (start - sunday + 1).clamp(1, 7) as u8),
+                    days: shift.days().clamp(1, 7) as u8,
+                    of: vec![person(&shift.oncall)],
+                    title: why(shift),
+                    said: said(shift),
+                    when: if shift.has(today) {
+                        When::Now
+                    } else if shift.last.as_str() < today {
+                        When::Past
+                    } else {
+                        When::Coming
+                    },
+                    // In the hue of whoever it is, if they are in the rotation, and of no hue if not.
+                    hue: rotation.hue(&shift.oncall, HUES).map(|hue| hue as u8 + 1),
+                    marked: shift.covering.is_some() || shift.reason.is_some(),
+                })
+                .collect();
+            Week { days, spans }
+        })
+        .collect();
+    // To the months around it, but not to one before the rotation is known from.
+    let known_from = rotation.known_from().unwrap_or_default();
+    let step = |by: i32| {
+        let to = month_step(month, by);
+        (by > 0 || known_from.get(..7).is_some_and(|known| to.as_str() >= known)).then(|| (Showing::Calendar(to.clone()).href(&today[..7]), period_name(&to, None)))
+    };
+    vec![Node::Steps { title: period_name(month, None), before: step(-1), after: step(1) }, Node::Calendar(weeks)]
 }
 
 /// The shifts from today, for as long as it takes everyone to have had one.
@@ -224,7 +269,7 @@ fn table(list: &List, now: &str, viewed: &Viewed) -> Node {
         flash: Some(format!("oncall/tasks {}", list.key)),
         // An item holds only what does not change as the clock moves on. Its age is worked
         // out as the row is made, so a row does not flash each minute.
-        keys: list.items.iter().map(|item| (item.key(), crusti::model::fingerprint(item))).collect(),
+        keys: list.items.iter().map(|item| (item.key(), crusti_sdk::model::fingerprint(item))).collect(),
         empty: Some(list.empty().into()),
         ..Table::default()
     })
@@ -340,6 +385,27 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_month_is_a_calendar_of_weeks_with_whose_days_they_are() {
+        let rotation = crate::tests::rotation("");
+        let view = calendar(&rotation, "2026-12", "2026-12-12");
+        let Node::Steps { title, after, .. } = &view[0] else { panic!("{view:?}") };
+        assert_eq!((title.as_str(), after.as_ref().map(|(_, name)| name.as_str())), ("December 2026", Some("January 2027")));
+        let Node::Calendar(weeks) = &view[1] else { panic!("{view:?}") };
+        // December 2026 starts on a Tuesday, so its first week starts in November.
+        assert_eq!(weeks.len(), 5);
+        assert!(weeks.iter().all(|week| week.days.len() == 7));
+        assert_eq!((weeks[0].days[0].text.as_str(), weeks[0].days[0].other), ("29", true));
+        assert_eq!((weeks[0].days[2].text.as_str(), weeks[0].days[2].other), ("1", false));
+        let today: Vec<&Day> = weeks.iter().flat_map(|week| &week.days).filter(|day| day.today).collect();
+        assert_eq!(today.iter().map(|day| day.text.as_str()).collect::<Vec<_>>(), ["12"]);
+        // Every span is under days of its week, and exactly one is now.
+        let spans: Vec<&Span> = weeks.iter().flat_map(|week| &week.spans).collect();
+        assert!(!spans.is_empty() && spans.iter().all(|span| (1..=7).contains(&span.from) && span.from + span.days <= 8), "{spans:?}");
+        assert_eq!(spans.iter().filter(|span| span.when == When::Now).count(), 1);
+        assert!(spans.iter().all(|span| matches!(span.of[..], [Node::Person(_)]) && !span.said.is_empty()));
     }
 
     #[test]

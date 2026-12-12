@@ -209,7 +209,7 @@ pub fn register<T: DeserializeOwned + Send + Sync + 'static>(of: Of<T>, source: 
 /// The text of a file, as JSON, kept as it was fetched.
 pub type Raw = Box<serde_json::value::RawValue>;
 
-/// Registers the kinds that a plugin built on its own reads, and where the files of each
+/// Registers the kinds that a plugin reads, and where the files of each
 /// are. The files are kept as text (`raw`), because only the plugin knows what they hold. It
 /// fails if any kind is registered already as something else, and then none is registered.
 pub fn register_loaded(reads: &[(Kind, model::Files)]) -> Result<(), String> {
@@ -234,40 +234,6 @@ pub fn register_loaded(reads: &[(Kind, model::Files)]) -> Result<(), String> {
 pub fn raw(kind: Kind, key: &str) -> Fetched<Raw> {
     let registered = HELD.with_borrow(|held| held.iter().any(|held| held.kind() == kind && held.any().is::<Holds<Raw>>()));
     if registered { fetched(Of::<Raw>::new(kind), key) } else { Fetched::Missing }
-}
-
-/// A file's text, and what `read` made of it.
-type Read = (Arc<Raw>, Arc<dyn Any + Send + Sync>);
-
-thread_local! {
-    /// What `read` made of each file, and the text it made it from.
-    static READ: RefCell<BTreeMap<What, Read>> = const { RefCell::new(BTreeMap::new()) };
-}
-
-/// Something of a kind registered with `register_loaded`, read as `T`. A plugin built with
-/// the site uses this to read the data of a plugin that is loaded. A file is read once, and
-/// again when it changes.
-pub fn read<T: DeserializeOwned + Send + Sync + 'static>(kind: Kind, key: &str) -> Fetched<T> {
-    let text = match raw(kind, key) {
-        Fetched::Loaded(text) => text,
-        Fetched::Loading => return Fetched::Loading,
-        Fetched::Missing => return Fetched::Missing,
-        Fetched::Unreadable => return Fetched::Unreadable,
-        Fetched::Failed => return Fetched::Failed,
-    };
-    let what = kind.of(key);
-    let had = READ.with_borrow(|read| read.get(&what).filter(|(from, _)| Arc::ptr_eq(from, &text)).and_then(|(_, read)| read.clone().downcast::<T>().ok()));
-    if let Some(had) = had {
-        return Fetched::Loaded(had);
-    }
-    match serde_json::from_str::<T>(text.get()) {
-        Ok(read) => {
-            let read = Arc::new(read);
-            READ.with_borrow_mut(|all| all.insert(what, (text, read.clone())));
-            Fetched::Loaded(read)
-        }
-        Err(_) => Fetched::Unreadable,
-    }
 }
 
 /// Those which are registered.
@@ -330,7 +296,10 @@ fn stores() -> Stores {
 }
 
 async fn get<T: DeserializeOwned>(source: Rc<dyn Source>, what: What) -> Fetched<T> {
-    match source.get(&what).await {
+    let got = source.get(&what).await;
+    // What has arrived may have been made this minute, which the page may not know of yet.
+    super::look(false);
+    match got {
         Got::Failed => Fetched::Failed,
         Got::Missing => Fetched::Missing,
         Got::Unreadable => Fetched::Unreadable,
@@ -708,11 +677,6 @@ pub fn badge(branch: &str, name: &str) -> Fetched<Badge> {
     fetched(BADGES, &format!("{branch}/{name}"))
 }
 
-/// Whether the site has started watching its sources for changes.
-pub fn started() -> bool {
-    STARTED.get().is_some()
-}
-
 /// Whether what is had of something of a kind is as it was before it changed, as it could not
 /// be fetched again, or read, since; which whoever reads it is told of when it changes.
 pub fn unrefreshed(kind: Kind, key: &str) -> bool {
@@ -778,6 +742,11 @@ pub fn has_report(month: &str) -> bool {
 pub fn has_year(year: i32) -> bool {
     let prefix = format!("{year}-");
     months(|known| known.is_none_or(|known| known.iter().any(|m| m.starts_with(&prefix))))
+}
+
+/// The months there are reports of, oldest first, if which is known.
+pub fn known_months() -> Option<Vec<String>> {
+    months(|known| known.map(|known| known.iter().cloned().collect()))
 }
 
 /// The months there are reports of, oldest first, or those of this year if which is not known.

@@ -12,10 +12,10 @@ set -euo pipefail
 OUT="${1:?Usage: plugins.sh <directory>}"
 # Each plugin, and the package that builds it if that is not crusti-<plugin>. They are loaded
 # in this order.
-PLUGINS=(junit engflow)
+PLUGINS=(junit engflow oncall)
 package() {
     case "$1" in
-        junit) echo crusti-junit-plugin ;;
+        junit | oncall) echo "crusti-$1-plugin" ;;
         *) echo "crusti-$1" ;;
     esac
 }

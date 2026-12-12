@@ -6,7 +6,7 @@
 //! tabs of the site see it. If the browser has no storage the value lasts until the site is
 //! left.
 //!
-//! A plugin lists the keys it keeps (`Plugin::keeps`), and can keep no others. When another
+//! A plugin lists the keys it keeps (its manifest's `keeps`), and can keep no others. When another
 //! tab changes one of them, the core sends the plugin `CHANGED`, so two tabs that each kept
 //! something can merge.
 
@@ -28,11 +28,22 @@ thread_local! {
     static OWNERS: RefCell<HashMap<&'static str, &'static str>> = RefCell::new(HashMap::new());
 }
 
-/// Notes that a plugin keeps a key. `plugin::register` calls this. Panics if another plugin
+/// Notes that a plugin keeps a key. `load` calls this, after `free`. Panics if another plugin
 /// keeps the key already, or it is one of the core's own.
 pub fn own(key: &'static str, plugin: &'static str) {
     assert!(key != super::theme::KEY, "{key} is the core's, so {plugin} cannot keep it");
     OWNERS.with_borrow_mut(|owners| assert!(owners.insert(key, plugin).is_none(), "{key} is kept by a plugin already"));
+}
+
+/// Whether a plugin can keep a key: no plugin keeps it, and it is not one
+/// of the core's own.
+pub fn free(key: &str) -> bool {
+    key != super::theme::KEY && !OWNERS.with_borrow(|owners| owners.contains_key(key))
+}
+
+/// Forgets that a plugin keeps its keys, when it has stopped. What is kept stays.
+pub fn disown(plugin: &str) {
+    OWNERS.with_borrow_mut(|owners| owners.retain(|_, owner| *owner != plugin));
 }
 
 fn signal(key: &str) -> ArcRwSignal<Option<String>> {
@@ -46,11 +57,6 @@ fn signal(key: &str) -> ArcRwSignal<Option<String>> {
 /// What is kept under a key. Whatever reads this is told when the value changes.
 pub fn kept(key: &str) -> Option<String> {
     signal(key).get()
-}
-
-/// What is kept under a key, for code that answers a message and is not a view.
-pub fn kept_now(key: &str) -> Option<String> {
-    signal(key).get_untracked()
 }
 
 /// Keeps a value under a key. Nothing happens if it is kept already.
@@ -69,7 +75,12 @@ pub fn keep(key: &str, value: &str) {
 /// because a view must not change what it is reading while it is made.
 pub fn keep_soon(key: &str, value: String) {
     let key = key.to_string();
-    leptos::task::spawn_local(async move { keep(&key, &value) });
+    leptos::task::spawn_local(async move {
+        // Not if the plugin that keeps the key has stopped since.
+        if OWNERS.with_borrow(|owners| owners.contains_key(key.as_str())) {
+            keep(&key, &value);
+        }
+    });
 }
 
 /// Listens for what other tabs keep. Called once as the site starts.

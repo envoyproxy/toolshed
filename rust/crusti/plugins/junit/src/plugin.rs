@@ -5,15 +5,12 @@
 
 use super::views::{self, CLAIM};
 use super::{TestMonth, TestRun};
-use crusti_sdk::abi::Plugin;
+use crusti_sdk::abi::{Plugin, answered};
 use crusti_sdk::data::{self, Fetched};
 use crusti_sdk::model;
 use crusti_sdk::route::Route;
 use crusti_sdk::slot::{self, BranchYear, Cell, Commits, Crumb, Page, Period, Search, Searched};
 use crusti_sdk::view::{Node, View};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
-use serde_json::Value;
 use std::rc::Rc;
 
 /// The plugin's name.
@@ -31,19 +28,13 @@ pub static PLUGIN: Plugin = Plugin {
         (slot::SEARCH, |args| answered(args, search)),
         (slot::PAGE, |args| answered(args, page)),
         (slot::CRUMBS, |args| answered(args, crumbs)),
+        (super::RUNS, |args| answered(args, runs)),
     ],
     data: &[(super::TESTS.0, super::FILES.at)],
     section: Some((CLAIM.name, CLAIM.rest)),
     column: Some(("Tests", "tests")),
     ..Plugin::named(NAME)
 };
-
-/// Answers a request with what `with` makes of its arguments. There is no answer if the
-/// arguments are not what the request takes, or `with` has none.
-fn answered<A: DeserializeOwned, T: Serialize>(args: &Value, with: fn(&A) -> Option<T>) -> Option<Value> {
-    let args = serde::Deserialize::deserialize(args).ok()?;
-    serde_json::to_value(with(&args)?).ok()
-}
 
 /// The test results of some months, once all of them are fetched.
 pub struct Tested {
@@ -69,6 +60,27 @@ pub fn tested(months: &[String]) -> Option<Tested> {
             Fetched::Loading => return None,
             Fetched::Loaded(tests) => found.months.push(tests),
             fetched => found.problems |= fetched.is_problem(),
+        }
+    }
+    Some(found)
+}
+
+/// The runs another plugin asks for.
+fn runs(of: &super::RunsOf) -> Option<super::Runs> {
+    // All of them are asked for before any is waited for, so that they are fetched at once.
+    let fetched: Vec<Fetched<TestMonth>> = of.months.iter().map(|month| data::fetched(super::TESTS.0, month)).collect();
+    let mut found = super::Runs::default();
+    for (month, fetched) in of.months.iter().zip(fetched) {
+        match fetched {
+            Fetched::Loading => return Some(super::Runs { fetching: true, ..super::Runs::default() }),
+            Fetched::Loaded(tests) => {
+                found.runs.extend(super::runs_asked(&tests.runs, of));
+                if data::old(super::TESTS.0, month) {
+                    found.old.push(month.clone());
+                }
+            }
+            Fetched::Missing => found.missing.push(month.clone()),
+            _ => found.unread.push(month.clone()),
         }
     }
     Some(found)
@@ -150,7 +162,7 @@ mod tests {
     fn it_says_what_it_fills_and_reads() {
         let manifest = PLUGIN.manifest();
         assert_eq!(manifest.name, "junit");
-        assert_eq!(manifest.answers, [slot::PERIOD, slot::YEAR, slot::CELL, slot::SHOWN, slot::SEARCH, slot::PAGE, slot::CRUMBS]);
+        assert_eq!(manifest.answers, [slot::PERIOD, slot::YEAR, slot::CELL, slot::SHOWN, slot::SEARCH, slot::PAGE, slot::CRUMBS, "junit/runs"]);
         assert_eq!(manifest.data.iter().map(|data| (data.kind.as_str(), data.at.as_str())).collect::<Vec<_>>(), [("junit/tests", "junit/months/")]);
         assert_eq!(manifest.section.map(|section| (section.name, section.rest)), Some(("test".to_string(), true)));
         assert_eq!(manifest.column.map(|column| column.title), Some("Tests".to_string()));
@@ -178,6 +190,26 @@ mod tests {
         assert!(!found.iter().any(|node| matches!(node, Node::Fetching(_))), "{found:?}");
         crusti_sdk::data::give("junit/tests", "2026-04", Given::Failed);
         assert!(tested(&["2026-03".to_string(), "2026-04".to_string()]).is_some_and(|tested| tested.problems && tested.months.len() == 1));
+    }
+
+    #[test]
+    fn it_answers_another_plugin_with_the_runs_it_asks_for() {
+        let asked = |of: serde_json::Value| serde_json::from_value::<crate::Runs>(PLUGIN.ask(crate::RUNS, &of).unwrap()).unwrap();
+        let of = json!({ "months": ["2026-07", "2026-08", "2026-09"], "branch": "main", "shas": ["c0ffee1"], "ids": ["9"] });
+        assert!(asked(of.clone()).fetching);
+        let other = r#"{"sha": "beef000111", "branch": "main", "run_id": 8}, {"sha": "abc0000111", "branch": "release/v1.39", "run_id": "9"}"#;
+        crusti_sdk::data::give("junit/tests", "2026-07", Given::Loaded(MONTH.replace("]}]}", &format!("]}}, {other}]}}"))));
+        crusti_sdk::data::give("junit/tests", "2026-08", Given::Missing);
+        crusti_sdk::data::give("junit/tests", "2026-09", Given::Failed);
+        let found = asked(of);
+        // The run of the commit on its branch, and the run with the id, whatever its branch.
+        assert_eq!(found.runs.iter().map(|run| run.run_id.as_str()).collect::<Vec<_>>(), ["7", "9"]);
+        assert_eq!(found.runs[0].failed[0].target, "//a:test");
+        assert_eq!((found.fetching, found.missing, found.unread), (false, vec!["2026-08".to_string()], vec!["2026-09".to_string()]));
+        // A run is not found by another branch's commit, nor by a sha too short to be one, or
+        // one that cannot be cut at seven bytes.
+        let none = asked(json!({ "months": ["2026-07"], "branch": "release/v1.39", "shas": ["c0ffee1", "c0f", "c0ffee\u{e9}"] }));
+        assert!(none.runs.is_empty() && !none.fetching);
     }
 
     #[test]

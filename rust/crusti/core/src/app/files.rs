@@ -1,6 +1,6 @@
 //! The data as files, which is where all of it is from so far: JSON under where `config` says the
-//! data is. The core's kinds are where `model::FILES` says, and a plugin says where its own are
-//! with `keep`. There is a manifest of the files there, which `live` keeps up with. And what the bucket they are in lists of what else is kept in it.
+//! data is. The core's kinds are where `model::FILES` says, and a plugin's manifest says where its
+//! own are. There is a manifest of the files there, which `live` keeps up with. And what the bucket they are in lists of what else is kept in it.
 
 use super::source::{Finding, Getting, Got, Source, Tell};
 use super::{live, window};
@@ -27,10 +27,11 @@ thread_local! {
     static WHERE: RefCell<Where> = RefCell::new(Where::default());
 }
 
-/// The bytes of a file beside the site, such as a plugin. None if it could not be fetched.
-/// The fetch is given up after `BYTES_MS`, so that one that never answers does not hold up
-/// whatever waits for it.
-pub async fn bytes(url: &str) -> Option<Vec<u8>> {
+/// A wasm file beside the site, such as a plugin, compiled. It is compiled as it arrives, if
+/// it is served as wasm, so that it is ready when it has all arrived. None if it could not
+/// be fetched, and an error if it could not be compiled. The fetch is given up after
+/// `BYTES_MS`, so that one that never answers does not hold up whatever waits for it.
+pub async fn module(url: &str) -> Option<Result<js_sys::WebAssembly::Module, ()>> {
     let stop = web_sys::AbortController::new().ok()?;
     // Kept until the fetch is over, and then dropped with its timer.
     let give_up = Closure::<dyn FnMut()>::new({
@@ -39,15 +40,34 @@ pub async fn bytes(url: &str) -> Option<Vec<u8>> {
     });
     let window = web_sys::window()?;
     let timer = window.set_timeout_with_callback_and_timeout_and_arguments_0(give_up.as_ref().unchecked_ref(), BYTES_MS).ok()?;
-    let bytes = match request(url).abort_signal(Some(&stop.signal())).send().await {
-        Ok(response) if response.ok() => response.binary().await.ok(),
+    let module = match request(url).abort_signal(Some(&stop.signal())).send().await {
+        Ok(response) if response.ok() => {
+            let wasm = response.headers().get("content-type").is_some_and(|kind| kind.split(';').next().is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/wasm")));
+            let compiling = if wasm {
+                let response: web_sys::Response = response.into();
+                Some(js_sys::WebAssembly::compile_streaming(&js_sys::Promise::resolve(&wasm_bindgen::JsValue::from(response))))
+            } else {
+                // Something that serves it as anything else has it compiled once it is all here.
+                response.binary().await.ok().map(|bytes| js_sys::WebAssembly::compile(&js_sys::Uint8Array::from(&bytes[..])))
+            };
+            match compiling {
+                // Only an error of compiling says it is not wasm. Any other is of the fetch,
+                // as when it is cut short or given up while it is compiled as it arrives.
+                Some(compiling) => match wasm_bindgen_futures::JsFuture::from(compiling).await {
+                    Ok(module) => Some(module.dyn_into().map_err(|_| ())),
+                    Err(why) if why.is_instance_of::<js_sys::WebAssembly::CompileError>() => Some(Err(())),
+                    Err(_) => None,
+                },
+                None => None,
+            }
+        }
         _ => None,
     };
     window.clear_timeout_with_handle(timer);
-    bytes
+    module
 }
 
-/// How long `bytes` waits, in milliseconds.
+/// How long `module` waits, in milliseconds.
 const BYTES_MS: i32 = 30_000;
 
 /// A request of the bucket, which is always checked with it rather than taken from the browser's
@@ -106,7 +126,7 @@ pub fn changes(manifest: &Manifest, before: &Manifest) -> Vec<(What, bool)> {
 }
 
 thread_local! {
-    /// Where each kind's files are: the core's own, and those plugins have added with `keep`.
+    /// Where each kind's files are: the core's own, and those plugins have added.
     static KEPT: RefCell<Vec<(model::Kind, model::Files)>> = RefCell::new(model::FILES.to_vec());
 }
 
@@ -115,26 +135,9 @@ fn kept<T>(read: impl FnOnce(&[(model::Kind, model::Files)]) -> T) -> T {
     KEPT.with_borrow(|kept| read(kept))
 }
 
-/// Adds a kind to the file source: says where its files are, and returns the source to
-/// register it with. A plugin calls this for each kind it keeps as files, while it is being
-/// registered. Panics if a new kind is added after the site has started watching, because it
-/// would miss what the manifest had already said of its files. Also panics as
-/// `model::add_files` fails: if the kind is already kept elsewhere, or its files overlap
-/// another kind's.
-pub fn keep(kind: model::Kind, files: model::Files) -> Rc<dyn Source> {
-    KEPT.with_borrow_mut(|kept| {
-        let new = !kept.iter().any(|(of, _)| *of == kind);
-        assert!(!(new && super::fetch::started()), "{} must be kept before the site starts watching", kind.0);
-        if let Err(why) = model::add_files(kept, kind, files) {
-            panic!("{why}");
-        }
-    });
-    source()
-}
-
-/// Adds the kinds that a plugin loaded after the site started reads. Unlike `keep` it can be
-/// called once the site is watching, because nothing of the kinds has been fetched yet, so
-/// nothing the manifest said before matters. It fails as `model::add_files` does, and then
+/// Adds the kinds that a plugin reads to the file source: says where the files of each are.
+/// It can be called once the site is watching, because nothing of the kinds has been fetched
+/// yet, so nothing the manifest said before matters. It fails as `model::add_files` does, and then
 /// none is added.
 pub fn keep_loaded(reads: &[(model::Kind, model::Files)]) -> Result<Rc<dyn Source>, String> {
     KEPT.with_borrow_mut(|kept| {

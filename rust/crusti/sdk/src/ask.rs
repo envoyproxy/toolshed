@@ -3,11 +3,11 @@
 //! A plugin never calls another. It asks a request by name, with JSON arguments, and the core
 //! asks whichever plugins answer that request. If none has anything to say, the plugin that
 //! asked works without. A request is named for the plugin that asks it, such as
-//! `junit/log-mark`.
+//! `junit/log-mark`, and every other plugin may answer it. A plugin can also ask a request
+//! named for another plugin, such as `junit/runs`: only that plugin answers it.
 //!
-//! Who is asked depends on where the plugin runs. A plugin that is built on its own asks the
-//! core through what it imports (`abi`). A plugin that is built with the site, and a test,
-//! ask whatever `host` was given.
+//! Who is asked depends on where the plugin runs. As wasm, it asks the core through what it
+//! imports (`abi`). Elsewhere, as in a test or a command, it asks whatever `host` was given.
 
 use serde_json::Value;
 use std::cell::Cell;

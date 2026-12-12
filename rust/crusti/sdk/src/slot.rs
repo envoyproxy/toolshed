@@ -32,6 +32,23 @@ pub const PAGE: &str = "crusti/page";
 /// `Crumb`s.
 pub const CRUMBS: &str = "crusti/crumbs";
 
+/// What a plugin has in the header of every page. Given nothing, it answers with a `View`.
+/// Only a plugin with a section has a header: one that lists this and has no section is left
+/// out.
+pub const HEADER: &str = "crusti/header";
+/// A message: that another tab changed what the plugin keeps (`store`). Given a `Message`
+/// whose arguments are the `key`, what `was` kept and the `value` kept now.
+pub const CHANGED: &str = "crusti/changed";
+
+/// A message to a plugin: the arguments of the `Action` that carried it, and when it was
+/// sent, in UTC, to the millisecond.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Message {
+    pub args: serde_json::Value,
+    pub now: String,
+}
+
 /// A branch over a month, or on a day of it. An empty branch is all of them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -97,6 +114,10 @@ pub struct Searched {
 pub struct Page {
     /// What is after the section's name in the page's address.
     pub rest: String,
+    /// What the address asks of the page, after its `?`: each name and its value.
+    pub query: Vec<(String, String)>,
+    /// Where the site's data is, to link to a file of it.
+    pub data: String,
     /// The months that have reports.
     pub months: Vec<String>,
     /// This year.

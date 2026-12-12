@@ -2,8 +2,7 @@
 //!
 //! A plugin does not draw. It returns a `View`: plain data that names components the core
 //! has. The core renders it (`app::render`), so every plugin looks like the rest of the site.
-//! The one exception is `Node::Widget`, which a plugin draws itself. A `View` is serializable, so a plugin that is
-//! not built with the site can return one too.
+//! A `View` crosses from the plugin to the core as JSON.
 //!
 //! Nothing here touches the browser, so a plugin's views are tested natively.
 //!
@@ -81,10 +80,8 @@ pub enum State {
 
 /// A message to a plugin. The core sends it when the reader does what carries it, such as
 /// following a link. `name` starts with a plugin's name and a `/`, and the core sends it to
-/// that plugin. The core does not check which plugin's view carried it if the plugin was
-/// built with the site: those are trusted not to send each other's messages. The view of a
-/// plugin that was loaded keeps only the actions and widgets named for that plugin (`own`).
-/// A plugin that is loaded is not sent messages yet, so its own actions do nothing.
+/// that plugin, as a request of that name. A plugin's view keeps only the actions named for
+/// that plugin (`own`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Action {
@@ -328,6 +325,54 @@ pub struct Fold {
     pub more: Option<String>,
 }
 
+/// When something on a calendar is, as of today.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum When {
+    Past,
+    Now,
+    #[default]
+    Coming,
+}
+
+/// A day of a week of a calendar. `text` is its number, and `title` says the day in full.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Day {
+    pub text: String,
+    pub title: String,
+    pub today: bool,
+    /// Whether it is a day of another month than the calendar's.
+    pub other: bool,
+}
+
+/// Something that lasts some days of a week of a calendar, drawn under them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Span {
+    /// The first of its days: 1 is the first day of the week, and 7 the last.
+    pub from: u8,
+    /// How many days it lasts. What is past the end of the week is not drawn.
+    pub days: u8,
+    pub of: View,
+    /// What is said of it on hover.
+    pub title: String,
+    /// It in words, for those who cannot see which days it is under.
+    pub said: String,
+    pub when: When,
+    /// Which of the site's hues it is in, from 1. The stylesheet has eight. None is no hue.
+    pub hue: Option<u8>,
+    /// Whether it is marked as not what was planned.
+    pub marked: bool,
+}
+
+/// A week of a calendar: seven days, and what lasts some of them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Week {
+    pub days: Vec<Day>,
+    pub spans: Vec<Span>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Node {
     Text(String),
@@ -397,7 +442,7 @@ pub enum Node {
     Tabs(Vec<Tab>),
     Status(Status),
     /// Several nodes in one place. The nodes after it keep their places when it grows or
-    /// shrinks, so a widget after it is not drawn again.
+    /// shrinks, so what is after it is not drawn again.
     Group(View),
     /// The title of a page.
     Title {
@@ -441,25 +486,26 @@ pub enum Node {
         labels: Vec<(usize, String)>,
     },
     Fold(Fold),
-    /// Something the plugin draws itself, for what the components above cannot express. `name`
-    /// is one of the widgets the plugin registered, and `args` is passed to it. A plugin that
-    /// uses this carries its own drawing code. The widget is drawn again only when its name,
-    /// its arguments or its place in the view change, so it can keep state of its own.
-    Widget {
+    /// A title between a link to what is before it and a link to what is after it, as a
+    /// month has. Each link is where it goes and what it is called, and is only made if it is
+    /// safe (`safe_href`).
+    Steps {
         #[serde(default)]
-        name: String,
+        title: String,
         #[serde(default)]
-        args: serde_json::Value,
+        before: Option<(String, String)>,
+        #[serde(default)]
+        after: Option<(String, String)>,
     },
+    /// A calendar: weeks under the names of their days, each week from a Sunday.
+    Calendar(Vec<Week>),
 }
 
-/// Leaves a view with only what is the plugin's own: an action is taken off a link, and a
-/// widget is dropped, unless its name starts with the plugin's name and a `/`. The core does
-/// this to every view of a plugin that was loaded, so that it cannot send another plugin's
-/// messages or draw another plugin's widgets.
+/// Leaves a view with only what is the plugin's own: an action is taken off a link, unless
+/// its name starts with the plugin's name and a `/`. The core does this to every view of a
+/// plugin, so that it cannot send another plugin's messages.
 pub fn own(view: &mut View, plugin: &str) {
     let named = |name: &str| name.strip_prefix(plugin).is_some_and(|rest| rest.starts_with('/'));
-    view.retain(|node| !matches!(node, Node::Widget { name, .. } if !named(name)));
     for node in view {
         match node {
             Node::Link(link) => link.act = link.act.take().filter(|act| named(&act.name)),
@@ -472,6 +518,7 @@ pub fn own(view: &mut View, plugin: &str) {
                 }
             }
             Node::Fold(fold) => fold.items.iter_mut().for_each(|item| own(&mut item.head, plugin)),
+            Node::Calendar(weeks) => weeks.iter_mut().flat_map(|week| &mut week.spans).for_each(|span| own(&mut span.of, plugin)),
             _ => {}
         }
     }
@@ -496,34 +543,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_view_keeps_only_the_actions_and_widgets_of_its_plugin() {
+    fn a_view_keeps_only_the_actions_of_its_plugin() {
         let link = |name: &str| Node::Link(Link { text: "a".into(), act: Some(Action { name: name.into(), args: serde_json::Value::Null }), ..Link::default() });
-        let widget = |name: &str| Node::Widget { name: name.into(), args: serde_json::Value::Null };
         let acts = |node: &Node| matches!(node, Node::Link(link) if link.act.is_some());
         let mut view = vec![
             link("junit/look"),
             link("oncall/look"),
             link("junit"),
             link("junitx/look"),
-            widget("junit/chart"),
-            widget("oncall/calendar"),
-            Node::Group(vec![link("oncall/look"), widget("oncall/calendar")]),
+            Node::Group(vec![link("oncall/look")]),
             Node::Section { name: "x".into(), of: vec![Node::Line(vec![link("oncall/look")])] },
-            Node::Table(Table { rows: vec![vec![Cell::Of(vec![link("oncall/look"), widget("oncall/calendar")]), Cell::Head(vec![link("junit/look")])]], ..Table::default() }),
+            Node::Table(Table { rows: vec![vec![Cell::Of(vec![link("oncall/look")]), Cell::Head(vec![link("junit/look")])]], ..Table::default() }),
             Node::Fold(Fold { items: vec![Item { head: vec![link("oncall/look")], ..Item::default() }], ..Fold::default() }),
+            Node::Calendar(vec![Week { spans: vec![Span { of: vec![link("oncall/look")], ..Span::default() }], ..Week::default() }]),
         ];
         own(&mut view, "junit");
         assert_eq!(view.len(), 9);
+        let Node::Calendar(weeks) = &view[8] else { panic!() };
+        assert!(!acts(&weeks[0].spans[0].of[0]));
         assert!(acts(&view[0]) && !acts(&view[1]) && !acts(&view[2]) && !acts(&view[3]));
-        assert_eq!(view[4], widget("junit/chart"));
         // The links stay, without what they would send.
-        assert_eq!(view[5], Node::Group(vec![Node::Link(Link { text: "a".into(), ..Link::default() })]));
-        let Node::Section { of, .. } = &view[6] else { panic!() };
+        assert_eq!(view[4], Node::Group(vec![Node::Link(Link { text: "a".into(), ..Link::default() })]));
+        let Node::Section { of, .. } = &view[5] else { panic!() };
         assert!(matches!(&of[0], Node::Line(of) if !acts(&of[0])));
-        let Node::Table(table) = &view[7] else { panic!() };
+        let Node::Table(table) = &view[6] else { panic!() };
         assert!(matches!(&table.rows[0][0], Cell::Of(of) if of.len() == 1 && !acts(&of[0])));
         assert!(matches!(&table.rows[0][1], Cell::Head(of) if acts(&of[0])));
-        let Node::Fold(fold) = &view[8] else { panic!() };
+        let Node::Fold(fold) = &view[7] else { panic!() };
         assert!(!acts(&fold.items[0].head[0]));
     }
 
@@ -559,23 +605,22 @@ mod tests {
     fn a_missing_field_is_its_default() {
         let link: Link = serde_json::from_str(r##"{"text": "a", "href": "#/a"}"##).unwrap();
         assert_eq!(link, Link { href: Some("#/a".into()), text: "a".into(), ..Link::default() });
-        let view: View = serde_json::from_str(r#"[{"Heading": {"text": "a"}}, {"Widget": {"name": "x/y"}}, {"Bars": {"points": [{"value": 1.0}]}},
+        let view: View = serde_json::from_str(r#"[{"Heading": {"text": "a"}}, {"Bars": {"points": [{"value": 1.0}]}},
             {"Table": {"rows": [[{"Count": {"text": "3"}}]]}}, {"Link": {"icon": {"paths": ["M0 0"]}}}]"#)
         .unwrap();
         assert_eq!(view[0], Node::Heading { text: "a".into(), tone: Tone::Plain });
-        assert_eq!(view[1], Node::Widget { name: "x/y".into(), args: serde_json::Value::Null });
         let view: View = serde_json::from_str(r#"[{"Mark": {"why": "failed"}}, {"Said": {"text": "Failing"}}]"#).unwrap();
         assert_eq!(view[0], Node::Mark { state: State::Quiet, why: "failed".into() });
         assert_eq!(view[1], Node::Said { text: "Failing".into(), title: None, state: State::Quiet });
-        let view: View = serde_json::from_str(r#"[{"Heading": {"text": "a"}}, {"Widget": {"name": "x/y"}}, {"Bars": {"points": [{"value": 1.0}]}},
+        let view: View = serde_json::from_str(r#"[{"Heading": {"text": "a"}}, {"Bars": {"points": [{"value": 1.0}]}},
             {"Table": {"rows": [[{"Count": {"text": "3"}}]]}}, {"Link": {"icon": {"paths": ["M0 0"]}}}]"#)
         .unwrap();
-        assert_eq!(view[2], Node::Bars { name: String::new(), points: vec![Point { value: Some(1.0), ..Point::default() }], most: 0.0 });
+        assert_eq!(view[1], Node::Bars { name: String::new(), points: vec![Point { value: Some(1.0), ..Point::default() }], most: 0.0 });
         let count = Cell::Count { text: "3".into(), shade: None, value: 0.0, most: 0.0 };
-        assert_eq!(view[3], Node::Table(Table { rows: vec![vec![count]], ..Table::default() }));
+        assert_eq!(view[2], Node::Table(Table { rows: vec![vec![count]], ..Table::default() }));
     }
 
-    // A view crosses to a plugin that is not built with the site as JSON.
+    // A view crosses from a plugin to the core as JSON.
     #[test]
     fn a_view_survives_being_serialized() {
         let view: View = vec![
@@ -628,7 +673,6 @@ mod tests {
             Node::Status(Status { state: Some((State::Warn, "something is due soon".into())), ..Status::default() }),
             Node::Group(vec![Node::problem("a"), Node::note("b")]),
             Node::Fold(Fold { key: Some("junit/k".into()), summary: "1 failed".into(), tone: Tone::Failed, items: vec![Item::default()], more: None }),
-            Node::Widget { name: "oncall/calendar".into(), args: serde_json::json!({"month": "2026-12"}) },
         ];
         let json = serde_json::to_string(&view).unwrap();
         assert_eq!(serde_json::from_str::<View>(&json).unwrap(), view);

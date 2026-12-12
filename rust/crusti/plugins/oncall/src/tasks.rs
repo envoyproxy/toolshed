@@ -12,7 +12,7 @@
 use super::reviews::{Ci, CiChecks, Decision, Review, reviews};
 use super::same_login;
 use super::{Had, Known};
-use crusti::model::{day_of, is_monday, seconds_of, time_of};
+use crusti_sdk::model::{day_of, is_monday, seconds_of, time_of};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;

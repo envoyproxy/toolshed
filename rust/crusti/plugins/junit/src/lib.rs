@@ -2,15 +2,15 @@
 //!
 //! JUnit is a plugin that is built on its own: `plugin` is what it tells the core and how it
 //! fills CI's pages, and the crate in `plugin/` exports that as the wasm file the site loads.
-//! This crate is a library, so that a plugin built with the site can use what is here too. It
-//! depends on the SDK only.
+//! This crate is a library, so that the `oncall` command can read test results with it, and
+//! other plugins can name its requests. It depends on the SDK only.
 
 pub mod plugin;
 pub mod views;
 
 use crusti_sdk::model::{Commit, Files, Kind, Named, Reason, bad_runs, fingerprint, forge, string_or_number, week_of, words_match};
 use crusti_sdk::view::Icon;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 /// The test results of a month, as a kind of data.
@@ -31,6 +31,44 @@ pub fn log_mark(log: &str) -> Option<Icon> {
     crusti_sdk::ask::first_that(LOG_MARK, &serde_json::json!({ "log": log }), drawn)
 }
 
+/// A request to this plugin, from a plugin that needs or wants it: the runs of some commits,
+/// and some runs by their ids, from the test results of some months. Its arguments are a
+/// `RunsOf`, and the answer is a `Runs`. There is no answer if this plugin is not there.
+pub const RUNS: &str = "junit/runs";
+
+/// Which runs `RUNS` is asked for: those of `branch` on the commits `shas`, each by at least
+/// the first seven characters of its sha, and those with the `ids`, on any branch. They are
+/// looked for in the test results of `months`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RunsOf {
+    pub months: Vec<String>,
+    pub branch: String,
+    pub shas: Vec<String>,
+    pub ids: Vec<String>,
+}
+
+/// The answer to `RUNS`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Runs {
+    /// Whether the test results are still being fetched. Nothing else is said until they are.
+    pub fetching: bool,
+    pub runs: Vec<TestRun>,
+    /// The months whose test results could not be fetched or read.
+    pub unread: Vec<String>,
+    /// The months that have no test results.
+    pub missing: Vec<String>,
+    /// The months whose test results are from before they last changed.
+    pub old: Vec<String>,
+}
+
+/// The runs asked for, of those in some test results.
+pub fn runs_asked<'a>(runs: impl IntoIterator<Item = &'a TestRun>, of: &RunsOf) -> Vec<TestRun> {
+    let on = |run: &TestRun| run.branch == of.branch && of.shas.iter().any(|sha| sha.get(..7).is_some_and(|sha| run.sha.starts_with(sha)));
+    runs.into_iter().filter(|run| on(run) || of.ids.contains(&run.run_id)).cloned().collect()
+}
+
 /// The runs of a month whose test results are kept, as `junit/months/<month>.json`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default)]
@@ -40,7 +78,7 @@ pub struct TestMonth {
 }
 
 /// A run, and what its tests said.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct TestRun {
     #[serde(deserialize_with = "string_or_number")]
@@ -58,7 +96,7 @@ pub struct TestRun {
     pub failed: Vec<TestFailure>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct TestCounts {
     pub targets: u32,
@@ -81,7 +119,7 @@ pub fn path_target(path: &str) -> String {
 }
 
 /// A target which failed in a job, in some or all of its shards.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct TestFailure {
     pub target: String,

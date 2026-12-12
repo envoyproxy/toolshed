@@ -2,15 +2,14 @@
 //! it is served from as well, or from elsewhere, as `config` says.
 //!
 //! What is read from the reports and worked out from them is in `model` and `route`, which have
-//! nothing to do with the browser, and `app` is the pages, and `favicon` its icon. Plugins are
-//! crates of their own, built against this one: `app::plugin` defines what a plugin is,
-//! `view` what a plugin can ask the core to show, and `ask` how plugins ask each other for
-//! things. A plugin can also be built on its own and loaded as the site starts (`app::load`):
-//! it is built against `crusti-sdk` only, which has `view` and the ABI.
+//! nothing to do with the browser, and `app` is the pages, and `favicon` its icon. A plugin is
+//! built on its own, against `crusti-sdk` only, and loaded as the site starts (`app::load`).
+//! `app::plugin` is what the pages ask of the plugins, `view` what a plugin can ask the core
+//! to show, and `ask` how plugins ask each other for things.
 
 #[cfg(target_arch = "wasm32")]
 pub mod app;
 pub mod ask;
 pub mod config;
 pub mod favicon;
-pub use crusti_sdk::{abi, chart, forge, model, route, slot, view};
+pub use crusti_sdk::{abi, chart, core, forge, model, route, slot, view};

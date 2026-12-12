@@ -3,7 +3,7 @@
 //! green lately, from the reports.
 
 use super::{Ci, Decision, Deploy, Issue, Known, Pull, Tasks, Viewed, is_branch, viewed_key};
-use crusti::model::{Commit, Report, age_since, failure_of, is_failed, job_label, job_labels, seconds_of};
+use crusti_sdk::model::{Commit, Report, age_since, failure_of, is_failed, job_label, job_labels, seconds_of};
 use crusti_junit::{TestFailure, TestRun, failed_count, runs_of_commit};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -584,7 +584,7 @@ pub const RAN_DAYS: i64 = 7;
 /// as they are kept by the month they were made in, and a day more, so that those of a day are
 /// all of them, whenever in it it is.
 pub fn ran_months(now: &str) -> Vec<String> {
-    crusti::model::months_back(now, ((RAN_DAYS + 1) * 24) as u32)
+    crusti_sdk::model::months_back(now, ((RAN_DAYS + 1) * 24) as u32)
 }
 
 /// Which jobs failed twice in a row, `repeats`, as of `now` (`YYYY-MM-DDTHH:MM:SSZ`): those of
@@ -629,7 +629,7 @@ fn ran<'a>(history: &[(&'a Report, &'a Commit)], branch: &str, workflow: &str) -
     for (report, commit) in history {
         let Some(outcomes) = commit.checks.get(workflow) else { continue };
         let failures = report.branches.get(branch).map(|b| b.failures.as_slice()).unwrap_or_default();
-        let jobs = |failure: Option<&crusti::model::Failure>| {
+        let jobs = |failure: Option<&crusti_sdk::model::Failure>| {
             let mut jobs = failure.map(|failure| failure.jobs.clone()).unwrap_or_default();
             jobs.sort();
             jobs.dedup();
@@ -726,7 +726,7 @@ pub fn gaps<'a>(reports: &[&'a Report]) -> Vec<&'a str> {
 /// month their runs were made in, which may be after the commit's, its own, and the one after it,
 /// if that has come.
 fn months_of(commit: &Commit, now: &str) -> Vec<String> {
-    crusti::model::day_of(&commit.date).map(|day| crusti::model::month_and_next(&day[..7], now)).unwrap_or_default()
+    crusti_sdk::model::day_of(&commit.date).map(|day| crusti_sdk::model::month_and_next(&day[..7], now)).unwrap_or_default()
 }
 
 /// The months whose test results are of the commits `listed`, as of `now`, as `months_of` has
@@ -974,7 +974,7 @@ impl Tasks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crusti::model::not_green_since;
+    use crusti_sdk::model::not_green_since;
 
     fn report(json: &str) -> Report {
         serde_json::from_str(json).unwrap()
@@ -1011,7 +1011,7 @@ mod tests {
         };
         let (was, now) = (deploys("abc"), deploys("def"));
         assert_eq!((was.key(), now.key()), ("#8".to_string(), "#8".to_string()));
-        assert_ne!(crusti::model::fingerprint(&was), crusti::model::fingerprint(&now));
+        assert_ne!(crusti_sdk::model::fingerprint(&was), crusti_sdk::model::fingerprint(&now));
     }
 
     #[test]
@@ -1502,7 +1502,7 @@ mod tests {
     type Found = (String, [(String, Option<String>); 2], bool);
 
     fn repeats_of(reports: &[&Report]) -> Vec<Found> {
-        let history = crusti::model::history_of(reports, "main");
+        let history = crusti_sdk::model::history_of(reports, "main");
         repeated(&history, "main", &gaps(reports), &[]).into_iter().map(|r| (format!("{}: {}", r.workflow, r.job), r.runs, r.latest)).collect()
     }
 
@@ -1653,7 +1653,7 @@ mod tests {
         // one made after the gap, on a commit before it, is after it, so not in a row with one
         // before it; one made before it is as its commit is.
         let reports = [&before, &after];
-        let history = crusti::model::history_of(&reports, "main");
+        let history = crusti_sdk::model::history_of(&reports, "main");
         let made = |run_id: &str, created_at: &str| TestRun { run_id: run_id.into(), created_at: created_at.into(), ..TestRun::default() };
         let latest = |runs: &[&TestRun]| repeated(&history, "main", &gaps(&reports), runs).iter().map(|r| r.latest).collect::<Vec<_>>();
         assert_eq!(latest(&[&made("1", "2026-11-30T22:30:00Z")]), vec![false]);
@@ -1661,7 +1661,7 @@ mod tests {
         // As an old commit run again after it is.
         let both = reported("2026-11-30T23:30:00Z", "2026-11-30", 23, &[("c0", &[failed(2, &["compile"])]), ("c1", &[failed(1, &["compile"])])]).0;
         let both = month(both, false, "2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z");
-        let history = crusti::model::history_of(&[&both], "main");
+        let history = crusti_sdk::model::history_of(&[&both], "main");
         let gap = gaps(&[&both, &december]);
         assert_eq!(gap, vec!["2026-11-30T23:30:00Z"]);
         assert_eq!(repeated(&history, "main", &gap, &[]).len(), 1);
@@ -1671,7 +1671,7 @@ mod tests {
         let nov = month(reported("2026-11-30T23:30:00Z", "2026-11-30", 21, &[("c1", &[failed(1, &["compile"])])]).0, false, "2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z");
         let dec = month(reported("2026-12-07T12:00:00Z", "2026-11-30", 22, &[("c0", &[failed(2, &["compile"])])]).0, false, "2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z");
         let reports = [&nov, &dec];
-        let history = crusti::model::history_of(&reports, "main");
+        let history = crusti_sdk::model::history_of(&reports, "main");
         let gap = gaps(&reports);
         assert_eq!(gap, vec!["2026-11-30T23:30:00Z"]);
         assert!(repeated(&history, "main", &gap, &[]).is_empty());
@@ -1679,7 +1679,7 @@ mod tests {
         // Though both in the report of after it, on commits of before it, are in a row.
         let dec = month(reported("2026-12-07T12:00:00Z", "2026-11-30", 22, &[("c0", &[failed(2, &["compile"])]), ("c1", &[failed(1, &["compile"])])]).0, false, "2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z");
         let reports = [&nov, &dec];
-        let history = crusti::model::history_of(&reports, "main");
+        let history = crusti_sdk::model::history_of(&reports, "main");
         assert_eq!(gaps(&reports), vec!["2026-11-30T23:30:00Z"]);
         assert_eq!(repeated(&history, "main", &gaps(&reports), &[]).iter().map(|r| r.latest).collect::<Vec<_>>(), vec![true]);
         // And it has run as late as its report began, at the earliest, though its commit is older.
@@ -1688,7 +1688,7 @@ mod tests {
         assert!(after("2026-12-08T00:00:00Z"));
         assert!(!after("2026-12-08T00:00:01Z"));
         // Unless the newer is of the report of before it, as what ran after it is not had.
-        let history = crusti::model::history_of(&[&both], "main");
+        let history = crusti_sdk::model::history_of(&[&both], "main");
         assert_eq!(repeated(&history, "main", &gaps(&[&both, &december]), &[]).iter().map(|r| r.latest).collect::<Vec<_>>(), vec![false]);
         // Nor is there a gap after the report of now, nor after one of all of its month.
         assert!(gaps(&[&both]).is_empty());
@@ -1705,7 +1705,7 @@ mod tests {
             main.generated = generated.to_string();
             main.branches.get_mut("main").unwrap().history.iter_mut().filter(|c| c.sha == "c0").for_each(|c| c.queued = vec!["Build".into()]);
             let runs: Vec<&TestRun> = runs.iter().collect();
-            let history = crusti::model::history_of(&[&main], "main");
+            let history = crusti_sdk::model::history_of(&[&main], "main");
             let list = List::failing(&crate::failing_commits(&history, now, None, 24, &[]), "main", 24, now, None, Some(&runs), known, &[]);
             let items = list.items.iter().map(|item| (item.title.clone(), item.failed, item.notes.iter().map(|note| note.failed).collect::<Vec<_>>())).collect::<Vec<_>>();
             (list.status, list.why, items)
@@ -1713,7 +1713,7 @@ mod tests {
         let listed = |commits: &[&[Run]], known: Known, now: &str| {
             let (main, runs) = branch(commits);
             let runs: Vec<&TestRun> = runs.iter().collect();
-            let history = crusti::model::history_of(&[&main], "main");
+            let history = crusti_sdk::model::history_of(&[&main], "main");
             let repeats = as_of(repeated(&history, "main", &[], &runs), now, &runs);
             let list = List::failing(&crate::failing_commits(&history, now, None, 24, &repeats), "main", 24, now, None, Some(&runs), known, &repeats);
             let items = list.items.iter().map(|item| (item.title.clone(), item.failed, item.notes.iter().map(|note| note.failed).collect::<Vec<_>>())).collect::<Vec<_>>();
@@ -1760,7 +1760,7 @@ mod tests {
             main.generated = "2026-12-07T16:59:59Z".to_string();
             main.until = "2027-01-01T00:00:00Z".to_string();
             main.branches.get_mut("main").unwrap().history.iter_mut().filter(|c| c.sha == "c0").for_each(|c| c.queued = vec!["Build".into()]);
-            let history = crusti::model::history_of(&[&main], "main");
+            let history = crusti_sdk::model::history_of(&[&main], "main");
             let list = List::failing(&failing_commits(&history, later, heard, 24, &[]), "main", 24, later, heard, None, Known::Complete, &[]);
             (list.status, list.why)
         };
@@ -1801,7 +1801,7 @@ mod tests {
         let stopped = listed(&[&[failed(3, &["compile"])], &[failed(2, &["compile"])]], Known::Complete, gone);
         assert_eq!(stopped, (Status::Clear, "Nothing failing", vec![]));
         let (main, _) = branch(&[&[failed(3, &["compile"])], &[failed(2, &["compile"])]]);
-        let history = crusti::model::history_of(&[&main], "main");
+        let history = crusti_sdk::model::history_of(&[&main], "main");
         let repeats = as_of(repeated(&history, "main", &[], &[]), gone, &[]);
         assert_eq!((repeats.len(), repeats[0].latest, repeats[0].at.as_str()), (1, false, "2026-12-07T11:00:00Z"));
         // As of when the run was made, if its test results say, as an old commit may be run
@@ -1836,7 +1836,7 @@ mod tests {
     fn test_results_are_of_the_months_of_the_commits_listed() {
         let (november, _) = reported("2026-12-01T00:10:00Z", "2026-11-30", 23, &[("old", &[failed(1, &["compile"])])]);
         let (december, _) = reported("2026-12-07T12:00:00Z", "2026-12-07", 11, &[("new", &[failed(2, &["compile"])])]);
-        let history = crusti::model::history_of(&[&november, &december], "main");
+        let history = crusti_sdk::model::history_of(&[&november, &december], "main");
         let now = "2026-12-07T12:00:00Z";
         // Of each commit's month, and the next, if it has come, as runs are kept by when they
         // were made, but those of the last hours, which are had otherwise.

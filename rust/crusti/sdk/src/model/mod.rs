@@ -24,7 +24,7 @@ use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
 
 /// How the runs of a workflow, or of several, concluded.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, serde::Serialize)]
 #[serde(default)]
 pub struct Counts {
     pub success: u32,
@@ -36,7 +36,7 @@ pub struct Counts {
 }
 
 /// A day of a branch.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, serde::Serialize)]
 #[serde(default)]
 pub struct Day {
     pub commits: u32,
@@ -48,7 +48,7 @@ pub struct Day {
 
 /// A run of a workflow which failed, or in which jobs that are allowed to fail did, and those
 /// jobs.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, serde::Serialize)]
 #[serde(default)]
 pub struct Failure {
     pub sha: String,
@@ -78,7 +78,7 @@ pub struct Commit {
 }
 
 /// A branch, over the period of a report.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, serde::Serialize)]
 #[serde(default)]
 pub struct Branch {
     pub commits: u32,
@@ -105,7 +105,7 @@ impl Branch {
 }
 
 /// A report, of a month.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, serde::Serialize)]
 #[serde(default)]
 pub struct Report {
     pub schema: u32,

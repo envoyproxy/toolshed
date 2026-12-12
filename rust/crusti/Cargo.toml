@@ -1,7 +1,7 @@
-# The site: the core and the plugins it is built with, as one wasm binary for trunk. The core
-# is `core`, and each plugin is a crate under `plugins`. A plugin that is built on its own
-# (JUnit and EngFlow) is not loaded as a dependency: `plugins.sh` builds it to a wasm file
-# beside the site. JUnit's library is still a dependency of on-call, which reads test results.
+# The site: the core, as one wasm binary for trunk. The core is `core`, and each plugin is a
+# crate under `plugins`. No plugin is a dependency of the site: `plugins.sh` builds each to a
+# wasm file beside it, which the site loads. JUnit's library is a dependency of on-call, for
+# the names of what it asks JUnit, and for the `oncall` command, which reads test results.
 [package]
 name = "crusti-site"
 version.workspace = true
@@ -18,8 +18,8 @@ doc = false
 # `default-members` is every member, so that commands without `--workspace` cover them all. Add
 # a new crate to both.
 [workspace]
-members = [".", "core", "plugins/engflow", "plugins/junit", "plugins/junit/plugin", "plugins/oncall", "sdk"]
-default-members = [".", "core", "plugins/engflow", "plugins/junit", "plugins/junit/plugin", "plugins/oncall", "sdk"]
+members = [".", "core", "plugins/engflow", "plugins/junit", "plugins/junit/plugin", "plugins/oncall", "plugins/oncall/plugin", "sdk"]
+default-members = [".", "core", "plugins/engflow", "plugins/junit", "plugins/junit/plugin", "plugins/oncall", "plugins/oncall/plugin", "sdk"]
 
 [workspace.package]
 version = "0.4.0"
@@ -39,8 +39,6 @@ web-sys = { version = "0.3", features = ["AbortController", "AbortSignal", "Docu
 # The site is only built for the web.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 crusti.workspace = true
-crusti-junit.workspace = true
-crusti-oncall.workspace = true
 
 # What its tests check of the plugins, which runs natively.
 [dev-dependencies]
@@ -57,6 +55,9 @@ panic = "abort"
 # The plugins that are built on their own are served as cargo builds them, so the names of
 # their functions are left out. The site's own wasm is stripped by Trunk.
 [profile.release.package.crusti-junit-plugin]
+strip = true
+
+[profile.release.package.crusti-oncall-plugin]
 strip = true
 
 [profile.release.package.crusti-engflow]

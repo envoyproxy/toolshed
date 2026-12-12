@@ -25,10 +25,9 @@ use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
-/// Starts the site with these plugins, registered in this order. The plugins that are built
-/// on their own are loaded too, after these: those the page lists (`load::listed`), and any the site's
-/// configuration adds.
-pub fn start(plugins: Vec<plugin::Plugin>) {
+/// Starts the site, and loads its plugins: those the page lists (`load::listed`), and any the
+/// site's configuration adds.
+pub fn start() {
     console_error_panic_hook::set_once();
     // Where the data is is found first, as all that is on the page, the header too, is fetched
     // from there, from as soon as it is. Not with leptos' `spawn_local`, as what that runs on is
@@ -45,11 +44,8 @@ pub fn start(plugins: Vec<plugin::Plugin>) {
         }
         let listed = all;
         crate::ask::on_ask(load::asked);
-        // What plugins built with the site ask goes to the answers here, from the start, so
-        // that whatever asks before anything answers is drawn again when something does.
-        crusti_sdk::ask::host(crate::ask::nth);
-        mount_to_body(move || app(plugins));
-        // After the plugins built with the site are registered, and without the page waiting.
+        mount_to_body(app);
+        // Without the page waiting.
         wasm_bindgen_futures::spawn_local(load::load_all(listed));
     });
 }
@@ -116,18 +112,50 @@ impl Day {
         let minute = RwSignal::new(today()[..16].to_string());
         provide_context(Day(day));
         provide_context(Minute(minute));
-        let look = Closure::<dyn Fn()>::new(move || {
-            let now = today();
-            for (signal, now) in [(day, &now[..10]), (minute, &now[..16])] {
-                if signal.get_untracked() != now {
-                    // The clock moving on redraws the page without new data.
-                    flash::quiet();
-                    signal.set(now.to_string());
-                }
+        CLOCK.set(Some((day, minute)));
+        // Looked at as each minute starts, so that ages are kept up to date. No more often,
+        // which would only wake the page: what arrives in the meantime looks itself (`look`).
+        let each: Timed = Default::default();
+        let again = each.clone();
+        let wait = move || {
+            // A little after the minute starts, as a timer may fire early.
+            let left = 60_000 - (js_sys::Date::now() as i64).rem_euclid(60_000) + 50;
+            if let Some(each) = again.borrow().as_ref() {
+                let _ = window().set_timeout_with_callback_and_timeout_and_arguments_0(each.as_ref().unchecked_ref(), left as i32);
             }
-        });
-        let _ = window().set_interval_with_callback_and_timeout_and_arguments_0(look.as_ref().unchecked_ref(), 60_000);
-        look.forget();
+        };
+        let waits = wait.clone();
+        *each.borrow_mut() = Some(Closure::new(move || {
+            // The clock moving on redraws the page without new data.
+            look(true);
+            waits();
+        }));
+        wait();
+    }
+}
+
+/// A function a timer calls, kept so that it can set the timer again itself.
+type Timed = std::rc::Rc<std::cell::RefCell<Option<Closure<dyn Fn()>>>>;
+
+thread_local! {
+    /// The day and the minute, as the page was last told of them.
+    static CLOCK: std::cell::Cell<Option<(RwSignal<String>, RwSignal<String>)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Looks at the clock, and tells whoever reads the day or the minute if it has moved on.
+/// Called as each minute starts, and when something arrives: what has just arrived may have
+/// been made this minute, and nothing believes a time later than now. `quiet` is whether what
+/// is drawn again should not flash, as when nothing but the clock has changed.
+pub fn look(quiet: bool) {
+    let Some((day, minute)) = CLOCK.get() else { return };
+    let now = today();
+    for (signal, now) in [(day, &now[..10]), (minute, &now[..16])] {
+        if signal.get_untracked() != now {
+            if quiet {
+                flash::quiet();
+            }
+            signal.set(now.to_string());
+        }
     }
 }
 
@@ -154,14 +182,9 @@ pub fn this_year() -> i32 {
     today().get(..4).and_then(|year| year.parse().ok()).unwrap_or(2026)
 }
 
-fn app(plugins: Vec<plugin::Plugin>) -> impl IntoView {
+fn app() -> impl IntoView {
     let stores = fetch::Stores::provide();
     Day::provide();
-    // Plugins register before the route is first read, because their claims are part of
-    // parsing it, and after the day is provided, because a `provides` hook may read it.
-    for plugin in plugins {
-        plugin::register(plugin);
-    }
     store::listen();
     let route = RwSignal::new(current_route());
     ROUTE.set(Some(route));
