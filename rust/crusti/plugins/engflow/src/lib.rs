@@ -12,7 +12,7 @@ use serde_json::Value;
 const LOG_MARK: &str = "junit/log-mark";
 
 /// The plugin. It does nothing without JUnit, but loads without it.
-pub static PLUGIN: Plugin = Plugin { name: "engflow", needs: &[], wants: &["junit"], answers: &[(LOG_MARK, log_mark)] };
+pub static PLUGIN: Plugin = Plugin { wants: &["junit"], answers: &[(LOG_MARK, log_mark)], ..Plugin::named("engflow") };
 
 crusti_sdk::export!(PLUGIN);
 

@@ -206,6 +206,70 @@ pub fn register<T: DeserializeOwned + Send + Sync + 'static>(of: Of<T>, source: 
     }
 }
 
+/// The text of a file, as JSON, kept as it was fetched.
+pub type Raw = Box<serde_json::value::RawValue>;
+
+/// Registers the kinds that a plugin built on its own reads, and where the files of each
+/// are. The files are kept as text (`raw`), because only the plugin knows what they hold. It
+/// fails if any kind is registered already as something else, and then none is registered.
+pub fn register_loaded(reads: &[(Kind, model::Files)]) -> Result<(), String> {
+    // Whether a kind is held already as a loaded plugin's.
+    let had = |kind: Kind| held().into_iter().find(|held| held.kind() == kind).map(|held| held.any().is::<Holds<Raw>>() && held.source().id() == files::ID);
+    if let Some((kind, _)) = reads.iter().find(|(kind, _)| had(*kind) == Some(false)) {
+        return Err(format!("{} is something this site reads already", kind.0));
+    }
+    // Nothing is registered unless all of them can be.
+    let source = files::keep_loaded(reads)?;
+    for (kind, _) in reads {
+        if had(*kind).is_none() {
+            register(Of::<Raw>::new(*kind), source.clone());
+        }
+    }
+    Ok(())
+}
+
+/// The text of something of a kind registered with `register_loaded`. It is fetched if it has
+/// not been, and whoever reads it is told when it changes. It is `Missing` if the kind is not
+/// registered, as when the plugin that reads it is not loaded.
+pub fn raw(kind: Kind, key: &str) -> Fetched<Raw> {
+    let registered = HELD.with_borrow(|held| held.iter().any(|held| held.kind() == kind && held.any().is::<Holds<Raw>>()));
+    if registered { fetched(Of::<Raw>::new(kind), key) } else { Fetched::Missing }
+}
+
+/// A file's text, and what `read` made of it.
+type Read = (Arc<Raw>, Arc<dyn Any + Send + Sync>);
+
+thread_local! {
+    /// What `read` made of each file, and the text it made it from.
+    static READ: RefCell<BTreeMap<What, Read>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+/// Something of a kind registered with `register_loaded`, read as `T`. A plugin built with
+/// the site uses this to read the data of a plugin that is loaded. A file is read once, and
+/// again when it changes.
+pub fn read<T: DeserializeOwned + Send + Sync + 'static>(kind: Kind, key: &str) -> Fetched<T> {
+    let text = match raw(kind, key) {
+        Fetched::Loaded(text) => text,
+        Fetched::Loading => return Fetched::Loading,
+        Fetched::Missing => return Fetched::Missing,
+        Fetched::Unreadable => return Fetched::Unreadable,
+        Fetched::Failed => return Fetched::Failed,
+    };
+    let what = kind.of(key);
+    let had = READ.with_borrow(|read| read.get(&what).filter(|(from, _)| Arc::ptr_eq(from, &text)).and_then(|(_, read)| read.clone().downcast::<T>().ok()));
+    if let Some(had) = had {
+        return Fetched::Loaded(had);
+    }
+    match serde_json::from_str::<T>(text.get()) {
+        Ok(read) => {
+            let read = Arc::new(read);
+            READ.with_borrow_mut(|all| all.insert(what, (text, read.clone())));
+            Fetched::Loaded(read)
+        }
+        Err(_) => Fetched::Unreadable,
+    }
+}
+
 /// Those which are registered.
 fn held() -> Vec<Rc<dyn Held>> {
     HELD.with_borrow(Vec::clone)

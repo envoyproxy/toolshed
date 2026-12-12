@@ -11,10 +11,6 @@
 #[cfg(target_arch = "wasm32")]
 pub mod app;
 pub mod ask;
-pub mod chart;
 pub mod config;
 pub mod favicon;
-pub mod forge;
-pub mod model;
-pub mod route;
-pub use crusti_sdk::{abi, view};
+pub use crusti_sdk::{abi, chart, forge, model, route, slot, view};

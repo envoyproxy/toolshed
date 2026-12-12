@@ -7,7 +7,7 @@
 //!
 //! # Version
 //!
-//! This is ABI `0.0.1` (`VERSION`). A plugin's manifest lists the ABI versions it works with,
+//! This is ABI `0.0.2` (`VERSION`). A plugin's manifest lists the ABI versions it works with,
 //! and the core loads it only if one of them is compatible with its own (`compatible`). Before
 //! `1.0.0` the ABI can change in any release, so only the same version is compatible. From
 //! `1.0.0` a plugin built for an older minor version of the same major version still loads,
@@ -24,12 +24,37 @@
 //!   plugin a request by name, with JSON arguments. It returns a reply holding the JSON
 //!   answer, or 0 if it has none. The core frees the name and the arguments afterwards.
 //!
+//! - `crusti_data(of_ptr: u32, of_len: u32, ptr: u32, len: u32)`: gives the plugin something
+//!   it reads. `of` is JSON: `{"kind": …, "key": …, "state": …}`, where the state is `loaded`,
+//!   `missing`, `unreadable`, `failed` or `loading`. If it is `loaded`, the other bytes are
+//!   the file. The core frees both afterwards.
+//! - `crusti_read() -> u32`: a reply holding what the plugin has read since this was last
+//!   called, as a JSON list of `[kind, key]`, or 0 if it has read nothing.
+//!
 //! A reply is a pointer to a length (`u32`, little-endian) and then that many bytes of UTF-8
 //! JSON. The core frees it with `crusti_free(ptr, 4 + length)`.
 //!
-//! An answer depends only on the request and its arguments. The core may keep an answer and
-//! not ask again. A reply is at most 16 MiB. A plugin that traps, or whose reply the core
-//! cannot use, is stopped: it is not asked anything more.
+//! An answer depends only on the request, its arguments, the data the plugin read to work it
+//! out, and what other plugins answered it. The core keeps an answer and does not ask again
+//! until one of those changes. A reply is at most 16 MiB. A plugin that traps, or whose reply
+//! the core cannot use, is stopped: it is not asked anything more.
+//!
+//! # Data
+//!
+//! A plugin fetches nothing. Its manifest lists the kinds of data it reads, and where the
+//! files of each are under the site's data: the file of `key` is `<at><key>.json`. A key is
+//! letters, digits, `-` and `_`. The plugin is told that anything else, and anything of a
+//! kind that is not its own, is `missing`. Until the
+//! plugin is given something it takes it to be `loading`. After each request the core calls
+//! `crusti_read`. It fetches what the plugin read, gives it with `crusti_data`, and asks the
+//! request again. It gives a file again when the file changes.
+//!
+//! # Slots and a section
+//!
+//! The core asks a plugin for what it shows on CI's pages as requests named `crusti/…`
+//! (`slot`). A plugin fills a slot by listing its request in `answers`. If it fills
+//! `crusti/cell`, its manifest has the `column`. If it fills `crusti/page`, its manifest has
+//! the `section`: the name its pages are under, as `#/<name>/…`.
 //!
 //! The core reads the manifest with `memory`, `crusti_plugin` and `crusti_free` alone, before it
 //! looks for anything else. Those three stay as they are in every version, so that a core
@@ -37,8 +62,14 @@
 //!
 //! # What a plugin imports
 //!
-//! Nothing yet. A plugin that imports anything does not load. If all it imports is functions,
-//! the core still reads its manifest first, so it can say which ABI the plugin is built for.
+//! - `crusti.ask(name_ptr: u32, name_len: u32, args_ptr: u32, args_len: u32, skip: u32) -> u32`:
+//!   asks the other plugins a request (`ask`). It returns a reply holding the answer after
+//!   the first `skip` answers, or 0 if there are no more. The core makes room for the reply
+//!   with `crusti_alloc`, and the plugin frees it. The core calls `crusti_alloc` while the
+//!   plugin is still in `crusti_ask`.
+//!
+//! A plugin that imports anything else does not load. If all it imports is functions, the
+//! core still reads its manifest first, so it can say which ABI the plugin is built for.
 //!
 //! # Writing a plugin
 //!
@@ -46,12 +77,12 @@
 //! above:
 //!
 //! ```ignore
-//! static PLUGIN: Plugin = Plugin { name: "mine", needs: &[], wants: &[], answers: &[("other/request", answer)] };
+//! static PLUGIN: Plugin = Plugin { answers: &[("other/request", answer)], ..Plugin::named("mine") };
 //! crusti_sdk::export!(PLUGIN);
 //! ```
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+pub use serde_json::{Value, to_vec};
 
 /// How many bytes the length before a reply's JSON takes.
 pub const PREFIX: u32 = 4;
@@ -73,7 +104,7 @@ pub fn framing(prefix: [u8; PREFIX as usize]) -> (u32, Option<u32>) {
 }
 
 /// The version of the ABI this crate has.
-pub const VERSION: &str = "0.0.1";
+pub const VERSION: &str = "0.0.2";
 
 /// What a plugin says of itself when it is loaded.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +121,39 @@ pub struct Manifest {
     /// The requests it answers, by name. A request is named for the plugin that asks it, such
     /// as `junit/log-mark`.
     pub answers: Vec<String>,
+    /// The kinds of data it reads.
+    pub data: Vec<Data>,
+    /// The section of the site that is its own, if it has one.
+    pub section: Option<Section>,
+    /// Its column of the table of commits, if it has one.
+    pub column: Option<Column>,
+}
+
+/// A kind of data a plugin reads, and where its files are under the site's data. The file of
+/// `key` is `<at><key>.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Data {
+    pub kind: String,
+    pub at: String,
+}
+
+/// A plugin's section of the site: all that is under `#/<name>`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Section {
+    pub name: String,
+    /// Whether there is something after the name. If so there has to be, and if not there
+    /// cannot be.
+    pub rest: bool,
+}
+
+/// A plugin's column of the table of commits: its heading, and the class of its cells.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Column {
+    pub title: String,
+    pub class: String,
 }
 
 /// A version as numbers, if it is three of them.
@@ -123,9 +187,20 @@ pub struct Plugin {
     pub wants: &'static [&'static str],
     /// The requests it answers, each by name.
     pub answers: &'static [(&'static str, Answer)],
+    /// The kinds of data it reads, each with where its files are under the site's data.
+    pub data: &'static [(&'static str, &'static str)],
+    /// The name its section of the site is under, and whether anything is after the name.
+    pub section: Option<(&'static str, bool)>,
+    /// The heading of its column of the table of commits, and the class of its cells.
+    pub column: Option<(&'static str, &'static str)>,
 }
 
 impl Plugin {
+    /// A plugin with a name and nothing else, to fill in.
+    pub const fn named(name: &'static str) -> Plugin {
+        Plugin { name, needs: &[], wants: &[], answers: &[], data: &[], section: None, column: None }
+    }
+
     pub fn manifest(&self) -> Manifest {
         let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect();
         Manifest {
@@ -134,6 +209,9 @@ impl Plugin {
             needs: names(self.needs),
             wants: names(self.wants),
             answers: self.answers.iter().map(|(name, _)| name.to_string()).collect(),
+            data: self.data.iter().map(|(kind, at)| Data { kind: kind.to_string(), at: at.to_string() }).collect(),
+            section: self.section.map(|(name, rest)| Section { name: name.into(), rest }),
+            column: self.column.map(|(title, class)| Column { title: title.into(), class: class.into() }),
         }
     }
 
@@ -172,6 +250,10 @@ pub mod guest {
     /// # Safety
     /// `ptr` and `len` must be bytes the core wrote to what `alloc` returned.
     unsafe fn bytes<'a>(ptr: u32, len: u32) -> &'a [u8] {
+        // No room is made for nothing, so there may be no pointer to it.
+        if len == 0 {
+            return &[];
+        }
         unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) }
     }
 
@@ -188,6 +270,52 @@ pub mod guest {
             Some(answer) => reply(&answer),
             None => 0,
         }
+    }
+
+    /// Takes something the plugin reads from the core.
+    ///
+    /// # Safety
+    /// The pointers and lengths must be bytes the core wrote to what `alloc` returned.
+    pub unsafe fn data(of_ptr: u32, of_len: u32, ptr: u32, len: u32) {
+        let (of, file) = unsafe { (bytes(of_ptr, of_len), bytes(ptr, len)) };
+        let Ok(of) = serde_json::from_slice::<serde_json::Value>(of) else { return };
+        let (Some(kind), Some(key), Some(state)) = (of["kind"].as_str(), of["key"].as_str(), of["state"].as_str()) else { return };
+        let file = std::str::from_utf8(file).ok().map(str::to_string);
+        // A file that is not text cannot be read.
+        let given = crate::data::Given::from(state, file).unwrap_or(crate::data::Given::Unreadable);
+        crate::data::give(kind, key, given);
+    }
+
+    /// What the plugin has read since this was last called.
+    pub fn read() -> u32 {
+        let read = crate::data::read();
+        if read.is_empty() {
+            return 0;
+        }
+        reply(&serde_json::to_vec(&read).unwrap_or_default())
+    }
+
+    /// Takes a reply the core wrote to the plugin's memory, and frees it.
+    ///
+    /// # Safety
+    /// `ptr` must be 0, or a reply the core wrote to what `alloc` returned for all of it.
+    pub unsafe fn taken(ptr: u32) -> Option<serde_json::Value> {
+        if ptr == 0 {
+            return None;
+        }
+        let prefix = unsafe { bytes(ptr, super::PREFIX) };
+        let (len, all) = super::framing(prefix.try_into().ok()?);
+        let answer = serde_json::from_slice(unsafe { bytes(ptr + super::PREFIX, len) }).ok();
+        unsafe { free(ptr, all?) };
+        answer
+    }
+
+    /// Writes bytes to room of their own, for the core to read. Returns where, and how many.
+    pub fn lent(bytes: &[u8]) -> (u32, u32) {
+        let len = bytes.len() as u32;
+        let ptr = alloc(len);
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len()) };
+        (ptr, len)
     }
 }
 
@@ -221,7 +349,45 @@ macro_rules! export {
         #[cfg(target_arch = "wasm32")]
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn crusti_ask(name_ptr: u32, name_len: u32, args_ptr: u32, args_len: u32) -> u32 {
+            // What the plugin asks other plugins goes to the core.
+            $crate::ask::host(__crusti_ask_others);
             unsafe { $crate::abi::guest::ask(&$plugin, name_ptr, name_len, args_ptr, args_len) }
+        }
+
+        /// # Safety
+        /// See `crusti_sdk::abi::guest::data`.
+        #[cfg(target_arch = "wasm32")]
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn crusti_data(of_ptr: u32, of_len: u32, ptr: u32, len: u32) {
+            unsafe { $crate::abi::guest::data(of_ptr, of_len, ptr, len) }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn crusti_read() -> u32 {
+            $crate::abi::guest::read()
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[link(wasm_import_module = "crusti")]
+        unsafe extern "C" {
+            #[link_name = "ask"]
+            fn __crusti_ask(name_ptr: u32, name_len: u32, args_ptr: u32, args_len: u32, skip: u32) -> u32;
+        }
+
+        /// Asks the other plugins a request, through the core.
+        #[cfg(target_arch = "wasm32")]
+        fn __crusti_ask_others(name: &str, args: &$crate::abi::Value, skip: u32) -> Option<$crate::abi::Value> {
+            let name = $crate::abi::guest::lent(name.as_bytes());
+            let args = $crate::abi::guest::lent(&$crate::abi::to_vec(args).ok()?);
+            // Nothing of the plugin's is borrowed here, because the core calls `crusti_alloc`
+            // before this returns.
+            let answer = unsafe { __crusti_ask(name.0, name.1, args.0, args.1, skip) };
+            unsafe {
+                $crate::abi::guest::free(name.0, name.1);
+                $crate::abi::guest::free(args.0, args.1);
+                $crate::abi::guest::taken(answer)
+            }
         }
     };
 }
@@ -270,13 +436,19 @@ mod tests {
     #[test]
     fn a_plugin_says_what_it_is_and_answers_what_it_lists() {
         static PLUGIN: Plugin = Plugin {
-            name: "mine",
             needs: &["junit"],
-            wants: &[],
             answers: &[("other/twice", |args| args["n"].as_i64().map(|n| Value::from(n * 2)))],
+            data: &[("mine/things", "mine/things/")],
+            section: Some(("mine", true)),
+            column: Some(("Mine", "mine")),
+            ..Plugin::named("mine")
         };
         let manifest = PLUGIN.manifest();
         assert_eq!((manifest.abi, manifest.name.as_str(), manifest.needs, manifest.answers), (versions(&[VERSION]), "mine", versions(&["junit"]), versions(&["other/twice"])));
+        assert_eq!(manifest.data, [Data { kind: "mine/things".into(), at: "mine/things/".into() }]);
+        assert_eq!(manifest.section, Some(Section { name: "mine".into(), rest: true }));
+        assert_eq!(manifest.column, Some(Column { title: "Mine".into(), class: "mine".into() }));
+        assert_eq!(Plugin::named("bare").manifest(), Manifest { abi: versions(&[VERSION]), name: "bare".into(), ..Manifest::default() });
         assert_eq!(PLUGIN.ask("other/twice", &serde_json::json!({"n": 2})), Some(Value::from(4)));
         assert_eq!(PLUGIN.ask("other/twice", &serde_json::json!({})), None);
         assert_eq!(PLUGIN.ask("other/thrice", &serde_json::json!({"n": 2})), None);

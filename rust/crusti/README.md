@@ -99,24 +99,34 @@ Whatever updates the data writes the manifest; crusti does not.
 
 ## Layout
 
-A cargo workspace of six crates:
+A cargo workspace of seven crates:
 
 | Crate | Path | What it is |
 |---|---|---|
 | `crusti` | `core/` | The core: CI's own pages, the data and routing, and what plugins are built against. |
-| `crusti-junit` | `plugins/junit/` | Test results. |
-| `crusti-engflow` | `plugins/engflow/` | Marks links to logs on EngFlow. Built on its own and loaded by the site. Does nothing without `crusti-junit`. |
-| `crusti-oncall` | `plugins/oncall/` | The on-call rotation and task lists, and the `oncall` command. Needs `crusti-junit`. |
-| `crusti-sdk` | `sdk/` | What a plugin is built against: the views (`view`) and the ABI (`abi`). It does not depend on the core. |
+| `crusti-junit` | `plugins/junit/` | Test results. Built on its own and loaded by the site. This crate is its library. |
+| `crusti-junit-plugin` | `plugins/junit/plugin/` | JUnit as the wasm file the site loads. It only exports the library's plugin. |
+| `crusti-engflow` | `plugins/engflow/` | Marks links to logs on EngFlow. Built on its own and loaded by the site. Does nothing without JUnit. |
+| `crusti-oncall` | `plugins/oncall/` | The on-call rotation and task lists, and the `oncall` command. Built with the site. It reads test results if JUnit is loaded, and uses JUnit's library to read them. |
+| `crusti-sdk` | `sdk/` | What a plugin is built against: the reports and routes (`model`, `route`, `chart`, `forge`), the views (`view`), the slots (`slot`), a plugin's data (`data`), asking other plugins (`ask`) and the ABI (`abi`). It does not depend on the core. |
 | `crusti-site` | `.` | The site: `src/main.rs` starts the core with the plugins, and trunk builds it from `index.html`. |
 
-In a plugin, the crate root is browser-free and tested natively. Its `app` module is the browser part: it fetches the plugin's data and holds the `Plugin` it registers. `crusti::app::plugin` defines what a plugin is, and `crusti::ask` how plugins ask each other for things: a plugin asks a request by name with JSON arguments, and whichever plugin answers it does. JUnit asks `junit/log-mark` for what to mark a log's link with.
+In a plugin built with the site, the crate root is browser-free and tested natively. Its `app` module is the browser part: it fetches the plugin's data and holds the `Plugin` it registers. `crusti::app::plugin` defines what a plugin is, and `crusti::ask` how plugins ask each other for things: a plugin asks a request by name with JSON arguments, and whichever plugin answers it does. JUnit asks `junit/log-mark` for what to mark a log's link with.
 
 A plugin does not draw. It returns a `crusti::view::View`, which is plain data naming components the core has (tables, links, charts, folds), and the core renders it. JUnit and EngFlow work this way. For what the components cannot express, a view can name a widget (`Node::Widget`) that the plugin registered and draws itself. On-call's page is built from components, apart from its calendar, which is a widget.
 
 ### Plugins built on their own
 
-A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.1): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. So far such a plugin can answer requests, which is all EngFlow does. EngFlow is built this way: `plugins.sh` builds it to `plugin-engflow-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists it in the page (`<meta name="crusti-plugins">`). Trunk runs that after it builds the site.
+A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.2): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit and EngFlow are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`). Trunk runs that after it builds the site.
+
+Such a plugin can do what JUnit does:
+
+- **Answer requests.** This is all EngFlow does. A plugin can also ask the other plugins a request, through the core.
+- **Read data.** Its manifest lists the kinds of data it reads and the directory each is in under the site's data. The plugin fetches nothing: it reads what it needs (`crusti_sdk::data`), and the core fetches the file, gives it to the plugin, and asks again whatever read it. The core gives a file again when it changes.
+- **Fill slots on CI's pages.** The core asks for each slot as a request named `crusti/…` (`crusti_sdk::slot`): what to show under a month, a day or a year, a column of the table of commits, and what a search finds.
+- **Have a section of the site.** Its manifest names the section, and the core asks it for each page under `#/<name>/…`.
+
+The core keeps each answer with the data it was worked out from, and asks again only when that data changes or a plugin arrives or stops. A plugin that is loaded cannot yet draw a widget, keep state in the browser, take the messages links carry, or put anything in the header. On-call needs those, so it is still built with the site.
 
 A site loads the plugins its page lists, which are the ones it was built with, and then any its `config.json` adds (`"plugins": [...]`, each a URL or a path from the site's). A plugin that is missing, is built for another ABI, or needs a plugin that is not there is left out. The site works without it and says so in the footer. Each plugin's wasm file is also released on its own, as `crusti-plugin-<name>-<version>.wasm`.
 

@@ -140,7 +140,7 @@ pub fn runs_table(links: &Links, history: &[Commit], failures: &[Failure], month
     let known_runs = commits.iter().any(|c| !c.runs.is_empty());
     // What the plugins have of each commit.
     let columns = plugin::columns();
-    let of = Arc::new(Commits { months: months.to_vec(), branch: branch.to_string(), today: super::today() });
+    let of = Arc::new(Commits { months: months.to_vec(), branch: branch.to_string(), today: super::today()[..10].to_string() });
 
     let workflow_options = ui::named(&workflows, &filter.workflow.get_untracked().unwrap_or_default());
     let statuses = ui::options(

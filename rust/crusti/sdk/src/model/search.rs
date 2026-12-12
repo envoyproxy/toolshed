@@ -26,7 +26,8 @@ pub fn commit_matches(commit: &Commit, query: &str) -> bool {
 
 /// What failed on a commit that it was found by: where (`Envoy/Checks/tsan`), what (`failed`, or
 /// the test), and the run, if it is known.
-#[derive(Clone, Debug, PartialEq, PartialOrd, Eq, Ord)]
+#[derive(Clone, Debug, Default, PartialEq, PartialOrd, Eq, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Reason {
     pub place: String,
     pub what: String,

@@ -61,7 +61,7 @@ pub struct Failure {
 }
 
 /// A commit, and the conclusions of the runs of each workflow on it.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, serde::Serialize)]
 #[serde(default)]
 pub struct Commit {
     pub sha: String,

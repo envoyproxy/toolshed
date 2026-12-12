@@ -71,7 +71,8 @@ pub fn search_page(query: String) -> AnyView {
                         <div>
                             <span class="where">{format!("[{}]", reason.place)}</span>
                             " "
-                            {match reason.url {
+                            // A plugin gave this, so a link is only made if it is safe.
+                            {match reason.url.filter(|url| crate::view::safe_href(url)) {
                                 Some(url) => view! { <a href=url>{reason.what}</a> }.into_any(),
                                 None => view! { <span>{reason.what}</span> }.into_any(),
                             }}

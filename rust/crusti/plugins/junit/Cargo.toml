@@ -1,4 +1,5 @@
-# The JUnit plugin: the test results of runs.
+# The JUnit plugin: the test results of runs. This is its library, which depends on the SDK
+# only. `plugin/` builds it as the wasm file the site loads.
 [package]
 name = "crusti-junit"
 version.workspace = true
@@ -6,6 +7,6 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-crusti.workspace = true
+crusti-sdk.workspace = true
 serde.workspace = true
 serde_json.workspace = true

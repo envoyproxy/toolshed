@@ -81,9 +81,10 @@ pub enum State {
 
 /// A message to a plugin. The core sends it when the reader does what carries it, such as
 /// following a link. `name` starts with a plugin's name and a `/`, and the core sends it to
-/// that plugin. The core does not check which plugin's view carried it: plugins built with
-/// the site are trusted not to send each other's messages. A loader for plugins that are
-/// not built with the site must check that an action's name is the plugin's own.
+/// that plugin. The core does not check which plugin's view carried it if the plugin was
+/// built with the site: those are trusted not to send each other's messages. The view of a
+/// plugin that was loaded keeps only the actions and widgets named for that plugin (`own`).
+/// A plugin that is loaded is not sent messages yet, so its own actions do nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Action {
@@ -452,6 +453,30 @@ pub enum Node {
     },
 }
 
+/// Leaves a view with only what is the plugin's own: an action is taken off a link, and a
+/// widget is dropped, unless its name starts with the plugin's name and a `/`. The core does
+/// this to every view of a plugin that was loaded, so that it cannot send another plugin's
+/// messages or draw another plugin's widgets.
+pub fn own(view: &mut View, plugin: &str) {
+    let named = |name: &str| name.strip_prefix(plugin).is_some_and(|rest| rest.starts_with('/'));
+    view.retain(|node| !matches!(node, Node::Widget { name, .. } if !named(name)));
+    for node in view {
+        match node {
+            Node::Link(link) => link.act = link.act.take().filter(|act| named(&act.name)),
+            Node::Line(of) | Node::Fit(of) | Node::Badge(of) | Node::Headline(of) | Node::About(of) | Node::Group(of) | Node::Section { of, .. } => own(of, plugin),
+            Node::Table(table) => {
+                for cell in table.rows.iter_mut().flatten() {
+                    if let Cell::Of(of) | Cell::Head(of) | Cell::Said { of, .. } = cell {
+                        own(of, plugin);
+                    }
+                }
+            }
+            Node::Fold(fold) => fold.items.iter_mut().for_each(|item| own(&mut item.head, plugin)),
+            _ => {}
+        }
+    }
+}
+
 impl Node {
     pub fn text(text: impl Into<String>) -> Node {
         Node::Text(text.into())
@@ -469,6 +494,38 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_view_keeps_only_the_actions_and_widgets_of_its_plugin() {
+        let link = |name: &str| Node::Link(Link { text: "a".into(), act: Some(Action { name: name.into(), args: serde_json::Value::Null }), ..Link::default() });
+        let widget = |name: &str| Node::Widget { name: name.into(), args: serde_json::Value::Null };
+        let acts = |node: &Node| matches!(node, Node::Link(link) if link.act.is_some());
+        let mut view = vec![
+            link("junit/look"),
+            link("oncall/look"),
+            link("junit"),
+            link("junitx/look"),
+            widget("junit/chart"),
+            widget("oncall/calendar"),
+            Node::Group(vec![link("oncall/look"), widget("oncall/calendar")]),
+            Node::Section { name: "x".into(), of: vec![Node::Line(vec![link("oncall/look")])] },
+            Node::Table(Table { rows: vec![vec![Cell::Of(vec![link("oncall/look"), widget("oncall/calendar")]), Cell::Head(vec![link("junit/look")])]], ..Table::default() }),
+            Node::Fold(Fold { items: vec![Item { head: vec![link("oncall/look")], ..Item::default() }], ..Fold::default() }),
+        ];
+        own(&mut view, "junit");
+        assert_eq!(view.len(), 9);
+        assert!(acts(&view[0]) && !acts(&view[1]) && !acts(&view[2]) && !acts(&view[3]));
+        assert_eq!(view[4], widget("junit/chart"));
+        // The links stay, without what they would send.
+        assert_eq!(view[5], Node::Group(vec![Node::Link(Link { text: "a".into(), ..Link::default() })]));
+        let Node::Section { of, .. } = &view[6] else { panic!() };
+        assert!(matches!(&of[0], Node::Line(of) if !acts(&of[0])));
+        let Node::Table(table) = &view[7] else { panic!() };
+        assert!(matches!(&table.rows[0][0], Cell::Of(of) if of.len() == 1 && !acts(&of[0])));
+        assert!(matches!(&table.rows[0][1], Cell::Head(of) if acts(&of[0])));
+        let Node::Fold(fold) = &view[8] else { panic!() };
+        assert!(!acts(&fold.items[0].head[0]));
+    }
 
     #[test]
     fn a_link_to_the_data_is_made_only_under_an_absolute_root() {

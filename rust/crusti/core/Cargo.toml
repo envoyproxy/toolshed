@@ -8,7 +8,8 @@ publish = false
 [dependencies]
 crusti-sdk.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# `raw_value` keeps a file's text, to give to a plugin that is built on its own.
+serde_json = { workspace = true, features = ["raw_value"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 console_error_panic_hook = "0.1"

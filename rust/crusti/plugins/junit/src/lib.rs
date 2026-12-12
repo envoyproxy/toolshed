@@ -1,16 +1,20 @@
 //! The test results of runs, as `ci/junit/index.py` in Envoy indexes them by month.
+//!
+//! JUnit is a plugin that is built on its own: `plugin` is what it tells the core and how it
+//! fills CI's pages, and the crate in `plugin/` exports that as the wasm file the site loads.
+//! This crate is a library, so that a plugin built with the site can use what is here too. It
+//! depends on the SDK only.
 
-#[cfg(target_arch = "wasm32")]
-pub mod app;
+pub mod plugin;
 pub mod views;
 
-use crusti::model::{Commit, Files, Kind, Named, Reason, bad_runs, fingerprint, forge, string_or_number, week_of, words_match};
-use crusti::view::Icon;
+use crusti_sdk::model::{Commit, Files, Kind, Named, Reason, bad_runs, fingerprint, forge, string_or_number, week_of, words_match};
+use crusti_sdk::view::Icon;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
 
 /// The test results of a month, as a kind of data.
-pub const TESTS: Kind = Kind("tests");
+pub const TESTS: Kind = Kind("junit/tests");
 /// Where the test results are kept: one file per month.
 pub const FILES: Files = Files { at: "junit/months/", named: Named::Each };
 /// Every kind the plugin keeps as files, with where. The plugin registers exactly these.
@@ -24,7 +28,7 @@ pub const LOG_MARK: &str = "junit/log-mark";
 /// something to draw, if there is one.
 pub fn log_mark(log: &str) -> Option<Icon> {
     let drawn = |icon| serde_json::from_value(icon).ok().filter(|icon: &Icon| !icon.paths.is_empty());
-    crusti::ask::first_that(LOG_MARK, &serde_json::json!({ "log": log }), drawn)
+    crusti_sdk::ask::first_that(LOG_MARK, &serde_json::json!({ "log": log }), drawn)
 }
 
 /// The runs of a month whose test results are kept, as `junit/months/<month>.json`.
@@ -278,10 +282,14 @@ mod tests {
         use serde_json::json;
         assert_eq!(log_mark("https://logs.example/1"), None);
         // Neither of these is an icon with something to draw, so they are passed over.
-        crusti::ask::answer(LOG_MARK, |_| Some(json!(true)));
-        crusti::ask::answer(LOG_MARK, |_| Some(json!({})));
+        crusti_sdk::ask::host(|_, _, skip| [json!(true), json!({})].get(skip as usize).cloned());
         assert_eq!(log_mark("https://logs.example/1"), None);
-        crusti::ask::answer(LOG_MARK, |args| (args["log"] == "https://logs.example/1").then(|| json!({ "paths": ["M0 0"] })));
+        crusti_sdk::ask::host(|name, args, skip| match skip {
+            0 => Some(json!(true)),
+            1 => Some(json!({})),
+            2 => (name == LOG_MARK && args["log"] == "https://logs.example/1").then(|| json!({ "paths": ["M0 0"] })),
+            _ => None,
+        });
         assert_eq!(log_mark("https://logs.example/1").map(|icon| icon.paths), Some(vec!["M0 0".to_string()]));
         assert_eq!(log_mark("https://logs.example/2"), None);
     }
@@ -438,7 +446,7 @@ mod tests {
 
     #[test]
     fn commits_are_found_by_the_test_or_case_which_failed() {
-        let november: crusti::model::Report = serde_json::from_str(
+        let november: crusti_sdk::model::Report = serde_json::from_str(
             r#"{"repo": "envoyproxy/envoy", "branches": {"main": {"history": [
                 {"sha": "aaa1111000", "date": "2026-11-01T10:00:00Z", "title": "deps: Bump a thing"},
                 {"sha": "bbb2222000", "date": "2026-11-02T10:00:00Z", "title": "http: Fix it"}]}}}"#,
@@ -458,7 +466,7 @@ mod tests {
         .unwrap();
         let found = |query: &str| -> Vec<(String, Vec<Reason>)> {
             let reasons = search_tests(&month.runs, query);
-            crusti::model::search(&[("2026-11", &november)], reasons, query).into_iter().map(|f| (f.commit.short(), f.reasons)).collect()
+            crusti_sdk::model::search(&[("2026-11", &november)], reasons, query).into_iter().map(|f| (f.commit.short(), f.reasons)).collect()
         };
         let reason = |place: &str, what: &str, run: Option<&str>| Reason {
             place: place.into(),

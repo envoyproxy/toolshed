@@ -1,6 +1,11 @@
 //! What a crusti plugin is built against.
 //!
 //! - `view`: what a plugin asks the core to show. A plugin does not draw.
+//! - `model`, `route`, `chart` and `forge`: the reports of CI as the core reads them, where
+//!   each page of the site is, and what the core works out from them.
+//! - `slot`: the places on CI's pages that a plugin can fill, and what it is given for each.
+//! - `data`: the data a plugin reads. The core fetches it.
+//! - `ask`: how a plugin asks other plugins for things.
 //! - `abi`: the interface between the core and a plugin that is built on its own, as a wasm
 //!   module the core loads when the site starts.
 //!
@@ -8,4 +13,11 @@
 //! its own depends on this crate only, so it carries no UI framework.
 
 pub mod abi;
+pub mod ask;
+pub mod chart;
+pub mod data;
+pub mod forge;
+pub mod model;
+pub mod route;
+pub mod slot;
 pub mod view;
