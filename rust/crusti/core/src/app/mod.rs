@@ -272,6 +272,7 @@ fn app() -> impl IntoView {
     });
     window().set_onhashchange(Some(on_change.as_ref().unchecked_ref()));
     on_change.forget();
+    let search = ui::search(route);
     view! {
         <header>
             <a class="home" href="#/">
@@ -280,10 +281,13 @@ fn app() -> impl IntoView {
             </a>
             <nav class="crumbs">{move || ui::crumbs(&route.get())}</nav>
             {move || ui::badges(in_view.get())}
-            {ui::search_box(route)}
-            {pages::header()}
-            {theme::switcher()}
-            {live::newer(stores.newer)}
+            <div class="tools">
+                {pages::header()}
+                {search.button}
+                {theme::switcher()}
+                {live::newer(stores.newer)}
+            </div>
+            {search.form}
         </header>
         <main>
             {move || {

@@ -225,7 +225,7 @@ h1.target code { font-size: 0.8em; overflow-wrap: anywhere; }
 .spark.wide svg { height: 60px; }
 .not-green div { min-width: 14em; }
 
-/* The crumbs take the room there is, so the badges, if a branch has them, and the search are at the right. */
+/* The crumbs take the room there is, so the badges, if a branch has them, and the tools are at the right. */
 .crumbs { display: flex; gap: 0.5em; align-items: center; color: var(--muted); margin-right: auto; }
 .crumb + .crumb::before { content: "›"; margin-right: 0.5em; color: var(--muted); }
 .crumb { overflow-wrap: anywhere; }
@@ -247,15 +247,27 @@ svg a .hit { cursor: pointer; }
 .month-grid th.selected, .month-grid .cell.selected { outline: 2px solid var(--text); }
 
 header { flex-wrap: wrap; }
-.search { margin-left: 0.75em; position: relative; }
+/* The tools are at the right end of the bar. They are given room they do not fill, so the
+   badges stay left of them, near the middle of the bar. */
+header .tools { display: flex; gap: 1em; align-items: center; justify-content: flex-end; margin-left: auto; }
+@media (min-width: 90em) { header .tools { min-width: 38em; } }
+/* The search drops down over the page from the right of the bar, shown by the button. */
+header { position: relative; }
+.search {
+  position: absolute; top: calc(100% + 0.3em); right: 1.5em; z-index: 10;
+  width: 32em; max-width: calc(100vw - 3em); box-sizing: border-box; padding: 0.5em;
+  background: var(--page); border: 1px solid var(--line); border-radius: 6px;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.18);
+}
+.search:focus { outline: none; }
 /* The badges of the branch in view, or of main. */
 header .badges { display: flex; gap: 0.4em; font-size: 0.85em; }
 .badges:empty { display: none; }
 .badges a { color: var(--text); text-decoration: none; white-space: nowrap; }
 .badges a:hover { outline: 1px solid var(--text); }
-.search .lens { position: absolute; left: 0.6em; top: 50%; transform: translateY(-50%); color: var(--muted); display: flex; pointer-events: none; }
+.search .lens { position: absolute; left: 1.1em; top: 50%; transform: translateY(-50%); color: var(--muted); display: flex; pointer-events: none; }
 .search input {
-  width: 25em; max-width: 60vw; padding: 0.3em 0.6em 0.3em 2em; border-radius: 4px;
+  width: 100%; box-sizing: border-box; padding: 0.3em 0.6em 0.3em 2em; border-radius: 4px;
   border: 1px solid var(--line); background: var(--rate-none); color: var(--text); font: inherit;
 }
 .search input:focus { background: var(--page); }
@@ -343,7 +355,7 @@ img.avatar { width: 1.25em; height: 1.25em; border-radius: 50%; vertical-align: 
 .calendar .shift.past a { color: var(--muted); }
 .calendar .shift.now { --wash: 34%; font-weight: 700; box-shadow: inset 4px 0 0 var(--hue), inset 0 0 0 1px var(--hue); }
 header .badges.oncall a { color: var(--text); }
-header .theme {
+header .theme, header .find {
   background: none;
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -353,7 +365,8 @@ header .theme {
   line-height: 1;
   padding: 0.25em 0.45em;
 }
-header .theme:hover { border-color: var(--text); }
+header .theme:hover, header .find:hover, header .find[aria-expanded="true"] { border-color: var(--text); }
+header .find { display: flex; padding: 0.3em 0.45em; }
 
 /* The jobs of a failed run, and whether each is allowed to fail. */
 .note.problem { color: var(--bad-text); }

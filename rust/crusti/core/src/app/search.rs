@@ -8,6 +8,9 @@ use crate::route::{self, runs_href};
 use crate::view::{Cell, Head, Link, LinkLook, Marked, Node, State, Table, Tone, View};
 use leptos::prelude::*;
 
+/// The fewest characters a search needs. With fewer the page says what can be searched for.
+pub const SHORTEST: usize = 3;
+
 /// The most commits a search lists.
 const FOUND: usize = 100;
 
@@ -15,7 +18,7 @@ const FOUND: usize = 100;
 /// report of, on every branch, and lists the newest first. Each commit links to its day's
 /// commits on its branch.
 pub fn search_page(query: String) -> AnyView {
-    if query.trim().len() < 3 {
+    if query.trim().chars().count() < SHORTEST {
         let about = "Search the commits of every month there is a report of, on every branch, by the start of \
                      their sha, by words of their title, or by a workflow, job, test or test case which failed \
                      on them.";
