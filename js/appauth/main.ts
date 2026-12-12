@@ -22,8 +22,8 @@ const run = async (): Promise<void> => {
       if (!tokenOk) {
         core.warning('No app id/key provided, using token')
       }
+      core.setSecret(providedToken)
       core.setOutput('token', providedToken)
-      core.setSecret('token')
       return
     }
 
@@ -76,12 +76,11 @@ const run = async (): Promise<void> => {
 
     // @ts-expect-error no typing for resp
     const token = resp.token
+    core.setSecret(token)
     core.setOutput('token', token)
-    core.setSecret('token')
 
-    // TODO: remove these
+    // TODO: remove this
     core.setOutput('value', token)
-    core.setSecret('value')
   } catch (error) {
     if (error instanceof Error) {
       core.error(error.message)
