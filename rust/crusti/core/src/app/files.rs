@@ -39,17 +39,24 @@ pub struct Site {
     pub logo: Option<String>,
     /// The prefix for the browser storage keys of plugins.
     pub prefix: String,
+    /// The order of the branches, as names and globs (`model::branch_order`).
+    pub branches: Vec<String>,
 }
 
 impl Default for Site {
     fn default() -> Self {
-        Site { title: None, logo: None, prefix: crate::config::PREFIX.into() }
+        Site { title: None, logo: None, prefix: crate::config::PREFIX.into(), branches: crate::model::default_branches() }
     }
 }
 
 /// Returns the site's own settings from the configuration.
 pub fn site() -> Site {
     SITE.with_borrow(Site::clone)
+}
+
+/// The order of the branches, as names and globs (`model::branch_order`).
+pub fn branches() -> Vec<String> {
+    SITE.with_borrow(|site| site.branches.clone())
 }
 
 /// Fetches a file as text, such as the logo. Returns None if the fetch fails.
@@ -283,7 +290,7 @@ pub async fn configure() -> Option<Vec<String>> {
     for problem in &config.problems {
         warn(problem);
     }
-    SITE.set(Site { title: config.title.take(), logo: config.logo.take(), prefix: config.prefix().to_string() });
+    SITE.set(Site { title: config.title.take(), logo: config.logo.take(), prefix: config.prefix().to_string(), branches: config.branches() });
     WHERE.with(|w| *w.borrow_mut() = config.resolve(&host, &path));
     plugins
 }

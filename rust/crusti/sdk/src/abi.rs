@@ -7,7 +7,7 @@
 //!
 //! # Version
 //!
-//! This is ABI `0.0.6` (`VERSION`). A plugin's manifest lists the ABI versions it works with,
+//! This is ABI `0.0.7` (`VERSION`). A plugin's manifest lists the ABI versions it works with,
 //! and the core loads it only if one of them is compatible with its own (`compatible`). Before
 //! `1.0.0` the ABI can change in any release, so only the same version is compatible. From
 //! `1.0.0` a plugin built for an older minor version of the same major version still loads,
@@ -137,7 +137,7 @@ pub fn framing(prefix: [u8; PREFIX as usize]) -> (u32, Option<u32>) {
 }
 
 /// The version of the ABI this crate has.
-pub const VERSION: &str = "0.0.6";
+pub const VERSION: &str = "0.0.7";
 
 /// What a plugin says of itself when it is loaded.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -366,6 +366,10 @@ impl Loaded {
             let months = fetch::known_months().and_then(|months| serde_json::value::to_raw_value(&months).ok()).map(Arc::new);
             return months.map_or(missing, |months| ("loaded", Some(months), false));
         }
+        if reads(crate::core::BRANCHES) && what.key.is_empty() {
+            let branches = serde_json::value::to_raw_value(&files::branches()).ok().map(Arc::new);
+            return branches.map_or(missing, |branches| ("loaded", Some(branches), false));
+        }
         if reads(crate::core::MINUTE) && what.key.is_empty() {
             return ("loaded", text(&super::minute()), false);
         }

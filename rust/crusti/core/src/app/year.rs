@@ -15,7 +15,7 @@ use leptos::prelude::*;
 /// The reports of the months of a year, and the branches over them, once they are fetched.
 fn year_of(keys: &[String]) -> Option<(fetch::Reports, Vec<model::YearRow>)> {
     let reports = fetch::reports(keys)?;
-    let rows = model::year_rows(&reports.months.iter().map(|(_, r)| r.as_deref()).collect::<Vec<_>>());
+    let rows = model::year_rows(&reports.months.iter().map(|(_, r)| r.as_deref()).collect::<Vec<_>>(), &super::files::branches());
     Some((reports, rows))
 }
 

@@ -125,9 +125,9 @@ impl Report {
         Links::new(&self.repo)
     }
 
-    /// The branches CI ran on, `main` first, then the newest release.
-    pub fn branch_names(&self) -> Vec<String> {
-        branch_order(self.branches.iter().filter(|(_, b)| b.commits_with_ci > 0).map(|(name, _)| name))
+    /// The branches CI ran on, in the order `order` gives (`branch_order`).
+    pub fn branch_names(&self, order: &[String]) -> Vec<String> {
+        branch_order(self.branches.iter().filter(|(_, b)| b.commits_with_ci > 0).map(|(name, _)| name), order)
     }
 
     /// How a branch, or all of them, went over the month or on a day of it.
@@ -206,7 +206,7 @@ pub(crate) mod tests {
         assert_eq!(main.failures[0].run_id, "123");
         assert_eq!(main.failures[1].run_id, "456");
         assert_eq!(main.days["2026-11-02"].commits_pass_rate, Some(0.0));
-        assert_eq!(report.branch_names(), vec!["main"]);
+        assert_eq!(report.branch_names(&default_branches()), vec!["main"]);
         assert_eq!(report.tally(None, None), Tally { with_ci: 3, not_green: 1 });
         assert_eq!(report.tally(Some("main"), Some("2026-11-02")), Tally { with_ci: 1, not_green: 1 });
         assert_eq!(report.tally(Some("main"), Some("2026-11-03")), Tally::default());

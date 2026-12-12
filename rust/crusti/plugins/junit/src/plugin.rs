@@ -33,6 +33,8 @@ pub static PLUGIN: Plugin = Plugin {
     data: &[(super::TESTS.0, super::FILES.at)],
     // Most pages, and on-call's header, name the tests that failed lately.
     preload: &[super::TESTS.0],
+    // Its pages list branches in the site's order.
+    reads: &[crusti_sdk::core::BRANCHES],
     section: Some((CLAIM.name, CLAIM.rest)),
     column: Some(("Tests", "tests")),
     ..Plugin::named(NAME)
