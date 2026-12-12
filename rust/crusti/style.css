@@ -288,17 +288,16 @@ th.passed { color: var(--ok-text); }
 th.failed { color: var(--bad-text); }
 th.cancelled { color: var(--cancelled-text); }
 th.passed, th.failed, th.cancelled { cursor: help; }
-.found td.why { color: var(--bad-text); font-size: 0.9em; }
 .found td:first-child, .found td:nth-child(2) { white-space: nowrap; }
-.commits td.not-green { min-width: 16em; }
-.commits td.tests { min-width: 13em; }
+.commits td.not-green, .found td.not-green { min-width: 16em; }
+.commits td.tests, .found td.tests { min-width: 13em; }
 
 .list tbody tr:nth-child(even) { background: var(--stripe); }
 a.branch { white-space: nowrap; }
 a .icon, .action .icon { margin-right: 0.3em; vertical-align: -0.1em; }
 a.sha { white-space: nowrap; }
-.found .why div { white-space: nowrap; }
-.found .why a { color: var(--bad-text); }
+.found td.title div { color: var(--bad-text); font-size: 0.9em; overflow-wrap: anywhere; }
+.found td.title div a { color: var(--bad-text); }
 
 /* Every table is as wide as where it is, so that it does not change width as what is in it does. */
 table.list, table.year { width: 100%; }

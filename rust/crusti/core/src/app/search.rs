@@ -1,10 +1,12 @@
 //! The commits found by what is searched for.
 
 use super::fetch::{self, report_months};
-use super::plugin;
+use super::plugin::{self, Commits};
+use super::runs::not_green;
 use super::render;
 use crate::model::{self, day_of, forge, when};
 use crate::route::{self, runs_href};
+use crate::slot;
 use crate::view::{Cell, Head, Link, LinkLook, Marked, Node, State, Table, Tone, View};
 use leptos::prelude::*;
 
@@ -59,10 +61,31 @@ fn found(keys: &[String], query: &str) -> View {
     if count == 0 {
         return page;
     }
+    // What the plugins have of each commit, as in the table of a branch's commits.
+    let columns = plugin::columns();
+    let today = super::day();
     let rows = found
         .into_iter()
         .map(|found| {
             let commit = &found.commit;
+            let workflows = model::workflows_of(&[commit]);
+            // A line for each failed run, linked to it with the jobs that failed in it, so that
+            // no job is said to have failed in a run it passed in. A workflow that was not green
+            // with no failed run known says how it went.
+            let failing: View = workflows
+                .iter()
+                .flat_map(|workflow| {
+                    let runs: Vec<&model::Failure> = found.failures.iter().filter(|run| run.workflow == *workflow).collect();
+                    let one = std::slice::from_ref(workflow);
+                    if runs.is_empty() {
+                        return not_green(&found.links, commit, one, &[]);
+                    }
+                    runs.into_iter().flat_map(|run| not_green(&found.links, commit, one, std::slice::from_ref(run))).collect()
+                })
+                .collect();
+            // Every month searched, because a commit may be found by a test run in any of them.
+            let of = Commits { months: keys.to_vec(), branch: found.branch.clone(), today: today.clone() };
+            let more = columns.iter().map(|column| Cell::Of(plugin::viewed(column.plugin, slot::CELL, &serde_json::json!({ "commits": of, "commit": commit }))));
             let href = route::with_query(&runs_href(&found.month, day_of(&commit.date), &found.branch), &[("sha", commit.sha.clone())]);
             let link = |text: String, look| Node::Link(Link { href: Some(href.clone()), text, look, ..Link::default() });
             let branch = Link {
@@ -73,14 +96,14 @@ fn found(keys: &[String], query: &str) -> View {
                 ..Link::default()
             };
             // The workflows that failed or were cancelled are named on hover.
-            let not_green: Vec<String> = commit.not_green_workflows().into_iter().map(|(workflow, worst, passed)| format!("{workflow}: {worst}{}", if passed { ", then passed" } else { "" })).collect();
+            let hover: Vec<String> = commit.not_green_workflows().into_iter().map(|(workflow, worst, passed)| format!("{workflow}: {worst}{}", if passed { ", then passed" } else { "" })).collect();
             let outcome = model::outcome(commit);
             let state = match outcome.as_str() {
                 "green" => State::Good,
                 "CI did not run" => State::Quiet,
                 _ => State::Bad,
             };
-            let reasons = found
+            let reasons: Vec<Node> = found
                 .reasons
                 .into_iter()
                 .map(|reason| {
@@ -92,17 +115,23 @@ fn found(keys: &[String], query: &str) -> View {
                     Node::Line(vec![Node::Muted(format!("[{}]", reason.place)), Node::Text(" ".into()), what])
                 })
                 .collect();
-            vec![
+            // Why it was found is under its title, which leaves room for what failed on it.
+            let mut row = vec![
                 Cell::Of(vec![link(when(&commit.date), LinkLook::Plain)]),
                 Cell::Of(vec![Node::Link(branch)]),
                 Cell::Of(vec![link(commit.short(), LinkLook::Code)]),
-                Cell::Of(vec![Node::Text(commit.title.clone())]),
-                Cell::Of(reasons),
-                Cell::Of(vec![Node::Said { text: outcome, title: Some(not_green.join("\n")), state }]),
-            ]
+                Cell::Of(std::iter::once(Node::Text(commit.title.clone())).chain(reasons).collect()),
+                Cell::Of(failing),
+            ];
+            row.extend(more);
+            row.push(Cell::Of(vec![Node::Said { text: outcome, title: Some(hover.join("\n")), state }]));
+            row
         })
         .collect();
-    let head = ["When (UTC)", "Branch", "Commit", "Title", "Failing", "Outcome"].into_iter().map(|text| Head { text: text.into(), name: if text == "Failing" { "why".into() } else { String::new() }, ..Head::default() }).collect();
+    let named = |text: &str, name: &str| Head { text: text.into(), name: name.into(), ..Head::default() };
+    let mut head = vec![named("When (UTC)", ""), named("Branch", ""), named("Commit", ""), named("Title", "title"), named("Not green", "not-green")];
+    head.extend(columns.iter().map(|column| named(column.title, column.class)));
+    head.push(named("Outcome", ""));
     page.push(Node::Table(Table { head, rows, name: "found".into(), ..Table::default() }));
     page
 }
