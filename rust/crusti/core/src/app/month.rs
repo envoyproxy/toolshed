@@ -53,6 +53,22 @@ impl Shape {
     }
 }
 
+/// The rate of the year of `month` so far, of a branch or of all of them, if it is known without
+/// fetching anything: `report` is the month's own, and every other month of the year that has a
+/// report must be fetched already, as it is after the year's page was seen. A month page does
+/// not fetch the whole year for one line.
+fn year_rate(month: &str, branch: Option<&str>, report: &Report) -> Option<f64> {
+    let year = month.get(..5)?;
+    // Without the list of months there are reports of, the other months of the year are not
+    // known, and the month's own rate would be taken for the year's.
+    fetch::known_months()?;
+    let mut tally = report.tally(branch, None);
+    for other in fetch::report_months().iter().filter(|m| m.starts_with(year) && m.as_str() != month) {
+        tally = tally + fetch::report_had(other)?.tally(branch, None);
+    }
+    tally.rate()
+}
+
 /// What a page shows: the month, the day if the page is for one day, the branch if it is for
 /// one branch, and the report once it is fetched.
 #[derive(Clone)]
@@ -222,7 +238,13 @@ fn branch_page(shape: Shape, of: &Of) -> AnyView {
             // Which of the failed runs are listed, which choosing a workflow or a job sets.
             let filter = Filter::from_url();
             filter.takes_picks();
-            let by_day = day.is_none().then(|| of.live(|of, report| ui::by_day(&of.month, &of.branch, of.link(), &|date| of.tally_on(report, date))));
+            let by_day = day.is_none().then(|| {
+                of.live(|of, report| {
+                    let rate = report.tally(Some(&of.branch), None).rate();
+                    let year = year_rate(&of.month, Some(&of.branch), report);
+                    ui::by_day(&of.month, &of.branch, of.link(), &|date| of.tally_on(report, date), rate, year)
+                })
+            });
             let workflows = {
                 let of = of.clone();
                 move || (of.report)().as_ref().and_then(|report| report.branches.get(&of.branch)).map(|data| model::workflow_rows(&data.workflows_on(of.day()))).unwrap_or_default()
@@ -331,11 +353,15 @@ fn all_branches(of: &Of, ran: bool) -> AnyView {
         let tally_of = |date: &str| report.tally(None, Some(date));
         let names = report.branch_names(&files::branches());
         let dates = model::days_of(month);
+        // Read here, so that a page left open into the next day says so.
+        let today = super::day();
         let cell = |name: &str, date: &str| {
             let on = Some(report.tally(Some(name), Some(date))).filter(|t| t.with_ci > 0);
             // A dot has no text, so its title says how many commits there were.
-            let title = Tally::describe(on, &format!("{name}, {date}"));
-            GridCell { text: String::new(), title, href: on.map(|_| link(month, Some(date), name)), rate: Rate::of(on.and_then(|t| t.rate())) }
+            let title = Tally::describe_day(on, &format!("{name}, {date}"), date, &today);
+            // It flashes when how the day went changes, and not when another day starts.
+            let shows = Some(Tally::describe(on, &format!("{name}, {date}")));
+            GridCell { text: String::new(), title, href: on.map(|_| link(month, Some(date), name)), rate: Rate::of(on.and_then(|t| t.rate())), shows }
         };
         let grid = Grid {
             head: dates.iter().map(|date| (date[8..].to_string(), None)).collect(),
@@ -348,7 +374,7 @@ fn all_branches(of: &Of, ran: bool) -> AnyView {
                         name: name.clone(),
                         href: Some(link(month, day, name)),
                         cells: dates.iter().map(|date| cell(name, date)).collect(),
-                        total: GridCell { text: rate_text(total.rate()), title: total.title(), href: None, rate: Rate::of(total.rate()) },
+                        total: GridCell { text: rate_text(total.rate()), title: total.title(), href: None, rate: Rate::of(total.rate()), shows: None },
                     }
                 })
                 .collect(),
@@ -358,7 +384,7 @@ fn all_branches(of: &Of, ran: bool) -> AnyView {
         };
         let mut page = vec![ui::headline(report.tally(None, day), true), ui::day_strip(month, day, "", link, &tally_of)];
         if day.is_none() {
-            page.extend(ui::by_day(month, "", link, &tally_of));
+            page.extend(ui::by_day(month, "", link, &tally_of, report.tally(None, None).rate(), year_rate(month, None, report)));
         }
         page.push(Node::note("How each branch went on each day. A branch links to it in the month, and a day to the branch on it."));
         page.push(Node::Grid(grid));

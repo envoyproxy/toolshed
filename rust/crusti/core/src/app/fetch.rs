@@ -651,6 +651,17 @@ pub fn report(month: &str) -> Fetched<Report> {
     fetched(MONTHS, month)
 }
 
+/// The report of a month if it is fetched already. Unlike `report`, this never starts a fetch.
+pub fn report_had(month: &str) -> Option<Arc<Report>> {
+    had(MONTHS, month)
+}
+
+/// What is had of something of a kind, if it is fetched already. This never starts a fetch.
+pub fn had<T: DeserializeOwned + Send + Sync + 'static>(of: Of<T>, key: &str) -> Option<Arc<T>> {
+    let store = holds(of, |holds| holds.store.clone());
+    store.with(|s| s.get(key).cloned()).and_then(|entry| entry.get().loaded().cloned())
+}
+
 /// The reports of some months, once all of them are fetched, and the months whose could not be
 /// had.
 pub struct Reports {
