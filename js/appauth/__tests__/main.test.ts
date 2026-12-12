@@ -30,6 +30,58 @@ describe('dispatch action', () => {
   })
 })
 
+const expectMaskedBeforeOutput = (token: string): void => {
+  const setSecret = core.setSecret as jest.Mock
+  const setOutput = core.setOutput as jest.Mock
+  expect(setSecret).toHaveBeenCalledWith(token)
+  expect(setSecret).not.toHaveBeenCalledWith('token')
+  expect(setSecret).not.toHaveBeenCalledWith('value')
+  expect(setOutput).toHaveBeenCalled()
+  const masked = setSecret.mock.invocationCallOrder[setSecret.mock.calls.findIndex((c) => c[0] === token)]
+  for (const order of setOutput.mock.invocationCallOrder) {
+    expect(masked).toBeLessThan(order)
+  }
+}
+
+describe('token masking', () => {
+  beforeEach(() => {
+    jest.spyOn(core, 'setOutput').mockImplementation(() => {})
+    jest.spyOn(core, 'setSecret').mockImplementation(() => {})
+    jest.spyOn(core, 'warning').mockImplementation(() => {})
+    jest.spyOn(core, 'setFailed').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  it('masks a provided token before setting the output', async () => {
+    await run()
+
+    expect(core.setOutput).toHaveBeenCalledWith('token', '12345')
+    expectMaskedBeforeOutput('12345')
+  })
+
+  it('masks a minted token before setting the outputs', async () => {
+    _mockInstance.auth.mockReset()
+    _mockInstance.apps.listInstallations.mockReset()
+    _mockInstance.apps.listInstallations.mockResolvedValue({data: [{id: 123}]})
+    _mockInstance.auth.mockResolvedValue({token: 'minted-token'})
+    jest.spyOn(core, 'getInput').mockImplementation((name: string): string => {
+      if (name === 'key') return 'fake-key'
+      if (name === 'app_id') return '123'
+      return ''
+    })
+
+    await run()
+
+    expect(core.setFailed).not.toHaveBeenCalled()
+    expect(core.setOutput).toHaveBeenCalledWith('token', 'minted-token')
+    expect(core.setOutput).toHaveBeenCalledWith('value', 'minted-token')
+    expectMaskedBeforeOutput('minted-token')
+  })
+})
+
 describe('retry logic', () => {
   beforeEach(() => {
     _mockInstance.auth.mockReset()
