@@ -31,8 +31,8 @@ something in it can wait, and red when something has waited more than a day (a s
 request, 4 days since it was last updated), or the lists could not be had or are out of date.
 Failing on `main` lists the commits of the last 24 hours with a failed (or timed out) or
 cancelled workflow, or one still queued 6 hours after it was queued (or its commit, in older
-reports), as of when its report was last known to be as it is (when the task lists were
-made, if that is later than the report), as GitHub sometimes doesn't start a run and never
+reports), as of when its report was last known to be as it is (when the reports were last
+checked, if that is later than the report), as GitHub sometimes doesn't start a run and never
 says so, and those of
 anything permafailing, whenever they were. It is red only when a job is permafailing: the
 same job failed in the latest two runs of its workflow on `main`, whatever tests failed in
@@ -45,10 +45,13 @@ in both is enough. It is amber if anything else failed, or if the data of the la
 is missing or out of date, or, if a job failed twice in a row, the test results of the last 7
 days are, or if a workflow was cancelled and not run again on its commit to a pass, or didn't
 start, and green otherwise. A report is only made again when something in it changes, so an
-old report of this month is not out of date by itself: the data is out of date when the task
-lists, which are made every time, are more than 6 hours old too. If the reports alone
-stopped being made while the task lists went on, the site could not tell. If the task lists
-cannot be read, or do not say when they were made, the report's own age decides. Each job that
+old report of this month is not out of date by itself. Whatever makes the reports writes
+`stats/checked.json` (`{"checked": "<time>"}`) every time it makes one, whether or not the
+report changed, and the data is out of date when that time is more than 6 hours old too. The
+time is `YYYY-MM-DDTHH:MM:SSZ`, and the manifest has to list the file, or an open page does
+not see it change. If the site's data has no such file, or it cannot be read, the time the
+task lists were made stands in. That only works if both are made together: if the reports
+alone stopped being made, the site could not tell. Each job that
 failed is marked red if tests failed in it, or it failed on two runs in a row, at any time,
 and amber if it failed once with no failed tests.
 
@@ -74,6 +77,7 @@ Under the data:
 - `junit/months/<YYYY-MM>.json`: the test results of a month.
 - `stats/badge/<branch>/<name>.json`: the badges of a branch.
 - `<short sha>/`: what is kept of a commit.
+- `stats/checked.json`: when the reports were last checked, if whatever makes them says.
 - `oncall/rotation.json`, `oncall/rotation.ics`, `oncall/tasks.json`: written by `oncall`.
 - `manifest.json`: what keeps an open page up to date (`core/src/model/manifest.rs`):
 
@@ -136,7 +140,7 @@ oncall tasks --repo <owner/name> --pulls <json> --issues <json> --deploys <json>
              --maintainers <file> --out <tasks.json> [--reviews <json>] [<rules>]
              [--now <YYYY-MM-DDTHH:MM:SSZ>]
 oncall badge --rotation <rotation.yaml> --tasks <tasks.json> --reports <directory>
-             --out <badge.svg> [--tests <directory>]
+             --out <badge.svg> [--checked <checked.json>] [--tests <directory>]
              [--avatar <image> [--avatar-of <login>]] [--now <YYYY-MM-DDTHH:MM:SSZ>]
 ```
 
@@ -158,9 +162,9 @@ oncall badge --rotation <rotation.yaml> --tasks <tasks.json> --reports <director
     are left out of the colour, as on the site. Task lists it cannot read make the
     badge overdue, and task lists more than 6 hours old count as overdue where they are empty,
     as on the site. This month's report counts as out of date, and what failed lately is
-    left out, only if both it and the task lists are more than 6 hours old. If the task
-    lists cannot be read, or do not say when they were made, the report's own age decides.
-    So make `tasks.json` in the same run that makes the reports.
+    left out, only if both it and the time in `--checked` (`stats/checked.json`) are more
+    than 6 hours old. Without `--checked`, or if the file cannot be used, the task lists'
+    time stands in, and the command warns if a file it was given cannot be used.
 - `tasks` writes `tasks.json`: the pull requests no maintainer is assigned, those whose review
   is stalled, the issues to triage, and the runs waiting to be approved. It fetches nothing:
   each `<json>` is as `gh api --paginate` gives it, `--reviews` as `gh api graphql --paginate`

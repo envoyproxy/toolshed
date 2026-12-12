@@ -16,6 +16,7 @@ use std::sync::Arc;
 struct Options {
     rotation: Option<String>,
     tasks: Option<String>,
+    checked: Option<String>,
     reports: Option<String>,
     tests: Option<String>,
     avatar: Option<String>,
@@ -33,6 +34,7 @@ impl Options {
             let to = match option.as_str() {
                 "--rotation" => &mut options.rotation,
                 "--tasks" => &mut options.tasks,
+                "--checked" => &mut options.checked,
                 "--reports" => &mut options.reports,
                 "--tests" => &mut options.tests,
                 "--avatar" => &mut options.avatar,
@@ -174,7 +176,7 @@ fn warn_of_tasks(path: &str, read: &Result<Option<Arc<Tasks>>, String>, now: &st
 }
 
 /// Warns about each month's file that the status asked for and could not use, or that is out
-/// of date. `heard` is when the task lists were made. Returns whether a warning explains a
+/// of date. `heard` is when whatever makes the reports was last heard from. Returns whether a warning explains a
 /// failing list that is not fully known.
 fn warn_of_months(files: &Files, heard: Option<&str>, now: &str, warned: &mut Vec<String>) -> bool {
     // The failing list is only left out of the colour for the months of the last hours.
@@ -256,7 +258,27 @@ fn written(args: &[String], now: &str, warned: &mut Vec<String>) -> Result<Strin
         Err(_) => (None, Had::Unreadable),
     };
     let files = Files::new(needed(&options.reports, "reports")?, options.tests.as_deref())?;
-    let heard = tasks.as_ref().map(|tasks| tasks.generated.clone());
+    // When the reports were last checked, if that was given. The task lists stand in if it
+    // was not, or it cannot be used, which is warned of: they are weaker evidence.
+    let checked = options.checked.as_ref().map(|path| (path, file::<crate::Checked>(Path::new(path))));
+    let at = match &checked {
+        None => None,
+        Some((_, Ok(Some(checked)))) if seconds_of(&checked.checked).is_some() => Some(checked.checked.as_str()),
+        Some((path, read)) => {
+            let why = match read {
+                Ok(Some(_)) => "does not say when the reports were last checked, as YYYY-MM-DDTHH:MM:SSZ".to_string(),
+                Ok(None) => "does not exist".to_string(),
+                Err(why) => format!("could not be read ({why})"),
+            };
+            // With nobody on-call the badge shows no status, so nothing about it is warned of.
+            if who.is_some() {
+                warned.push(format!("{path} {why}, so when the task lists were made stands in for it"));
+            }
+            None
+        }
+    };
+    let made = tasks.as_ref().map(|tasks| tasks.generated.clone());
+    let heard = crate::heard(at, made.as_deref()).map(str::to_string);
     let waiting = status::waiting(now, tasks, had, false).ok_or("The task lists are not known")?;
     let failed = status::repeats(day, &files).and_then(|repeats| status::failed(now, heard.as_deref(), repeats, &files));
     let known = failed.as_ref().is_none_or(|failed| failed.known == crate::Known::Complete);
@@ -441,6 +463,39 @@ mod tests {
         assert!(warned.iter().any(|warning| warning.contains("is out of date (made 2026-12-07T11:30:00Z), so the badge leaves out what failed lately")), "{warned:?}");
         assert!(warned.iter().any(|warning| warning.contains("tasks.json was made more than 6 hours before")), "{warned:?}");
         assert_eq!(warned.len(), 3, "{warned:?}");
+    }
+
+    #[test]
+    fn when_the_reports_were_last_checked_decides_before_the_task_lists_do() {
+        let kept = Kept::new("checked");
+        clear_tasks(&kept);
+        // This month's report was made two days ago and the month is not over. The task lists
+        // were made just now.
+        let report = FAILING.replace(r#""generated": "2026-12-09T11:30:00Z""#, r#""generated": "2026-12-07T11:30:00Z", "until": "2027-01-01T00:00:00Z""#);
+        std::fs::write(kept.0.join("reports/2026-12.json"), report).unwrap();
+        let checked = kept.at("checked.json");
+        let args: Vec<String> = ["--rotation", &kept.at("rotation.yaml"), "--tasks", &kept.at("tasks.json"), "--reports", &kept.at("reports"), "--out", &kept.at("b.svg"), "--checked", &checked].map(String::from).to_vec();
+        let stale = |warned: &[String]| warned.iter().any(|warning| warning.contains("is out of date (made 2026-12-07T11:30:00Z)"));
+        let warned_with = |file: Option<&str>| {
+            match file {
+                Some(file) => std::fs::write(&checked, file).unwrap(),
+                None => drop(std::fs::remove_file(&checked)),
+            }
+            let mut warned = Vec::new();
+            written(&args, NOW, &mut warned).unwrap();
+            warned
+        };
+        let named = |warned: &[String], why: &str| warned.iter().any(|warning| warning.contains("checked.json") && warning.contains(why));
+        // The reports were checked just now.
+        let fresh = warned_with(Some(&format!(r#"{{"checked": "{NOW}"}}"#)));
+        assert!(!stale(&fresh) && !named(&fresh, ""), "{fresh:?}");
+        // They were last checked two days ago, so they have stopped, though the task lists go on.
+        assert!(stale(&warned_with(Some(r#"{"checked": "2026-12-07T11:30:00Z"}"#))));
+        // If it cannot be used, the task lists stand in, and they are fresh. It is warned of.
+        for (file, why) in [(None, "does not exist"), (Some("{"), "could not be read"), (Some(r#"{"checked": "lately"}"#), "does not say when"), (Some("{}"), "does not say when")] {
+            let warned = warned_with(file);
+            assert!(!stale(&warned) && named(&warned, why), "{file:?} {warned:?}");
+        }
     }
 
     #[test]
