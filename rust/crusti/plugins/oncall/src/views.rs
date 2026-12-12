@@ -454,7 +454,7 @@ mod tests {
     }
 
     fn list(key: &'static str, status: crate::Status, items: Vec<Item>) -> List {
-        List { key, short: key.into(), name: format!("The {key}"), about: "What they are.".into(), heed: Some("Take care."), each: "Pull request", notes: "To do", since: "Since it was opened", items, status, why: "why it is so", unknown: false }
+        List { key, short: key.into(), name: format!("The {key}"), about: "What they are.".into(), heed: Some("Take care."), each: "Pull request", notes: "To do", since: "Since it was opened", items, status, why: "why it is so", unknown: false, unsure: false }
     }
 
     fn drawn(lists: &[List], asked: Option<&str>, viewed: &Viewed) -> View {

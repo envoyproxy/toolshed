@@ -3,7 +3,7 @@
 //! green lately, from the reports.
 
 use super::{Ci, Decision, Deploy, Issue, Known, Pull, Tasks, Viewed, is_branch, viewed_key};
-use crusti_sdk::model::{Commit, Report, age_since, failure_of, is_failed, job_label, job_labels, seconds_of};
+use crusti_sdk::model::{Commit, Report, age_since, day_number, failure_of, is_failed, job_label, job_labels, seconds_of};
 use crusti_junit::{TestFailure, TestRun, failed_count, runs_of_commit};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -93,21 +93,34 @@ impl Status {
     }
 }
 
-/// How on-call is going, as the header says: the worst of the lists of what is waiting. What
-/// is failing on the default branch counts only if that list is red. A few failures that
-/// happened once may be flaky, and are not what to do first.
-pub fn overall(lists: &[List]) -> Status {
+/// Whether `now` (`YYYY-MM-DD…`, UTC) is on a Saturday or a Sunday.
+pub fn weekend(now: &str) -> bool {
+    // 1970-01-01 was a Thursday, so a day number of 2 or 3 after a multiple of 7 is a
+    // Saturday or a Sunday.
+    now.get(..10).and_then(day_number).is_some_and(|day| matches!(day.rem_euclid(7), 2 | 3))
+}
+
+/// How on-call is going, as of `now`, as the header says: the worst of the lists of what is
+/// waiting. What is failing on the default branch counts only if that list is red. A few
+/// failures that happened once may be flaky, and are not what to do first. At a weekend (UTC)
+/// what is waiting can wait, so a list that is red because something waited too long makes
+/// on-call amber at most. A list that is red because what is in it is not known (the lists
+/// could not be had, are out of date, or GitHub did not return all of one) still makes it
+/// red, as does failing on the default branch. Each list keeps its own colour.
+pub fn overall(lists: &[List], now: &str) -> Status {
     let counted = |list: &&List| list.key != FAILING || list.status == Status::Overdue;
-    lists.iter().filter(counted).map(|list| list.status).max().unwrap_or(Status::Clear)
+    let weekend = weekend(now);
+    let status = |list: &List| if weekend && list.waited_too_long() { list.status.min(Status::Soon) } else { list.status };
+    lists.iter().filter(counted).map(status).max().unwrap_or(Status::Clear)
 }
 
 /// How on-call is going, as the header says, as `overall` has it, of what is failing only if all
 /// it is of is known, `failing`: if it is not, it is not known to be failing, so it is no part of
 /// it, and it is as the rest are. What is waiting is as its lists say, whether they were had or
 /// not, as the page says the same.
-pub fn oncall_status(lists: &[List], failing: Known) -> Status {
+pub fn oncall_status(lists: &[List], failing: Known, now: &str) -> Status {
     let known = |list: &&List| list.key != FAILING || failing.may_be_clear();
-    overall(&lists.iter().filter(known).cloned().collect::<Vec<_>>())
+    overall(&lists.iter().filter(known).cloned().collect::<Vec<_>>(), now)
 }
 
 /// A title, or what it is if it has none, as one made plain may be left with nothing, so that
@@ -356,6 +369,10 @@ pub struct List {
     /// That what is in it is not known, as what it is of could not be had: it is not counted,
     /// and why is said in place of it.
     pub unknown: bool,
+    /// That it may be missing some of what is waiting: the task lists are out of date, or
+    /// GitHub did not return all of this one. Its colour stands for more than how long its
+    /// items waited, so it is not made amber at a weekend.
+    pub unsure: bool,
 }
 
 /// Which of the columns of a list any of it has anything in, which are those that are shown.
@@ -567,6 +584,7 @@ impl List {
             status,
             why,
             unknown: false,
+            unsure: false,
         }
     }
 }
@@ -856,7 +874,7 @@ fn named(tests: &[&FailedTest], of_commits: &BTreeMap<&str, usize>, by_job: bool
 /// which is empty is shown as clear, and why is said of it.
 pub fn as_known(lists: Vec<List>, known: Known) -> Vec<List> {
     let Some(said) = known.said().filter(|_| !known.may_be_clear()) else { return lists };
-    let unclear = |list: List| if list.status == Status::Clear { List { status: Status::Overdue, why: said, ..list } } else { list };
+    let unclear = |list: List| if list.status == Status::Clear { List { status: Status::Overdue, why: said, unsure: true, ..list } } else { List { unsure: true, ..list } };
     lists.into_iter().map(unclear).collect()
 }
 
@@ -889,6 +907,14 @@ fn waiting(items: &[Item], now: &str, (overdue, soon): (&'static str, &'static s
 const WAITED_A_DAY: (&str, &str) = ("Something has waited a day or more", "Nothing has waited a day yet");
 const STALLED_DAYS: (&str, &str) = ("Something has been stalled 4 days or more", "Nothing has been stalled 4 days yet");
 const WAITED_DAYS: (&str, &str) = ("Something has waited 4 days or more", "Nothing has waited 4 days yet");
+
+impl List {
+    /// Whether the list is red only because something in it has waited too long, and not
+    /// because what is in it is not known.
+    fn waited_too_long(&self) -> bool {
+        self.status == Status::Overdue && !self.unknown && !self.unsure && [WAITED_A_DAY.0, STALLED_DAYS.0, WAITED_DAYS.0].contains(&self.why)
+    }
+}
 // What the texts say is in days, so the hours they are about have to be that many.
 const _: () = assert!(OVERDUE_HOURS == 24 && STALLED_OVERDUE_HOURS == 4 * 24 && APPROVAL_OVERDUE_HOURS == 4 * 24);
 
@@ -958,11 +984,12 @@ impl Tasks {
                     item.overdue_hours = Some(hours);
                 }
             }
+            let partial = self.partial.iter().any(|partial| partial == key);
             let (status, why) = match waiting(&items, now, said) {
-                (Status::Clear, _) if self.partial.iter().any(|partial| partial == key) => (Status::Overdue, PARTIAL),
+                (Status::Clear, _) if partial => (Status::Overdue, PARTIAL),
                 waited => waited,
             };
-            List { key, short: short.into(), name: name.into(), about: about.into(), heed, each, notes, since, items, status, why, unknown: false }
+            List { key, short: short.into(), name: name.into(), about: about.into(), heed, each, notes, since, items, status, why, unknown: false, unsure: partial }
         };
         vec![
             list(
@@ -1118,7 +1145,8 @@ mod tests {
         let was = as_known(tasks().lists(NOW), stale);
         let fresh = tasks().lists(NOW);
         assert_eq!((fresh[1].status, was[1].status, was[1].why, was[1].empty()), (Status::Clear, Status::Overdue, stale.said().unwrap(), stale.said().unwrap()));
-        assert_eq!((&was[0], was[1].items.len()), (&fresh[0], 0));
+        // A list that was not empty is as it was, but marked as possibly missing some.
+        assert_eq!((&List { unsure: false, ..was[0].clone() }, was[0].unsure, was[1].items.len()), (&fresh[0], true, 0));
         assert_eq!(as_known(tasks().lists(NOW), Known::Complete), fresh);
         // As they are if they are old, though they were had.
         let later = "2026-12-07T18:00:01Z";
@@ -1911,7 +1939,7 @@ mod tests {
     #[test]
     fn oncall_is_as_the_worst_of_what_is_waiting_and_of_what_is_failing_only_if_red() {
         let list = |key: &'static str, status: Status| List { key, status, ..Tasks::default().lists(NOW).remove(0) };
-        let all = |waiting: Status, failing: Status| overall(&[list("unassigned", Status::Clear), list("triage", waiting), list(FAILING, failing)]);
+        let all = |waiting: Status, failing: Status| overall(&[list("unassigned", Status::Clear), list("triage", waiting), list(FAILING, failing)], NOW);
         assert_eq!(all(Status::Clear, Status::Clear), Status::Clear);
         assert_eq!(all(Status::Soon, Status::Clear), Status::Soon);
         assert_eq!(all(Status::Overdue, Status::Clear), Status::Overdue);
@@ -1921,22 +1949,62 @@ mod tests {
         // What is failing makes it red.
         assert_eq!(all(Status::Clear, Status::Overdue), Status::Overdue);
         assert_eq!(all(Status::Soon, Status::Overdue), Status::Overdue);
-        assert_eq!(overall(&[]), Status::Clear);
+        assert_eq!(overall(&[], NOW), Status::Clear);
         // Of what is failing, in the header, only if all it is of is known: else it is as the
         // rest are.
         let lists = |waiting: Status, failing: Status| [list("triage", waiting), list(FAILING, failing)];
         let missing = crate::known(crate::Source::Report, crate::Had::Failed, true);
-        assert_eq!(oncall_status(&lists(Status::Soon, Status::Clear), Known::Complete), Status::Soon);
-        assert_eq!(oncall_status(&lists(Status::Clear, Status::Overdue), Known::Complete), Status::Overdue);
-        assert_eq!(oncall_status(&lists(Status::Clear, Status::Overdue), missing), Status::Clear);
-        assert_eq!(oncall_status(&lists(Status::Soon, Status::Soon), missing), Status::Soon);
-        assert_eq!(oncall_status(&lists(Status::Overdue, Status::Soon), missing), Status::Overdue);
-        assert_eq!(oncall_status(&[list("triage", Status::Clear)], Known::Waiting), Status::Clear);
+        assert_eq!(oncall_status(&lists(Status::Soon, Status::Clear), Known::Complete, NOW), Status::Soon);
+        assert_eq!(oncall_status(&lists(Status::Clear, Status::Overdue), Known::Complete, NOW), Status::Overdue);
+        assert_eq!(oncall_status(&lists(Status::Clear, Status::Overdue), missing, NOW), Status::Clear);
+        assert_eq!(oncall_status(&lists(Status::Soon, Status::Soon), missing, NOW), Status::Soon);
+        assert_eq!(oncall_status(&lists(Status::Overdue, Status::Soon), missing, NOW), Status::Overdue);
+        assert_eq!(oncall_status(&[list("triage", Status::Clear)], Known::Waiting, NOW), Status::Clear);
         // As what is waiting is shown on the page, whether it was had or not.
         let mut all = Tasks::unknown(NOW, "The task lists aren't there, so what's waiting isn't known.");
         all.push(list(FAILING, Status::Clear));
-        assert_eq!(oncall_status(&all, Known::Complete), Status::Overdue);
+        assert_eq!(oncall_status(&all, Known::Complete, NOW), Status::Overdue);
         assert_eq!(Status::Overdue.oncall_said(), "something is overdue");
         assert_eq!([Status::Clear, Status::Soon, Status::Overdue].map(Status::text_class), ["clear", "soon", "overdue"]);
+        // At a weekend (UTC) what has waited too long makes it amber at most. Only what is
+        // failing, or a list that is not known, makes it red then.
+        let waited = |status: Status| List { why: if status == Status::Overdue { WAITED_A_DAY.0 } else { "Nothing has waited a day yet" }, ..list("triage", status) };
+        let on = |now: &str, waiting: Status, failing: Status| overall(&[waited(waiting), list(FAILING, failing)], now);
+        for saturday_or_sunday in ["2026-12-12T00:00:00Z", "2026-12-12T12:00:00Z", "2026-12-13T23:59:59Z"] {
+            assert!(weekend(saturday_or_sunday), "{saturday_or_sunday}");
+            assert_eq!(on(saturday_or_sunday, Status::Overdue, Status::Clear), Status::Soon);
+            assert_eq!(on(saturday_or_sunday, Status::Overdue, Status::Soon), Status::Soon);
+            assert_eq!(on(saturday_or_sunday, Status::Clear, Status::Clear), Status::Clear);
+            assert_eq!(on(saturday_or_sunday, Status::Clear, Status::Overdue), Status::Overdue);
+            assert_eq!(on(saturday_or_sunday, Status::Overdue, Status::Overdue), Status::Overdue);
+        }
+        for weekday in ["2026-12-11T23:59:59Z", "2026-12-14T00:00:00Z", NOW] {
+            assert!(!weekend(weekday), "{weekday}");
+            assert_eq!(on(weekday, Status::Overdue, Status::Clear), Status::Overdue);
+        }
+        assert!(!weekend("soon"));
+        // The lists keep their own colours.
+        let lists = [waited(Status::Overdue)];
+        assert_eq!(overall(&lists, "2026-12-12T12:00:00Z"), Status::Soon);
+        assert_eq!(lists[0].status, Status::Overdue);
+        // A list that is red because it is not known stays red at a weekend: the lists could
+        // not be had, are out of date, or GitHub did not return all of one.
+        let saturday = "2026-12-12T12:00:00Z";
+        let unknown = Tasks::unknown(saturday, "The task lists aren't there, so what's waiting isn't known.");
+        assert_eq!(overall(&unknown, saturday), Status::Overdue);
+        let stale = crate::known(crate::Source::Tasks, crate::Had::Partial, true);
+        assert_eq!(overall(&as_known(Tasks::default().lists(saturday), stale), saturday), Status::Overdue);
+        let partial = Tasks { partial: vec!["triage".into()], ..Tasks::default() };
+        let lists = partial.lists(saturday);
+        assert!(lists.iter().any(|list| list.why == PARTIAL));
+        assert_eq!(overall(&lists, saturday), Status::Overdue);
+        // So does one that is out of date or partial, though it has items that waited too long.
+        let waited_long = tasks().lists(saturday);
+        assert!(waited_long.iter().any(|list| list.waited_too_long()));
+        assert_eq!(overall(&waited_long, saturday), Status::Soon);
+        assert_eq!(overall(&as_known(tasks().lists(saturday), stale), saturday), Status::Overdue);
+        let keys: Vec<String> = waited_long.iter().filter(|list| list.waited_too_long()).map(|list| list.key.to_string()).collect();
+        let partly = Tasks { partial: keys, ..tasks() };
+        assert_eq!(overall(&partly.lists(saturday), saturday), Status::Overdue);
     }
 }

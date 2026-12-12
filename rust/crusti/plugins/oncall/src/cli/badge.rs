@@ -283,7 +283,7 @@ fn written(args: &[String], now: &str, warned: &mut Vec<String>) -> Result<Strin
     let failed = status::repeats(day, &files).and_then(|repeats| status::failed(now, heard.as_deref(), repeats, &files));
     let known = failed.as_ref().is_none_or(|failed| failed.known == crate::Known::Complete);
     // The site works out no status when nobody is on-call, so the badge shows none either.
-    let status = who.map(|_| status::overall(waiting, failed));
+    let status = who.map(|_| status::overall(waiting, failed, now));
     // Say so if the failing list was left out and no file explains why.
     if who.is_some() && !warn_of_months(&files, heard.as_deref(), now, warned) && !known {
         warned.push("What failed lately is not fully known, so the badge leaves it out".into());

@@ -64,7 +64,12 @@ and amber if it failed once with no failed tests.
 
 The header colours "on-call" by the worst of the lists of what is to be done, as the page
 shows them, and red if failing on `main` is red; failures that are not red, or not all
-known, play no part. It has no colour while the lists are loading.
+known, play no part. On Saturdays and Sundays (UTC) what is to be done can wait, so a list
+that is red because something waited too long makes "on-call" amber at most. Failing on
+`main` being red still makes it red, and so does a list that is red because it is not
+known: the lists could not be had, are out of date, or GitHub did not return all of one.
+The lists keep their own colours. The `oncall badge` command colours the badge the same way.
+It has no colour while the lists are loading.
 
 ## Preloading
 
