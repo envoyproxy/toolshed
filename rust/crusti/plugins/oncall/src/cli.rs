@@ -70,7 +70,9 @@ Usage: oncall <command> ...
       The command warns about each input it cannot use. Reports or test results it cannot
       read are left out of the colour, as on the site. Task lists it cannot read make the
       badge overdue, and task lists more than 6 hours old count as overdue where they are
-      empty, as on the site.
+      empty, as on the site. This month's report counts as out of date only if both it
+      and the task lists are more than 6 hours old. If the task lists cannot be read, or
+      do not say when they were made, the report's own age decides.
 ";
 
 /// What is said at the top of the rotation, as it is written.

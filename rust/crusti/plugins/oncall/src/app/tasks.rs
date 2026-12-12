@@ -54,7 +54,10 @@ struct Failing {
 
 pub fn provide_failing() {
     let repeats = Memo::new(|_| status::repeats(&super::day(), &Fetching));
-    let list = Memo::new(move |_| status::failed(&now(), repeats.get()?, &Fetching));
+    // The task lists are made every time the reports are checked, so their time shows that
+    // an old report is not out of date.
+    let heard = move || super::todo().loaded().map(|tasks| tasks.generated.clone());
+    let list = Memo::new(move |_| status::failed(&now(), heard().as_deref(), repeats.get()?, &Fetching));
     provide_context(Failing { list });
 }
 

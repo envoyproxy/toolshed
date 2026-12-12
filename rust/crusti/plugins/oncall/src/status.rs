@@ -77,27 +77,29 @@ pub fn repeats(day: &str, read: &impl Inputs) -> Option<Vec<Repeat>> {
 
 /// What is failing, as of `now`: the commits of the default branch that were not green lately,
 /// and those of what is still failing, whenever they were. `repeats` is what `repeats` found.
-pub fn failed(now: &str, repeats: Vec<Repeat>, read: &impl Inputs) -> Option<Failed> {
+/// `heard` is when the task lists were made, if there are any: the reports are not out of
+/// date while those are still being made (`of_reports_at`).
+pub fn failed(now: &str, heard: Option<&str>, repeats: Vec<Repeat>, read: &impl Inputs) -> Option<Failed> {
     let months = model::failing_months(now);
     let reports = read.reports(&months)?;
     let found: Vec<&Report> = reports.months.iter().filter_map(|(_, report)| report.as_deref()).collect();
     let fetched: Vec<(&str, Option<&Report>)> = reports.months.iter().map(|(month, report)| (month.as_str(), report.as_deref())).collect();
     let of_reports =
-        crate::of_failing_reports(&fetched, &reports.problems, now, FAILING_HOURS, |month| read.old(model::MONTHS, month), |month| read.has_report(month));
+        crate::of_failing_reports(&fetched, &reports.problems, heard, now, FAILING_HOURS, |month| read.old(model::MONTHS, month), |month| read.has_report(month));
     // The test results of the months of the last hours say what failed, and those of the last
     // days say when the latest runs were. They are only read if something failed.
     let history = model::history_of(&found, BRANCH);
     let (lately, recent) = (model::months_back(now, FAILING_HOURS), crate::ran_months(now));
     // Without test results the list comes from the reports alone and names no failed tests.
     let with_tests = read.with_tests();
-    let any = with_tests && !crate::failing_commits(&history, now, FAILING_HOURS, &repeats).is_empty();
+    let any = with_tests && !crate::failing_commits(&history, now, heard, FAILING_HOURS, &repeats).is_empty();
     let (tested, ran) = if any { (Some(read.tested(&lately)?), Some(read.tested(&recent)?)) } else { (None, None) };
     let runs: Vec<&TestRun> = ran.iter().flat_map(|ran| ran.runs()).collect();
     let repeated = repeats.iter().any(|repeat| repeat.latest);
     // Whether each is still failing, by when the latest runs were made. Without test results
     // there are no run times, so nothing is aged out.
     let repeats = if with_tests { crate::as_of(repeats, now, &runs) } else { repeats };
-    let commits = crate::failing_commits(&history, now, FAILING_HOURS, &repeats);
+    let commits = crate::failing_commits(&history, now, heard, FAILING_HOURS, &repeats);
     let had = |problems: bool, missing: bool| match (problems, missing) {
         (true, _) => Had::Failed,
         (false, true) => Had::Missing,
@@ -125,7 +127,7 @@ pub fn failed(now: &str, repeats: Vec<Repeat>, read: &impl Inputs) -> Option<Fai
     let untested = crate::untested(&commits, now, &had)?;
     let earlier = before.iter().filter(|(month, _)| !recent.contains(month)).filter_map(|(_, tested)| tested.as_ref());
     let runs: Vec<&TestRun> = runs.into_iter().chain(earlier.flat_map(|tested| tested.runs())).collect();
-    let mut list = List::failing(&commits, BRANCH, FAILING_HOURS, now, with_tests.then_some(&runs), all, &repeats);
+    let mut list = List::failing(&commits, BRANCH, FAILING_HOURS, now, heard, with_tests.then_some(&runs), all, &repeats);
     list.untested(&untested);
     Some(Failed { list, known: all, said })
 }
