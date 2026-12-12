@@ -424,8 +424,9 @@ a.action:hover, a.action:focus-visible { border-color: var(--link); color: var(-
 .said.soon { color: var(--cancelled-text); }
 .said.overdue { color: var(--bad-text); }
 .said.quiet { color: var(--muted); }
-/* How long each has waited, in the shades of the chips, as they say the same: as one which can
-   wait, under a day, then as one which cannot, and more so, in steps. */
+/* How long each has waited, in the shades of the chips, because they say the same thing. The
+   first shade is for one that can still wait. The rest are for one that is overdue, darker
+   the longer it has waited. */
 td.step-0 { background: var(--rate-80); }
 td.step-1 { background: var(--rate-0); }
 td.step-2 { background: color-mix(in srgb, var(--bad) 35%, var(--rate-0)); }

@@ -395,6 +395,24 @@ mod tests {
     }
 
     #[test]
+    fn it_is_overdue_when_main_failed_on_more_than_3_commits() {
+        // Four commits each failed once, in a different workflow, so nothing failed twice in a row.
+        let commit = |n: u32| format!(r#"{{"sha": "c{n}", "date": "2026-12-09T{:02}:00:00Z", "title": "c{n}", "checks": {{"W{n}": ["failure"]}}, "runs": {{"W{n}": ["{n}"]}}}}"#, 7 + n);
+        let failure = |n: u32| format!(r#"{{"sha": "c{n}", "workflow": "W{n}", "run_id": {n}, "jobs": ["linux"]}}"#);
+        let report = |commits: u32| {
+            let (history, failures): (Vec<String>, Vec<String>) = (1..=commits).rev().map(|n| (commit(n), failure(n))).unzip();
+            format!(r#"{{"repo": "o/r", "generated": "2026-12-09T11:30:00Z", "branches": {{"main": {{"history": [{}], "failures": [{}]}}}}}}"#, history.join(","), failures.join(","))
+        };
+        let kept = Kept::new("often");
+        clear_tasks(&kept);
+        std::fs::write(kept.0.join("reports/2026-12.json"), report(4)).unwrap();
+        assert_eq!(kept.run(&[]).as_deref(), Ok("bob: something is overdue\n"));
+        // Three is not more than 3.
+        std::fs::write(kept.0.join("reports/2026-12.json"), report(3)).unwrap();
+        assert_eq!(kept.run(&[]).as_deref(), Ok("bob: nothing is overdue\n"));
+    }
+
+    #[test]
     fn a_report_which_cannot_be_read_is_warned_of_and_left_out_as_the_site_does() {
         let kept = Kept::new("report");
         clear_tasks(&kept);
