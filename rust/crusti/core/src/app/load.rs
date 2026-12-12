@@ -1,7 +1,7 @@
 //! Loads the plugins.
 //!
 //! Each is a wasm module that speaks the ABI in `crusti_sdk::abi`. The site's page lists them
-//! by URL, and its configuration can add more. They are loaded as the site starts, while the
+//! by URL, and its configuration can list others instead. They are loaded as the site starts, while the
 //! first page is drawn, so the site's own pages do not wait for a plugin. Two things do, until
 //! the plugins have all arrived or been left out: a page under a name a section could claim,
 //! and whatever cannot tell yet whether a plugin it works with is there (`loading`). Whatever
@@ -208,8 +208,8 @@ struct Loaded {
     kinds: Vec<(&'static str, bool)>,
     /// What it reads of what the core has, by kind.
     reads: Vec<String>,
-    /// The keys of what it keeps in the browser.
-    keeps: Vec<&'static str>,
+    /// The keys it keeps in the browser. Each pair is the plugin's key and the storage key.
+    keeps: Vec<(&'static str, &'static str)>,
     /// The plugins it may ask requests named for them: those it needs and wants.
     uses: Vec<String>,
     /// The messages it takes.
@@ -369,8 +369,9 @@ impl Loaded {
         if reads(crate::core::MINUTE) && what.key.is_empty() {
             return ("loaded", text(&super::minute()), false);
         }
-        if what.kind == crate::core::KEPT && self.keeps.iter().any(|keeps| *keeps == what.key) {
-            return super::store::kept(&what.key).map_or(missing, |kept| ("loaded", text(&kept), false));
+        if what.kind == crate::core::KEPT {
+            let under = self.keeps.iter().find(|(key, _)| *key == what.key);
+            return under.and_then(|(_, under)| super::store::kept(under)).map_or(missing, |kept| ("loaded", text(&kept), false));
         }
         missing
     }
@@ -418,13 +419,13 @@ impl Loaded {
         if self.dead.get() {
             return None;
         }
-        let Some(key) = self.keeps.iter().find(|keeps| **keeps == key) else {
+        let Some((_, under)) = self.keeps.iter().find(|(keeps, _)| *keeps == key) else {
             // Said, because the plugin goes on as if it were kept until the page is left.
             web_sys::console::warn_1(&format!("{} keeps \"{key}\", which is not in its `keeps`, so it is not kept", self.name).into());
             return None;
         };
         // While the plugin answers, something is being drawn, which must not change under it.
-        if soon || self.busy.get() { super::store::keep_soon(key, value) } else { super::store::keep(key, &value) }
+        if soon || self.busy.get() { super::store::keep_soon(under, value) } else { super::store::keep(under, &value) }
         Some(())
     }
 
@@ -433,7 +434,14 @@ impl Loaded {
         if self.dead.get() || self.busy.get() || !self.takes.iter().any(|takes| takes == name) {
             return;
         }
-        let message = slot::Message { args: args.clone(), now: super::today() };
+        let mut args = args.clone();
+        if name == slot::CHANGED {
+            // The browser event carries the storage key. The plugin gets its own key.
+            let key = self.keeps.iter().find(|(_, under)| args["key"] == *under).map(|(key, _)| *key);
+            let Some(key) = key else { return };
+            args["key"] = key.into();
+        }
+        let message = slot::Message { args, now: super::today() };
         let Ok(message) = serde_json::to_vec(&message) else { return };
         if self.asked(name, &message).is_err() {
             self.stop("it could not be sent a message");
@@ -697,9 +705,15 @@ async fn load(url: &str, module: JsValue) -> Result<String, String> {
     if let Some(takes) = manifest.takes.iter().find(|takes| !taken(takes) || manifest.answers.contains(takes)) {
         return Err(format!("it takes \"{takes}\", which is not a message to it"));
     }
-    let keeps: Vec<&'static str> = manifest.keeps.iter().map(|keeps| kept_text(keeps)).collect();
+    // The storage key is `<prefix>.<plugin>.<key>`, so a plugin cannot reach the keys of
+    // another plugin, or of another site on the same origin.
     let twice = |at: usize, keeps: &str| manifest.keeps[..at].iter().any(|other| other == keeps);
-    if let Some((_, keeps)) = keeps.iter().enumerate().find(|(at, keeps)| !key(keeps) || !super::store::free(keeps) || twice(*at, keeps)) {
+    if let Some((_, keeps)) = manifest.keeps.iter().enumerate().find(|(at, keeps)| !key(keeps) || twice(*at, keeps)) {
+        return Err(format!("it keeps \"{keeps}\", which it cannot here"));
+    }
+    let prefix = files::site().prefix;
+    let keeps: Vec<(&'static str, &'static str)> = manifest.keeps.iter().map(|keeps| (kept_text(keeps), kept_text(&format!("{prefix}.{name}.{keeps}")))).collect();
+    if let Some((keeps, _)) = keeps.iter().find(|(_, under)| !super::store::free(under)) {
         return Err(format!("it keeps \"{keeps}\", which it cannot here"));
     }
     // All of its kinds are registered, or none is.
@@ -708,8 +722,8 @@ async fn load(url: &str, module: JsValue) -> Result<String, String> {
     let reads: Vec<(Kind, Files)> = manifest.data.iter().map(|data| (Kind(kept_text(&data.kind)), files(data))).collect();
     fetch::register_loaded(&reads).map_err(|why| format!("the data it reads cannot be read here: {why}"))?;
     let kinds = reads.iter().map(|(kind, files)| (kind.0, files.named == Named::One)).collect();
-    for keeps in &keeps {
-        super::store::own(keeps, name);
+    for (_, under) in &keeps {
+        super::store::own(under, name);
     }
     let loaded = Rc::new(Loaded {
         url: url.to_string(),

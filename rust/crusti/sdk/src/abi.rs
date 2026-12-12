@@ -7,7 +7,7 @@
 //!
 //! # Version
 //!
-//! This is ABI `0.0.3` (`VERSION`). A plugin's manifest lists the ABI versions it works with,
+//! This is ABI `0.0.4` (`VERSION`). A plugin's manifest lists the ABI versions it works with,
 //! and the core loads it only if one of them is compatible with its own (`compatible`). Before
 //! `1.0.0` the ABI can change in any release, so only the same version is compatible. From
 //! `1.0.0` a plugin built for an older minor version of the same major version still loads,
@@ -59,7 +59,9 @@
 //! # What a plugin keeps
 //!
 //! A plugin keeps text in the browser under the keys its manifest lists in `keeps`
-//! (`store`). It reads what is kept as data of the kind `crusti/kept`, and the core gives it
+//! (`store`). A key may contain letters, digits, `-` and `_`. The core stores it as
+//! `<prefix>.<plugin>.<key>`, where the prefix is the site's, so plugins do not share keys
+//! with each other, or with another site on the same origin. It reads what is kept as data of the kind `crusti/kept`, and the core gives it
 //! again when it changes, in this tab or another. It keeps something with `crusti.keep`.
 //!
 //! # Messages
@@ -135,7 +137,7 @@ pub fn framing(prefix: [u8; PREFIX as usize]) -> (u32, Option<u32>) {
 }
 
 /// The version of the ABI this crate has.
-pub const VERSION: &str = "0.0.3";
+pub const VERSION: &str = "0.0.4";
 
 /// What a plugin says of itself when it is loaded.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,7 +160,7 @@ pub struct Manifest {
     pub data: Vec<Data>,
     /// What it reads of what the core has (`core`), by kind.
     pub reads: Vec<String>,
-    /// The keys of what it keeps in the browser (`store`). No two plugins keep the same key.
+    /// The keys of what it keeps in the browser (`store`). The keys are the plugin's own.
     pub keeps: Vec<String>,
     /// The section of the site that is its own, if it has one.
     pub section: Option<Section>,

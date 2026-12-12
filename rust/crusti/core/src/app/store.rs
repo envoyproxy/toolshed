@@ -6,7 +6,8 @@
 //! tabs of the site see it. If the browser has no storage the value lasts until the site is
 //! left.
 //!
-//! A plugin lists the keys it keeps (its manifest's `keeps`), and can keep no others. When another
+//! A plugin lists the keys it keeps (its manifest's `keeps`), and can keep no others. The
+//! keys in this module are storage keys, which `load` builds as `<prefix>.<plugin>.<key>`. When another
 //! tab changes one of them, the core sends the plugin `CHANGED`, so two tabs that each kept
 //! something can merge.
 
