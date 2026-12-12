@@ -12,7 +12,10 @@
 //! - `files`: a hash of each file under the data, by its path there, as any which change it.
 //!   Any hash will do for that. If it is the file's MD5 in base64, which is what a bucket
 //!   gives, the page can also tell that a file it already has is the one listed, from the
-//!   file's `ETag`, and does not fetch it again when it first reads the manifest.
+//!   file's `ETag`, and does not fetch it again when it first reads the manifest. The year
+//!   index (`stats/year/<YYYY>.json`) is used only for the months whose listed hash is the
+//!   base64 MD5 of the report's bytes, as `yearindex` writes it; with any other hash the page
+//!   fetches the reports.
 //!   All of those the page reads of a kind, if any of it: one which is not there is then taken
 //!   to be gone. Naming none of a kind says nothing of which there are of it.
 //!
@@ -39,6 +42,8 @@ pub struct Kind(pub &'static str);
 pub const MONTHS: Kind = Kind("reports");
 /// A badge of a branch, as `<branch>/<name>`.
 pub const BADGES: Kind = Kind("badges");
+/// The index of a year (`year`).
+pub const YEARS: Kind = Kind("years");
 
 /// Something of a kind: which kind, by its name, and what it is of, which of a kind there is one
 /// of is nothing. As plain text, as it is what a source is asked for, and says has changed.
@@ -75,10 +80,18 @@ pub struct Files {
     pub named: Named,
 }
 
+/// Where the reports of months are.
+pub const MONTHS_AT: Files = Files { at: "stats/month/", named: Named::Each };
+/// Where the indexes of years are.
+pub const YEARS_AT: Files = Files { at: "stats/year/", named: Named::Each };
+
 /// Where the core's own kinds are kept. A plugin says where its kinds are when it registers
 /// them with the file source.
-pub const FILES: [(Kind, Files); 2] =
-    [(MONTHS, Files { at: "stats/month/", named: Named::Each }), (BADGES, Files { at: "stats/badge/", named: Named::EachOf })];
+pub const FILES: [(Kind, Files); 3] = [
+    (MONTHS, MONTHS_AT),
+    (BADGES, Files { at: "stats/badge/", named: Named::EachOf }),
+    (YEARS, YEARS_AT),
+];
 
 impl Files {
     /// What a file is of, by its path under the data, if it is one of these, which of the one
@@ -338,6 +351,7 @@ mod tests {
         let files = all();
         let of = |path: &str| what_of(&files, path);
         assert_eq!(of("stats/month/2026-12.json"), Some(MONTHS.of("2026-12")));
+        assert_eq!(of("stats/year/2026.json"), Some(YEARS.of("2026")));
         assert_eq!(of("junit/months/2026-12.json"), Some(TESTS.of("2026-12")));
         assert_eq!(of("stats/badge/release/v1.40/week.json"), Some(BADGES.of("release/v1.40/week")));
         assert_eq!(of("oncall/rotation.json"), Some(ROTATION.of("")));
@@ -388,7 +402,7 @@ mod tests {
         let tests = Files { at: "junit/months/", named: Named::Each };
         assert_eq!(add_files(&mut table, TESTS, tests), Ok(()));
         assert_eq!(add_files(&mut table, TESTS, tests), Ok(()));
-        assert_eq!(table.len(), 3);
+        assert_eq!(table.len(), FILES.len() + 1);
         let moved = add_files(&mut table, TESTS, Files { at: "junit/weeks/", named: Named::Each });
         let said = r#"tests is already kept as Files { at: "junit/months/", named: Each }, not Files { at: "junit/weeks/", named: Each }"#;
         assert_eq!(moved, Err(said.into()));
@@ -396,7 +410,7 @@ mod tests {
         assert!(add_files(&mut table, TESTS, Files { named: Named::EachOf, ..tests }).is_err());
         let over = add_files(&mut table, TASKS, Files { at: "stats/month/tasks", named: Named::One });
         assert_eq!(over, Err("the files of tasks (stats/month/tasks) overlap those of reports (stats/month/)".into()));
-        assert_eq!(table.len(), 3);
+        assert_eq!(table.len(), FILES.len() + 1);
     }
 
     #[test]

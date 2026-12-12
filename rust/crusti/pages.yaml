@@ -3,6 +3,8 @@
 # The empty comments Leptos marks places with (`<!---->`) are taken out of a page before it
 # is checked, so leave them out of what it must have.
 
+# CI writes the index of each year (`yearindex`) before it looks, so the pages of a year are
+# drawn from it, as they are where it is in the bucket.
 year:
   route: '2026'
   has: 'href="#/2026/main">main</a>'

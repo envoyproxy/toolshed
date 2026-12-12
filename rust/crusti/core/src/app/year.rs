@@ -12,9 +12,10 @@ use crate::route::{self, Route, month_href, runs_href};
 use crate::view::{Cell, Grid, GridCell, GridRow, Head, Node, Rate, Shade, Tab, Table, TableLook, Tone, View};
 use leptos::prelude::*;
 
-/// The reports of the months of a year, and the branches over them, once they are fetched.
-fn year_of(keys: &[String]) -> Option<(fetch::Reports, Vec<model::YearRow>)> {
-    let reports = fetch::reports(keys)?;
+/// The reports of the months of a year, and the branches over them, once they are had: from
+/// the year's index if there is one, else fetched one by one.
+fn year_of(year: i32, keys: &[String]) -> Option<(fetch::Reports, Vec<model::YearRow>)> {
+    let reports = fetch::year_reports(year, keys)?;
     let rows = model::year_rows(&reports.months.iter().map(|(_, r)| r.as_deref()).collect::<Vec<_>>(), &super::files::branches());
     Some((reports, rows))
 }
@@ -44,7 +45,7 @@ pub fn year_page(year: i32) -> AnyView {
         let today = super::day();
         let keys = model::months_of(year, &today);
         let mut page = vec![steps(year, |year| Route::Year(Some(year)).href())];
-        let Some((reports, rows)) = year_of(&keys) else {
+        let Some((reports, rows)) = year_of(year, &keys) else {
             page.extend(fetching(year));
             return page;
         };
@@ -91,7 +92,7 @@ pub fn branch_year_page(year: i32, branch: String) -> AnyView {
         let today = super::day();
         let keys = model::months_of(year, &today);
         let mut page = vec![steps(year, |year| Route::Branch { year, branch: branch.clone() }.href())];
-        let Some((reports, rows)) = year_of(&keys) else {
+        let Some((reports, rows)) = year_of(year, &keys) else {
             page.extend(fetching(year));
             return page;
         };
@@ -202,7 +203,7 @@ pub fn branch_year_page(year: i32, branch: String) -> AnyView {
         // What the plugins have of the branch over the year, if CI ran on it then.
         {move || {
             let months = months.get();
-            year_of(&months).is_some_and(|(_, rows)| rows.iter().any(|row| row.branch == of)).then(|| plugin::year(&months, year, &of))
+            year_of(year, &months).is_some_and(|(_, rows)| rows.iter().any(|row| row.branch == of)).then(|| plugin::year(&months, year, &of))
         }}
     }
     .into_any()

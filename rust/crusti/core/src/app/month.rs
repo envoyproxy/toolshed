@@ -54,17 +54,28 @@ impl Shape {
 }
 
 /// The rate of the year of `month` so far, of a branch or of all of them, if it is known without
-/// fetching anything: `report` is the month's own, and every other month of the year that has a
-/// report must be fetched already, as it is after the year's page was seen. A month page does
-/// not fetch the whole year for one line.
+/// fetching the reports of the year: `report` is the month's own, and each other month of the
+/// year that has a report is from the year's index, which is small, or its report if that is
+/// fetched already, as it is after the year's page was seen. A month page does not fetch the
+/// whole year for one line.
 fn year_rate(month: &str, branch: Option<&str>, report: &Report) -> Option<f64> {
-    let year = month.get(..5)?;
+    let prefix = month.get(..5)?;
     // Without the list of months there are reports of, the other months of the year are not
     // known, and the month's own rate would be taken for the year's.
     fetch::known_months()?;
+    let year: i32 = prefix[..4].parse().ok()?;
+    // The index is only fetched if a month's report is not had already.
+    let mut index = None;
     let mut tally = report.tally(branch, None);
-    for other in fetch::report_months().iter().filter(|m| m.starts_with(year) && m.as_str() != month) {
-        tally = tally + fetch::report_had(other)?.tally(branch, None);
+    for other in fetch::report_months().iter().filter(|m| m.starts_with(prefix) && m.as_str() != month) {
+        tally = tally
+            + match fetch::report_had(other) {
+                Some(full) => full.tally(branch, None),
+                None => {
+                    let index = index.get_or_insert_with(|| fetch::year_index_had(year)).as_ref()?;
+                    fetch::indexed(index, other).or_else(|| fetch::indexed_reloading(index, other))?.tally(branch, None)
+                }
+            };
     }
     tally.rate()
 }

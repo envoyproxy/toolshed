@@ -393,6 +393,10 @@ jobs:
     - name: Build oncall
       run: cargo build --release --locked -p crusti-oncall --bin oncall
       working-directory: rust/crusti
+    # The indexes of years, which whatever writes the reports writes beside them.
+    - name: Build yearindex
+      run: cargo build --release --locked -p crusti-sdk --bin yearindex
+      working-directory: rust/crusti
     - name: Install trunk
       run: |
         curl -sSfL -o "${RUNNER_TEMP}/trunk.tar.gz" \
@@ -458,6 +462,10 @@ jobs:
     # preview artifact and `/ci/index.html`, as it cannot fetch the reports from another site.
     - name: Add the reports there are now
       run: ./reports.sh envoy-cncf-postsubmit "${RUNNER_TEMP}/site"
+      working-directory: rust/crusti
+    # So that the pages of a year are looked at as they are drawn from its index.
+    - name: Index the years
+      run: target/release/yearindex "${RUNNER_TEMP}/site"
       working-directory: rust/crusti
     # Only to be looked at: it is not in what is released.
     - name: Add an example rotation, if there is none
@@ -550,6 +558,19 @@ jobs:
       with:
         name: rust-artifacts-oncall-${{ steps.crusti-version.outputs.version }}-amd64
         path: oncall-${{ steps.crusti-version.outputs.version }}-amd64
+        retention-days: 30
+    # Released with the bins as well, to write the indexes of years beside the reports.
+    - name: Package yearindex
+      run: |
+        strip target/release/yearindex
+        cp target/release/yearindex "${GITHUB_WORKSPACE}/yearindex-${VERSION}-amd64"
+      env:
+        VERSION: ${{ steps.crusti-version.outputs.version }}
+      working-directory: rust/crusti
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: rust-artifacts-yearindex-${{ steps.crusti-version.outputs.version }}-amd64
+        path: yearindex-${{ steps.crusti-version.outputs.version }}-amd64
         retention-days: 30
 
   status:

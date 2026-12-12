@@ -9,6 +9,7 @@ mod manifest;
 mod search;
 mod span;
 mod tally;
+mod year;
 
 pub use commits::*;
 pub use dates::*;
@@ -19,6 +20,7 @@ pub use manifest::*;
 pub use search::*;
 pub use span::*;
 pub use tally::*;
+pub use year::*;
 
 use serde::{Deserialize, Deserializer};
 use std::collections::BTreeMap;
