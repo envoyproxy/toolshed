@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 /// Where it is kept, in the browser.
-pub const VIEWED_KEY: &str = "ci-tasks-viewed";
+pub const VIEWED_KEY: &str = "viewed";
 /// The most that are kept, the latest, so that it does not grow without end.
 pub const MOST_VIEWED: usize = 100;
 

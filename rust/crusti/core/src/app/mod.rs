@@ -25,8 +25,8 @@ use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
-/// Starts the site, and loads its plugins: those the page lists (`load::listed`), and any the
-/// site's configuration adds.
+/// Starts the site and loads its plugins. The configuration can list them. Without a list,
+/// every plugin shipped with the site loads (`load::listed`).
 pub fn start() {
     console_error_panic_hook::set_once();
     // Where the data is is found first, as all that is on the page, the header too, is fetched
@@ -34,9 +34,8 @@ pub fn start() {
     // only started once something is mounted.
     wasm_bindgen_futures::spawn_local(async move {
         let listed = files::configure().await;
-        // The page's own, then any the configuration adds.
-        let mut all = load::listed();
-        for url in listed.unwrap_or_default() {
+        let mut all: Vec<String> = Vec::new();
+        for url in crate::config::plugins(&load::listed(), listed.as_deref()) {
             // The same file may be spelled another way, so the whole URLs are compared.
             if !all.iter().any(|other| load::whole(other) == load::whole(&url)) {
                 all.push(url);
@@ -159,12 +158,28 @@ pub fn look(quiet: bool) {
     }
 }
 
+/// Returns the URL of the page's icon. It is the default logo.
+fn page_icon() -> Option<String> {
+    let link = window().document().and_then(|document| document.query_selector(r#"link[rel~="icon"]"#).ok().flatten())?;
+    link.get_attribute("href").filter(|href| !href.is_empty())
+}
+
 /// Shows the icon, as SVG, in place of the one the page has.
 fn show_icon(svg: &str) {
-    let href = format!("data:image/svg+xml,{}", js_sys::encode_uri_component(svg));
+    show_logo(&format!("data:image/svg+xml,{}", js_sys::encode_uri_component(svg)), false);
+}
+
+/// Sets the page's icon to a URL. `other` says the URL is a configured logo, which may not
+/// be the kind of image the page declares for its own icon.
+fn show_logo(href: &str, other: bool) {
     let link = window().document().and_then(|document| document.query_selector(r#"link[rel~="icon"]"#).ok().flatten());
     if let Some(link) = link {
-        let _ = link.set_attribute("href", &href);
+        if other {
+            let _ = link.remove_attribute("type");
+        } else if href.starts_with("data:image/svg+xml") {
+            let _ = link.set_attribute("type", "image/svg+xml");
+        }
+        let _ = link.set_attribute("href", href);
     }
 }
 
@@ -200,10 +215,43 @@ fn app() -> impl IntoView {
         Route::Branch { branch, .. } | Route::Month { branch, .. } | Route::Days { branch, .. } if !branch.is_empty() => branch,
         _ => "main".to_string(),
     });
-    // The icon says whether the branch in view is passing.
+    // The title and logo come from the configuration, and default to the page's own.
+    let site = files::site();
+    let document = window().document();
+    let title = match site.title {
+        Some(title) => {
+            if let Some(document) = &document {
+                document.set_title(&title);
+            }
+            title
+        }
+        None => document.as_ref().map(|document| document.title()).unwrap_or_default(),
+    };
+    let configured = site.logo.is_some();
+    // A configured logo that cannot be loaded gives way to the page's own icon.
+    let fallback = page_icon().filter(|_| configured);
+    let no_logo = move |event: leptos::ev::ErrorEvent| {
+        let image = event.target().and_then(|target| target.dyn_into::<web_sys::Element>().ok());
+        if let (Some(image), Some(fallback)) = (image, &fallback)
+            && image.get_attribute("src").as_deref() != Some(fallback.as_str())
+        {
+            let _ = image.set_attribute("src", fallback);
+        }
+    };
+    let logo = site.logo.or_else(page_icon).unwrap_or_default();
+    // An SVG logo gets a dot showing whether the branch in view is passing. The plain logo
+    // is the icon until the SVG has been fetched, and stays the icon if it is not SVG.
+    let drawn = RwSignal::new(None::<String>);
+    if !logo.is_empty() {
+        show_logo(&logo, configured);
+        let logo = logo.clone();
+        spawn_local(async move { drawn.set(files::text(&logo).await.filter(|logo| crate::favicon::is_svg(logo))) });
+    }
     Effect::new(move |_| {
         let status = fetch::badge(&in_view.get(), "status");
-        show_icon(&crate::favicon::icon(status.loaded().map(|badge| badge.message.as_str())));
+        if let Some(logo) = drawn.get() {
+            show_icon(&crate::favicon::icon(&logo, status.loaded().map(|badge| badge.message.as_str())));
+        }
     });
     let go = move || {
         // As does going to another page, or another view of one, which is drawn afresh.
@@ -227,8 +275,8 @@ fn app() -> impl IntoView {
     view! {
         <header>
             <a class="home" href="#/">
-                <img class="logo" src="envoy.svg" alt="" width="32" height="24"/>
-                "Envoy CI"
+                {(!logo.is_empty()).then(|| view! { <img class="logo" src=logo.clone() alt="" height="24" on:error=no_logo/> })}
+                {title}
             </a>
             <nav class="crumbs">{move || ui::crumbs(&route.get())}</nav>
             {move || ui::badges(in_view.get())}

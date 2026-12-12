@@ -3,15 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- The default title and logo. `config.json` can set others. -->
   <title>Envoy CI</title>
   <!-- The plugins to load that are built on their own. `plugins.sh` fills this in. -->
   <meta name="crusti-plugins" content="">
   <link data-trunk rel="rust" data-bin="crusti" data-wasm-opt="z">
   <link data-trunk rel="css" href="style.css">
   <!-- Envoy's mark, from the CNCF's artwork (https://github.com/cncf/artwork), as the logo. -->
-  <link data-trunk rel="copy-file" href="core/envoy.svg">
+  <link data-trunk rel="copy-file" href="envoy.svg">
   <link rel="icon" href="envoy.svg" type="image/svg+xml">
-  <!-- Light or dark, as chosen on the page (`app::theme`), before it is shown. -->
+  <!-- Light or dark, as chosen on the page (`app::theme`), before it is shown. All sites on
+       one origin share this choice. -->
   <script>try { var theme = localStorage.getItem("ci-theme"); if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme; } catch (e) {}</script>
 </head>
 <body></body>

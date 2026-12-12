@@ -59,17 +59,40 @@ The header colours "on-call" by the worst of the lists of what is to be done, as
 shows them, and red if something is permafailing on `main`; failures that are not
 permafailing, or not all known, play no part. It has no colour while the lists are loading.
 
-## Data
+## Configuration
 
-The site reads `config.json` beside it, if there is one (`core/src/config.rs`):
+A site is what is released (the core and the plugins beside it) and a `config.json` beside
+them, which says what the site is. Nothing is built for a site. Every part of the
+configuration can be left out, and so can the file (`core/src/config.rs`):
 
 ```json
-{"data": "data/", "bucket": "<bucket>", "plugins": ["https://example.com/plugin-mine.wasm"]}
+{"title": "Our CI", "logo": "ours.svg", "prefix": "ours",
+ "plugins": ["junit", "https://example.com/plugin-mine.wasm"],
+ "data": "data/", "bucket": "<bucket>"}
 ```
 
-`data` is where the data is, as a URL or a path from the site's (by default `../`, as when the
-site is served from beside it). `bucket` is the bucket to list it with (by default the one the
-site is served from, if any; otherwise `data` is listed as a local server lists a directory).
+- `title`: the site's name, shown in the header and the browser tab. The default is the title
+  of `index.html`.
+- `logo`: a URL or relative path to the site's logo. The browser tab icon uses it too. If the
+  logo is SVG, the tab icon gets a dot showing whether CI is passing. The site reads the SVG
+  to draw the dot, so a logo on another origin needs CORS headers for that. The default is the icon
+  of `index.html`.
+- `prefix`: the prefix for the browser storage keys of plugins (`ci` by default). Letters,
+  digits, `-` and `_`. Two sites on one origin share plugin state unless their prefixes
+  differ. The light or dark choice is always shared by all sites on an origin.
+- `plugins`: the plugins to load, in order. Each entry is the name of a plugin shipped with
+  the site (`junit`, `engflow`, `oncall`), or a URL or relative path to a wasm file. The
+  default is every shipped plugin. A list replaces the default: a shipped plugin that is
+  not listed is not loaded.
+
+A field with a bad value is ignored, and the site logs a warning in the browser console. A
+`plugins` value that is not a list loads no plugins.
+- `data`: where the data is, as a URL or a path from the site's (by default `../`, as when the
+  site is served from beside it).
+- `bucket`: the bucket to list the data with (by default the one the site is served from, if
+  any; otherwise `data` is listed as a local server lists a directory).
+
+## Data
 
 Under the data:
 
@@ -118,7 +141,7 @@ A plugin does not draw. It returns a `crusti::view::View`, which is plain data n
 
 ### Plugins built on their own
 
-A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.3): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow and on-call are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`). Trunk runs that after it builds the site.
+A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.4): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow and on-call are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`). Trunk runs that after it builds the site.
 
 Such a plugin can:
 
@@ -127,12 +150,12 @@ Such a plugin can:
 - **Fill slots on CI's pages.** The core asks for each slot as a request named `crusti/…` (`crusti_sdk::slot`): what to show under a month, a day or a year, a column of the table of commits, and what a search finds.
 - **Have a section of the site.** Its manifest names the section, and the core asks it for each page under `#/<name>/…`. It can show something in the header of every page too (`crusti/header`).
 - **Read what the core has** (`crusti_sdk::core`): the report of a month, the months that have reports, and the time to the minute. Whatever read the time is asked again each minute.
-- **Keep state in the browser** (`crusti_sdk::store`), under the keys its manifest lists. It is given what is kept as data, again when it changes in this tab or another.
+- **Keep state in the browser** (`crusti_sdk::store`), under the keys its manifest lists. The core stores each key as `<prefix>.<plugin>.<key>`, so a plugin cannot read or write another plugin's keys. It is given what is kept as data, again when it changes in this tab or another.
 - **Take messages.** Its manifest lists them in `takes`. A link in its view can carry an `Action` named for the plugin, and the core asks the plugin a request of that name when the reader follows the link. Only the core sends a message: no other plugin can.
 
 The core keeps each answer with the data it was worked out from, and asks again only when that data changes or a plugin arrives or stops.
 
-A site loads the plugins its page lists, which are the ones it was built with, and then any its `config.json` adds (`"plugins": [...]`, each a URL or a path from the site's). A plugin that is missing, is built for another ABI, or needs a plugin that is not there is left out. Plugins start in the order listed, so list a plugin after those it needs or wants: until a plugin it wants has started, it answers without it. The site works without it and says so in the footer. Each plugin's wasm file is also released on its own, as `crusti-plugin-<name>-<version>.wasm`.
+A site loads the plugins its `config.json` lists (`"plugins": [...]`), or else all of those beside it, which its page lists. A plugin that is missing, is built for another ABI, or needs a plugin that is not there is left out. Plugins start in the order listed, so list a plugin after those it needs or wants: until a plugin it wants has started, it answers without it. The site works without it and says so in the footer. Each plugin's wasm file is also released on its own, as `crusti-plugin-<name>-<version>.wasm`.
 
 ### Messages and state
 

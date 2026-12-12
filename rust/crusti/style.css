@@ -67,7 +67,7 @@ header .home {
   font-size: 1.1em;
   color: var(--text);
 }
-header .logo { display: block; }
+header .logo { display: block; height: 24px; width: auto; max-width: 8em; }
 header .what { color: var(--muted); }
 
 main { padding: 1em 1.5em 3em; max-width: 1200px; }

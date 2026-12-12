@@ -25,6 +25,38 @@ pub const ARTIFACTS: Kind = Kind("artifacts");
 thread_local! {
     /// Where the data is, once the site is configured.
     static WHERE: RefCell<Where> = RefCell::new(Where::default());
+    /// The site's configured title, logo and storage prefix.
+    static SITE: RefCell<Site> = RefCell::new(Site::default());
+}
+
+/// The site's own settings from the configuration.
+#[derive(Clone)]
+pub struct Site {
+    /// The configured title. None means the page's title is used.
+    pub title: Option<String>,
+    /// The configured logo URL. None means the page's icon is used.
+    pub logo: Option<String>,
+    /// The prefix for the browser storage keys of plugins.
+    pub prefix: String,
+}
+
+impl Default for Site {
+    fn default() -> Self {
+        Site { title: None, logo: None, prefix: crate::config::PREFIX.into() }
+    }
+}
+
+/// Returns the site's own settings from the configuration.
+pub fn site() -> Site {
+    SITE.with_borrow(Site::clone)
+}
+
+/// Fetches a file as text, such as the logo. Returns None if the fetch fails.
+pub async fn text(url: &str) -> Option<String> {
+    match gloo_net::http::Request::get(url).send().await {
+        Ok(response) if response.ok() => response.text().await.ok(),
+        _ => None,
+    }
 }
 
 /// A wasm file beside the site, such as a plugin, compiled. It is compiled as it arrives, if
@@ -94,16 +126,33 @@ pub fn data(path: &str) -> String {
 }
 
 /// Finds where the data is: as `config.json` beside the site says, if there is one, or else as
-/// the site is served. Returns the plugins the configuration lists, if it lists any.
+/// the site is served. It also stores the site's own settings (`site`). Returns the configured
+/// plugin list, if there is one.
 pub async fn configure() -> Option<Vec<String>> {
+    let warn = |problem: &str| web_sys::console::warn_1(&format!("config.json: {problem}").into());
     let config = match request(CONFIG).send().await {
-        Ok(response) if response.ok() => response.text().await.ok().and_then(|text| Config::parse(&text)),
-        _ => None,
+        // No `config.json` is normal. The bucket answers 403 or 404 for a missing file.
+        Ok(response) if matches!(response.status(), 403 | 404) => None,
+        Ok(response) if response.ok() => {
+            let config = response.text().await.ok().and_then(|text| Config::parse(&text));
+            if config.is_none() {
+                warn("it is not a JSON object, so the defaults are used");
+            }
+            config
+        }
+        _ => {
+            warn("it could not be fetched, so the defaults are used");
+            None
+        }
     };
     let location = window().location();
     let (host, path) = (location.host().unwrap_or_default(), location.pathname().unwrap_or_default());
     let mut config = config.unwrap_or_default();
     let plugins = config.plugins.take();
+    for problem in &config.problems {
+        warn(problem);
+    }
+    SITE.set(Site { title: config.title.take(), logo: config.logo.take(), prefix: config.prefix().to_string() });
     WHERE.with(|w| *w.borrow_mut() = config.resolve(&host, &path));
     plugins
 }

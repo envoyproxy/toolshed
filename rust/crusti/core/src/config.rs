@@ -2,7 +2,8 @@
 //! it:
 //!
 //! ```json
-//! {"data": "data/", "bucket": "<bucket>", "plugins": ["https://example.com/plugin-mine.wasm"]}
+//! {"data": "data/", "bucket": "<bucket>", "title": "Our CI", "logo": "ours.svg", "prefix": "ours",
+//!  "plugins": ["junit", "https://example.com/plugin-mine.wasm"]}
 //! ```
 //!
 //! - `data`: where the reports (`stats/month/`), the test results (`junit/months/`), the badges
@@ -15,14 +16,22 @@
 //!   it is served from one. Without one, the reports are listed from `data` as a local server
 //!   lists a directory, and what is kept of commits is not.
 //!
-//! - `plugins`: more plugins to load that are built on their own, each as the URL of its wasm
-//!   file, or its path from the site's. They are loaded after those the site's page lists,
-//!   which are the ones the site was built with.
+//! - `title`: the site's name, shown in the header and the browser tab. The default is the
+//!   title of the page.
+//! - `logo`: a URL or relative path to the site's logo. The browser tab icon uses it too. If
+//!   the logo is SVG, the tab icon gets a dot showing whether CI is passing. The default is
+//!   the icon of the page.
+//! - `prefix`: the prefix for the browser storage keys of plugins. Letters, digits, `-` and
+//!   `_`. The default is `ci`. Two sites on one origin share plugin state unless their
+//!   prefixes differ.
+//! - `plugins`: the plugins to load, in order. Each entry is the name of a plugin shipped
+//!   with the site (the page lists those), or a URL or relative path to a wasm file. The
+//!   default is every shipped plugin. A list replaces the default. This lets a site be
+//!   assembled from a release without building anything.
 //!
 //! So that the site can be served from elsewhere than its data, as from a website which proxies
 //! the data under the site, or which the data can be fetched from (CORS).
 
-use serde::Deserialize;
 
 /// Where a site that is served from a bucket is served from.
 const GCS_HOST: &str = "storage.googleapis.com";
@@ -31,20 +40,43 @@ const GCS_HOST: &str = "storage.googleapis.com";
 const BESIDE: &str = "../";
 
 /// What `config.json` says, of which any or all may be left out.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Config {
-    #[serde(default)]
     pub data: Option<String>,
-    #[serde(default)]
     pub bucket: Option<String>,
-    #[serde(default, deserialize_with = "listed")]
+    pub title: Option<String>,
+    pub logo: Option<String>,
+    pub prefix: Option<String>,
     pub plugins: Option<Vec<String>>,
+    /// What is wrong with the file, one message per bad field. A bad field is ignored and
+    /// the rest of the configuration is kept. The site logs these.
+    pub problems: Vec<String>,
 }
 
-/// A list of strings, or nothing if it is anything else, so that a mistake in it does not
-/// lose the rest of the configuration.
-fn listed<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Vec<String>>, D::Error> {
-    Ok(serde_json::Value::deserialize(from).ok().and_then(|value| serde_json::from_value(value).ok()))
+/// The default prefix for the browser storage keys of plugins.
+pub const PREFIX: &str = "ci";
+
+/// Extracts the plugin name from a shipped plugin's file name, `plugin-<name>-<hash>.wasm`.
+/// The hash is hex.
+fn shipped_name(file: &str) -> Option<&str> {
+    let (name, hash) = file.rsplit('/').next()?.strip_prefix("plugin-")?.strip_suffix(".wasm")?.rsplit_once('-')?;
+    (!name.is_empty() && !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit())).then_some(name)
+}
+
+/// Returns the plugins to load, in order. `shipped` is the files of the plugins shipped with
+/// the site. Without a configured list, all of them load. A configured entry that names a
+/// shipped plugin resolves to its file. Any other entry is used as a URL. Duplicates are
+/// dropped.
+pub fn plugins(shipped: &[String], listed: Option<&[String]>) -> Vec<String> {
+    let Some(listed) = listed else { return shipped.to_vec() };
+    let file = |listed: &String| shipped.iter().find(|file| shipped_name(file) == Some(listed.as_str())).unwrap_or(listed).clone();
+    let mut all: Vec<String> = Vec::new();
+    for plugin in listed.iter().filter(|listed| !listed.trim().is_empty()).map(file) {
+        if !all.contains(&plugin) {
+            all.push(plugin);
+        }
+    }
+    all
 }
 
 /// Where the data is, as the site was configured, or else as it is served.
@@ -61,8 +93,51 @@ impl Default for Where {
 }
 
 impl Config {
+    /// Reads `config.json`. Returns None if the text is not a JSON object. A field with a
+    /// bad value is ignored and reported in `problems`.
     pub fn parse(text: &str) -> Option<Config> {
-        serde_json::from_str(text).ok()
+        let value: serde_json::Value = serde_json::from_str(text).ok()?;
+        let fields = value.as_object()?;
+        let mut problems = Vec::new();
+        // A missing or null field is left out. An empty string counts as missing.
+        let mut text = |name: &str| match fields.get(name) {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(text)) => Some(text.trim().to_string()).filter(|text| !text.is_empty()),
+            Some(_) => {
+                problems.push(format!("\"{name}\" is not text, so it is ignored"));
+                None
+            }
+        };
+        let (data, bucket, title, logo, prefix) = (text("data"), text("bucket"), text("title"), text("logo"), text("prefix"));
+        let prefix = match prefix {
+            Some(prefix) if !valid_prefix(&prefix) => {
+                problems.push(format!("the prefix \"{prefix}\" may only have letters, digits, - and _, so \"{PREFIX}\" is used"));
+                None
+            }
+            prefix => prefix,
+        };
+        // The list decides which plugins load, so a list that cannot be read loads none. It
+        // must not fall back to loading every shipped plugin.
+        let plugins = match fields.get("plugins") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::Array(listed)) => {
+                let named: Vec<String> = listed.iter().filter_map(|entry| entry.as_str()).map(|entry| entry.trim().to_string()).filter(|entry| !entry.is_empty()).collect();
+                if named.len() != listed.len() {
+                    problems.push("an entry of \"plugins\" is not the name or URL of a plugin, so it is left out".to_string());
+                }
+                Some(named)
+            }
+            Some(_) => {
+                problems.push("\"plugins\" is not a list, so no plugins are loaded".to_string());
+                Some(Vec::new())
+            }
+        };
+        Some(Config { data, bucket, title, logo, prefix, plugins, problems })
+    }
+
+    /// Returns the prefix for the browser storage keys of plugins.
+    pub fn prefix(&self) -> &str {
+        self.prefix.as_deref().unwrap_or(PREFIX)
     }
 
     /// Where the data is, for the site served from `host` at `path`.
@@ -76,6 +151,11 @@ impl Config {
         let bucket = self.bucket.filter(|b| !b.is_empty()).or_else(served_from);
         Where { data, bucket }
     }
+}
+
+/// A prefix may only contain letters, digits, `-` and `_`.
+fn valid_prefix(prefix: &str) -> bool {
+    prefix.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// The bucket of a site served from one, as `/<bucket>/<directory>/...`.
@@ -104,12 +184,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_plugin_list_resolves_shipped_names_and_keeps_urls() {
+        let shipped = ["plugin-junit-0123456789abcdef.wasm".to_string(), "plugin-on-call-fedcba9876543210.wasm".to_string()];
+        assert_eq!(plugins(&shipped, None), shipped);
+        assert!(plugins(&shipped, Some(&[])).is_empty());
+        // Names resolve to shipped files, order is kept, and duplicates are dropped.
+        let listed = ["on-call".to_string(), "https://example.com/plugin-mine.wasm".to_string(), "on-call".to_string(), " ".to_string(), "other".to_string()];
+        assert_eq!(plugins(&shipped, Some(&listed)), [shipped[1].as_str(), "https://example.com/plugin-mine.wasm", "other"]);
+        assert_eq!(shipped_name("ci/plugin-junit-0123.wasm"), Some("junit"));
+        assert_eq!(shipped_name("junit.wasm"), None);
+        // The last part must be a hash, so `plugin-foo-bar.wasm` is not the plugin `foo`.
+        assert_eq!(shipped_name("plugin-foo-bar.wasm"), None);
+    }
+
+    #[test]
+    fn the_config_sets_title_logo_and_prefix() {
+        let config = Config::parse(r#"{"title": "Our CI", "logo": "ours.svg", "prefix": "ours_2"}"#).unwrap();
+        assert_eq!((config.title.as_deref(), config.logo.as_deref(), config.prefix()), (Some("Our CI"), Some("ours.svg"), "ours_2"));
+        // A bad field is ignored and the other fields survive.
+        let wrong = Config::parse(r#"{"title": 3, "logo": " ", "prefix": "a.b", "bucket": 5, "data": "d/"}"#).unwrap();
+        assert_eq!((wrong.title.as_deref(), wrong.logo.as_deref(), wrong.prefix(), wrong.data.as_deref(), wrong.bucket.as_deref()), (None, None, PREFIX, Some("d/"), None));
+        // Each bad field is reported. An empty one is not.
+        assert_eq!(wrong.problems.len(), 3, "{:?}", wrong.problems);
+        assert!(wrong.problems[2].contains("a.b") && config.problems.is_empty());
+        assert_eq!(Config::parse(r#"{"prefix": 2}"#).unwrap().problems, ["\"prefix\" is not text, so it is ignored"]);
+        assert_eq!(Config::default().prefix(), "ci");
+    }
+
+    #[test]
     fn the_plugins_to_load_are_listed_or_left_to_the_site() {
         assert_eq!(Config::parse("{}").unwrap().plugins, None);
         assert_eq!(Config::parse(r#"{"plugins": []}"#).unwrap().plugins, Some(Vec::new()));
-        // A mistake in the list loses the list only.
+        // A list that cannot be read loads no plugins, and never every shipped plugin.
         let wrong = Config::parse(r#"{"data": "d/", "plugins": "plugin-a.wasm"}"#).unwrap();
-        assert_eq!((wrong.plugins, wrong.data.as_deref()), (None, Some("d/")));
+        assert_eq!((wrong.plugins, wrong.data.as_deref(), wrong.problems.len()), (Some(Vec::new()), Some("d/"), 1));
+        // A bad entry is left out and reported.
+        let mixed = Config::parse(r#"{"plugins": [" junit ", 3, ""]}"#).unwrap();
+        assert_eq!((mixed.plugins, mixed.problems.len()), (Some(vec!["junit".to_string()]), 1));
         assert_eq!(Config::parse(r#"{"plugins": ["plugins/a.wasm"]}"#).unwrap().plugins, Some(vec!["plugins/a.wasm".to_string()]));
     }
 
