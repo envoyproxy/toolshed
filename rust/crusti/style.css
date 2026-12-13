@@ -17,6 +17,8 @@
   --rate-80: light-dark(#fde0c2, #55361a);
   --rate-0: light-dark(#f8d2d0, #5c2421);
   --rate-none: light-dark(#f3f4f5, #22272b);
+  /* The ground of a chip of text set apart, such as the literal part of a title. */
+  --chip: light-dark(#f3f4f5, #22272b);
   --bad: light-dark(#e0716a, #c4524b);
   /* As text, which is darker, or lighter, than as fills, to be read. */
   --bad-text: light-dark(#b3443c, #f0857d);
@@ -229,6 +231,20 @@ ul.tests li { margin: 0.2em 0; }
 }
 
 h1.target code { font-size: 0.8em; overflow-wrap: anywhere; }
+/* The literal last part of a title (`Title::literal`), such as a branch name, set apart. */
+h1 > code.literal { font-size: 0.8em; font-weight: 500; padding: 0.1em 0.4em; border: 1px solid var(--line); border-radius: 0.3em; background: var(--chip); overflow-wrap: anywhere; }
+/* An id before a name (`LinkLook::Id`), linked, locked or not linked: quieter than the name,
+   and at least six characters wide and aligned to its end, so the names after ids without an
+   icon line up down a column. An icon is in the width. Visited or not, it is in the muted colour. */
+.link-id { display: inline-block; min-width: 6ch; margin-right: 0.5ch; text-align: end; color: var(--muted); font-weight: normal; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; white-space: nowrap; }
+.link-id .icon { margin-right: 0.2em; }
+/* A link to something that matters less here (`LinkLook::Quiet`), linked, locked or not
+   linked, in the muted colour, visited or not. */
+.link-quiet { color: var(--muted); }
+/* Nodes in bold (`Node::Bold`), around text in a `<strong>` or around blocks in a `<div>`. */
+.bold, .bold .link-id { font-weight: bold; }
+/* The title of a rate cell (`Cell::Rate::title`), said to a screen reader, and not copied. */
+.rate-said { -webkit-user-select: none; user-select: none; }
 .tag.failed { color: var(--bad-over); border-color: var(--bad-over); margin-left: 0; }
 .occurrences td { border-bottom: 1px solid var(--line); }
 /* The links of a run keep their width, and its cases and message wrap. */

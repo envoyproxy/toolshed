@@ -258,7 +258,7 @@ A plugin does not draw. It returns a `crusti::view::View`, which is plain data n
 
 ### Plugins built on their own
 
-A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.11): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow and on-call are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`), ordered so each comes after the plugins it needs or wants. Trunk runs that after it builds the site.
+A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.12): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow and on-call are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`), ordered so each comes after the plugins it needs or wants. Trunk runs that after it builds the site.
 
 Such a plugin can:
 

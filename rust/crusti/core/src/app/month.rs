@@ -327,7 +327,7 @@ fn workflows_table(rows: impl Fn() -> Vec<(String, Counts)> + Send + Sync + 'sta
                 .map(|(name, counts)| {
                     vec![
                         Cell::Name(name.clone()),
-                        Cell::Rate { text: rate_text(counts.pass_rate), rate: Rate::of(counts.pass_rate) },
+                        Cell::Rate { text: rate_text(counts.pass_rate), rate: Rate::of(counts.pass_rate), title: None },
                         count(counts.success, Shade::Passed, passed),
                         count(counts.failure, Shade::Failed, failed),
                         count(counts.cancelled, Shade::Cancelled, cancelled),

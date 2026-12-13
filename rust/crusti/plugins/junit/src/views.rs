@@ -154,7 +154,7 @@ pub fn year(runs: &[&TestRun], starts: &[String], problems: bool) -> View {
 
 /// What heads the page of a test target, whatever is known of it.
 pub fn page_head(target: &str) -> View {
-    vec![Node::Title { text: target.into(), code: true }, Node::note("Each time it failed, in the runs whose tests were collected.")]
+    vec![Node::Title { text: target.into(), code: true, literal: None }, Node::note("Each time it failed, in the runs whose tests were collected.")]
 }
 
 /// Each time a test target failed in these runs, on any branch. `starts` is the first day of

@@ -24,7 +24,7 @@ pub fn search_page(query: String) -> AnyView {
         let about = "Search the commits of every month there is a report of, on every branch, by the start of \
                      their sha, by words of their title, or by a workflow, job, test or test case which failed \
                      on them.";
-        return render::view(vec![Node::Title { text: "Find a commit".into(), code: false }, Node::Note { text: about.into(), tone: Tone::Plain }]).into_any();
+        return render::view(vec![Node::Title { text: "Find a commit".into(), code: false, literal: None }, Node::Note { text: about.into(), tone: Tone::Plain }]).into_any();
     }
     let keys = report_months();
     let shown = query.clone();

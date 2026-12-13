@@ -176,7 +176,7 @@ fn crumbs(_: &Page) -> Option<Vec<Crumb>> {
 /// The page: who is on-call, then what they have to do, or the rotation as a calendar or a
 /// list of shifts.
 fn page(of: &Page) -> Option<View> {
-    let mut page = vec![Node::Title { text: "On-call maintainer".into(), code: false }];
+    let mut page = vec![Node::Title { text: "On-call maintainer".into(), code: false, literal: None }];
     let (fetched, now) = (rotation(), now());
     let Some(now) = now else {
         page.push(Node::Fetching("the rotation".into()));
