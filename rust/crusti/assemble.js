@@ -56,7 +56,7 @@ const place = (plugin, above) => {
 plugins.forEach(plugin => place(plugin, []));
 
 // Where the core keeps the kinds of its own that a plugin can preload.
-const CORE = { "crusti/reports": "stats/month/" };
+const CORE = { "crusti/reports": "stats/month/", "crusti/labels": "labels" };
 
 const preload = [];
 for (const { file, manifest: { data = [], reads = [], preload: listed = [] } } of ordered) {

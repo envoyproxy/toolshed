@@ -7,7 +7,7 @@
 //!
 //! # Version
 //!
-//! This is ABI `0.0.8` (`VERSION`). A plugin's manifest lists the ABI versions it works with,
+//! This is ABI `0.0.9` (`VERSION`). A plugin's manifest lists the ABI versions it works with,
 //! and the core loads it only if one of them is compatible with its own (`compatible`). Before
 //! `1.0.0` the ABI can change in any release, so only the same version is compatible. From
 //! `1.0.0` a plugin built for an older minor version of the same major version still loads,
@@ -53,8 +53,17 @@
 //! the file changed and could not be fetched again, so what the plugin has is from before.
 //!
 //! A plugin reads what the core has in the same way, if its manifest lists the kind in
-//! `reads` (`core`): the report of a month, the months that have reports, and the time to
-//! the minute.
+//! `reads` (`core`): the report of a month, the months that have reports, the order of the
+//! branches, the site's labels (`crusti/labels`, `labels`), and the time to the minute.
+//!
+//! # Labels
+//!
+//! A site can have labels, which it puts on things that plugins have (`labels`). A plugin's
+//! manifest lists the kinds of its things that can be labelled in `labelled`, each named for
+//! the plugin as `<plugin>/<kind>`, and listed once. A plugin that reads `crusti/labels` is
+//! given the site's labels, and what has which, of every plugin's things. The core fetches
+//! them once, from `labels.json` under the site's data, whichever plugins read them. No
+//! plugin's own data can be there.
 //!
 //! # What a plugin keeps
 //!
@@ -137,7 +146,7 @@ pub fn framing(prefix: [u8; PREFIX as usize]) -> (u32, Option<u32>) {
 }
 
 /// The version of the ABI this crate has.
-pub const VERSION: &str = "0.0.8";
+pub const VERSION: &str = "0.0.9";
 
 /// What a plugin says of itself when it is loaded.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +177,8 @@ pub struct Manifest {
     pub preload: Vec<String>,
     /// What it reads of what the core has (`core`), by kind.
     pub reads: Vec<String>,
+    /// Its kinds of thing that can be labelled (`labels`), as `<plugin>/<kind>`, each once.
+    pub labelled: Vec<String>,
     /// The keys of what it keeps in the browser (`store`). The keys are the plugin's own.
     pub keeps: Vec<String>,
     /// The section of the site that is its own, if it has one.
@@ -252,6 +263,8 @@ pub struct Plugin {
     pub preload: &'static [&'static str],
     /// What it reads of what the core has (`core`), by kind.
     pub reads: &'static [&'static str],
+    /// Its kinds of thing that can be labelled (`labels`), as `<plugin>/<kind>`, each once.
+    pub labelled: &'static [&'static str],
     /// The keys of what it keeps in the browser (`store`).
     pub keeps: &'static [&'static str],
     /// The name its section of the site is under, and whether anything is after the name.
@@ -263,7 +276,7 @@ pub struct Plugin {
 impl Plugin {
     /// A plugin with a name and nothing else, to fill in.
     pub const fn named(name: &'static str) -> Plugin {
-        Plugin { name, needs: &[], wants: &[], answers: &[], takes: &[], data: &[], preload: &[], reads: &[], keeps: &[], section: None, column: None }
+        Plugin { name, needs: &[], wants: &[], answers: &[], takes: &[], data: &[], preload: &[], reads: &[], labelled: &[], keeps: &[], section: None, column: None }
     }
 
     pub fn manifest(&self) -> Manifest {
@@ -278,6 +291,7 @@ impl Plugin {
             data: self.data.iter().map(|(kind, at)| Data { kind: kind.to_string(), at: at.to_string() }).collect(),
             preload: names(self.preload),
             reads: names(self.reads),
+            labelled: names(self.labelled),
             keeps: names(self.keeps),
             section: self.section.map(|(name, rest)| Section { name: name.into(), rest }),
             column: self.column.map(|(title, class)| Column { title: title.into(), class: class.into() }),

@@ -9,3 +9,12 @@ publish = false
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml = { version = "0.9", optional = true }
+
+[features]
+# The commands that make the site's data, which a plugin does not need.
+cli = ["dep:serde_yaml"]
+
+[[bin]]
+name = "labels"
+required-features = ["cli"]

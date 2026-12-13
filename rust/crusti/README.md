@@ -195,6 +195,48 @@ a year with no reports left is removed. The page uses the index for a month only
 manifest's hash of that month's report is the base64 MD5 of its bytes. It is released with the
 other bins.
 
+### Labels
+
+A site can have labels of its own, and put them on things that its plugins have. Each plugin
+says which kinds of its things can be labelled (`labelled` in its manifest), named for the
+plugin, as `tasks/task`. A plugin that reads `crusti/labels` can ask what labels anything has,
+and what has a label, whichever plugin's it is (`crusti_sdk::labels`). The site's labels are
+one file, `labels.json` under the data, which the core fetches once whichever plugins read
+it. List it in the manifest, as other files are, so that a page fetches it again when it
+changes. A site without it has no labels.
+
+The labels are written by hand, in YAML: each label, what it is for, and the kinds of thing it
+can be put on, and then what has which, by kind and id, with who put it there and when, if
+that is known:
+
+```yaml
+labels:
+- name: review:ok
+  about: Looked at, and nothing needs doing.
+  on: [tasks/task]
+given:
+- kind: tasks/task
+  id: T-1
+  label: review:ok
+  by: someone
+  at: 2026-06-15
+```
+
+A label's name is lower case letters, digits, `-` and `:`, and each part between the `:`s
+starts with a letter or a digit. An id is text: quote one that YAML would read as a number, as `id: "123"`. `labels` checks the file and writes `labels.json`:
+
+```sh
+cargo build --release --locked -p crusti-sdk --features cli --bin labels
+target/release/labels < labels.yaml > "$DATA/labels.json"
+```
+
+It fails, saying where, if a field is not one it knows, a label is written twice or is on no
+kind, a kind is not `<plugin>/<kind>`, something has a label the site does not have, or one
+that is not put on its kind, or has the same label twice, if `by` is empty, or if `at` is not a
+day or is after today. Run it each time `labels.yaml` changes, before the manifest is written. It is released
+with the other bins. A plugin can preload the labels (`crusti/labels` in its `preload`), but
+then a site without them gets a failed fetch as each page loads.
+
 ## Layout
 
 A cargo workspace of eight crates:
@@ -216,7 +258,7 @@ A plugin does not draw. It returns a `crusti::view::View`, which is plain data n
 
 ### Plugins built on their own
 
-A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.8): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow and on-call are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`), ordered so each comes after the plugins it needs or wants. Trunk runs that after it builds the site.
+A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.9): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow and on-call are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`), ordered so each comes after the plugins it needs or wants. Trunk runs that after it builds the site.
 
 Such a plugin can:
 
@@ -224,7 +266,8 @@ Such a plugin can:
 - **Read data.** Its manifest lists the kinds of data it reads and where each is under the site's data: a directory, or one file. The plugin fetches nothing: it reads what it needs (`crusti_sdk::data`), and the core fetches the file, gives it to the plugin, and asks again whatever read it. The core gives a file again when it changes.
 - **Fill slots on CI's pages.** The core asks for each slot as a request named `crusti/…` (`crusti_sdk::slot`): what to show under a month, a day or a year, a column of the table of commits, and what a search finds.
 - **Have a section of the site.** Its manifest names the section, and the core asks it for each page under `#/<name>/…`. It can show something in the header of every page too (`crusti/header`).
-- **Read what the core has** (`crusti_sdk::core`): the report of a month, the months that have reports, the order of the branches, and the time to the minute. Whatever read the time is asked again each minute.
+- **Read what the core has** (`crusti_sdk::core`): the report of a month, the months that have reports, the order of the branches, the site's labels, and the time to the minute. Whatever read the time is asked again each minute.
+- **Have things that can be labelled.** Its manifest lists the kinds of its things that the site's labels can be put on (`labelled`), each named for the plugin, as `tasks/task`. A plugin that reads `crusti/labels` can ask what labels anything has, and what has a label, whichever plugin's it is (`crusti_sdk::labels`).
 - **Keep state in the browser** (`crusti_sdk::store`), under the keys its manifest lists. The core stores each key as `<prefix>.<plugin>.<key>`, so a plugin cannot read or write another plugin's keys. It is given what is kept as data, again when it changes in this tab or another.
 - **Take messages.** Its manifest lists them in `takes`. A link, a row that can be picked, a control (`Filters`) or a paging line (`More`) in its view can carry an `Action` named for the plugin, and the core asks the plugin a request of that name when the reader uses it. Only the core sends a message: no other plugin can.
 
@@ -301,6 +344,8 @@ cargo build --release --locked --bin oncall --bin yearindex
 ./reports.sh <bucket> "$SITE"                   # the reports in a public GCS bucket, beside the site
 ./example.sh "$SITE" target/release/oncall      # an example rotation and tasks, if there are none
 target/release/yearindex "$SITE"                # the indexes of the years, beside the reports
+cargo build --release --locked -p crusti-sdk --features cli --bin labels
+target/release/labels < labels.yaml > "$SITE/labels.json"   # the site's labels, if it has any
 python3 -m http.server -d "$SITE" 8000          # then http://localhost:8000/ci/index.html
 ./look.sh "$SITE" "$PAGES" pages.yaml           # screenshot and check each page in pages.yaml
 ```

@@ -16,11 +16,13 @@ pub const MINUTE: &str = "crusti/minute";
 /// The order of the branches, as the site's configuration gives it: names and globs
 /// (`model::branch_order`). Its key is empty.
 pub const BRANCHES: &str = "crusti/branches";
+/// The site's labels, and what has which (`labels`). Its key is empty.
+pub const LABELS: &str = "crusti/labels";
 /// What the plugin keeps in the browser, by its key (`store`).
 pub const KEPT: &str = "crusti/kept";
 
 /// Every kind a manifest's `reads` can list.
-pub const KINDS: [&str; 4] = [REPORTS, MONTHS, MINUTE, BRANCHES];
+pub const KINDS: [&str; 5] = [REPORTS, MONTHS, MINUTE, BRANCHES, LABELS];
 
 /// The report of a month.
 pub fn report(month: &str) -> Fetched<Report> {

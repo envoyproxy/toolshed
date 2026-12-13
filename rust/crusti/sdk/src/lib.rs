@@ -20,6 +20,7 @@ pub mod chart;
 pub mod core;
 pub mod data;
 pub mod forge;
+pub mod labels;
 pub mod model;
 pub mod route;
 pub mod slot;

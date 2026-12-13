@@ -397,6 +397,10 @@ jobs:
     - name: Build yearindex
       run: cargo build --release --locked -p crusti-sdk --bin yearindex
       working-directory: rust/crusti
+    # The site's labels, written from the YAML a site keeps them in.
+    - name: Build labels
+      run: cargo build --release --locked -p crusti-sdk --features cli --bin labels
+      working-directory: rust/crusti
     - name: Install trunk
       run: |
         curl -sSfL -o "${RUNNER_TEMP}/trunk.tar.gz" \
@@ -571,6 +575,19 @@ jobs:
       with:
         name: rust-artifacts-yearindex-${{ steps.crusti-version.outputs.version }}-amd64
         path: yearindex-${{ steps.crusti-version.outputs.version }}-amd64
+        retention-days: 30
+    # Released with the bins as well, to write a site's labels beside the reports.
+    - name: Package labels
+      run: |
+        strip target/release/labels
+        cp target/release/labels "${GITHUB_WORKSPACE}/labels-${VERSION}-amd64"
+      env:
+        VERSION: ${{ steps.crusti-version.outputs.version }}
+      working-directory: rust/crusti
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: rust-artifacts-labels-${{ steps.crusti-version.outputs.version }}-amd64
+        path: labels-${{ steps.crusti-version.outputs.version }}-amd64
         retention-days: 30
 
   status:

@@ -12,4 +12,4 @@ pub mod app;
 pub mod ask;
 pub mod config;
 pub mod favicon;
-pub use crusti_sdk::{abi, chart, core, forge, model, route, slot, view};
+pub use crusti_sdk::{abi, chart, core, forge, labels, model, route, slot, view};
