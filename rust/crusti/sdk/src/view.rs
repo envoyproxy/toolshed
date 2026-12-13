@@ -295,6 +295,15 @@ pub enum LinkLook {
     /// A short link beside a main one, such as to its changes. Its `title` is also what a
     /// screen reader calls it.
     Beside,
+    /// An id before a name, such as `#1234` or `1.40`: quieter than the name, in a fixed-width
+    /// font, and at least six characters wide and aligned to its end, so the names after ids
+    /// of up to six characters and without an icon or mark line up down a column. An icon or
+    /// mark is in the six characters. It keeps its look when it is locked or the core does
+    /// not link to its `href`.
+    Id,
+    /// A link to something that matters less here, in the muted colour of secondary text. It
+    /// keeps its look when it is locked or the core does not link to its `href`.
+    Quiet,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -385,12 +394,15 @@ pub enum Cell {
     },
     /// Secondary text.
     Muted(String),
-    /// A rate, with the cell filled in its colour.
+    /// A rate, with the cell filled in its colour. `title`, if there is one, is said on hover
+    /// and to a screen reader after the text.
     Rate {
         #[serde(default)]
         text: String,
         #[serde(default)]
         rate: Rate,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
     },
     /// A cell that says more on hover.
     Said {
@@ -758,6 +770,10 @@ pub enum Node {
     Person(String),
     /// Text that matters more than the text around it.
     Strong(String),
+    /// Nodes that matter more than those around them, drawn bold: their text, links and ids.
+    /// What has a weight of its own, such as the head of a table, keeps it. They are drawn in
+    /// the line if each of them is (`Node::is_inline`), and as a block if not.
+    Bold(View),
     /// A small dot before something, in the colour of how it went. `why` says it in words.
     Mark {
         #[serde(default)]
@@ -846,6 +862,10 @@ pub enum Node {
         text: String,
         #[serde(default)]
         code: bool,
+        /// A last part of the title, after a `:`, that is a literal name, such as a branch,
+        /// whether or not the title is `code`. One that is empty or only spaces is none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        literal: Option<String>,
     },
     Heading {
         #[serde(default)]
@@ -924,6 +944,53 @@ pub enum Node {
     },
 }
 
+impl Node {
+    /// Whether the core draws this in a line of text, as a word is, and not as a block of its
+    /// own, such as a paragraph or a table. Nodes that hold nodes, and are drawn in the line
+    /// themselves, are in the line if all they hold is.
+    pub fn is_inline(&self) -> bool {
+        match self {
+            Node::Text(_)
+            | Node::Muted(_)
+            | Node::Tag { .. }
+            | Node::Link(_)
+            | Node::Commit { .. }
+            | Node::Run { .. }
+            | Node::Person(_)
+            | Node::Strong(_)
+            | Node::Mark { .. }
+            | Node::Said { .. }
+            | Node::Rate { .. }
+            | Node::Dots(_)
+            | Node::Status(_)
+            | Node::Download { .. } => true,
+            Node::Bold(of) | Node::Fit(of) | Node::Badge(of) | Node::Group(of) => of.iter().all(Node::is_inline),
+            Node::Message(_)
+            | Node::Days(_)
+            | Node::Months(_)
+            | Node::Grid(_)
+            | Node::Filters { .. }
+            | Node::More { .. }
+            | Node::Line(_)
+            | Node::Section { .. }
+            | Node::Headline(_)
+            | Node::About(_)
+            | Node::Tabs(_)
+            | Node::Title { .. }
+            | Node::Heading { .. }
+            | Node::Note { .. }
+            | Node::Fetching(_)
+            | Node::Table(_)
+            | Node::Bars { .. }
+            | Node::Trend { .. }
+            | Node::Columns { .. }
+            | Node::Fold(_)
+            | Node::Steps { .. }
+            | Node::Calendar(_) => false,
+        }
+    }
+}
+
 /// Leaves a view with only what is the plugin's own: an action is taken off a link, a row, a
 /// control or a paging line, unless its name starts with the plugin's name and a `/`. A
 /// download's action is then one that names nothing. The core does this to every view of a
@@ -933,7 +1000,7 @@ pub fn own(view: &mut View, plugin: &str) {
     for node in view {
         match node {
             Node::Link(link) => link.act = link.act.take().filter(|act| named(&act.name)),
-            Node::Line(of) | Node::Fit(of) | Node::Badge(of) | Node::Headline(of) | Node::About(of) | Node::Group(of) | Node::Section { of, .. } => own(of, plugin),
+            Node::Line(of) | Node::Fit(of) | Node::Badge(of) | Node::Headline(of) | Node::About(of) | Node::Group(of) | Node::Bold(of) | Node::Section { of, .. } => own(of, plugin),
             Node::Table(table) => {
                 for pick in &mut table.picks {
                     *pick = pick.take().filter(|act| named(&act.name));
@@ -1035,6 +1102,86 @@ mod tests {
     }
 
     #[test]
+    fn a_link_in_bold_keeps_only_the_actions_of_its_plugin() {
+        let link = |name: &str| Node::Link(Link { act: Some(Action { name: name.into(), args: serde_json::Value::Null }), ..Link::default() });
+        let mut view = vec![Node::Bold(vec![link("oncall/go"), link("junit/go")])];
+        own(&mut view, "junit");
+        let Node::Bold(of) = &view[0] else { panic!() };
+        assert_eq!(of[0], Node::Link(Link::default()));
+        assert_eq!(of[1], link("junit/go"));
+    }
+
+    #[test]
+    fn the_looks_added_in_0_0_12_survive_being_serialized_and_old_pages_still_read() {
+        let view = vec![
+            Node::Title { text: "Shelf".into(), code: false, literal: Some("shelf/one".into()) },
+            Node::Title { text: "Shelf".into(), code: true, literal: Some("shelf/one".into()) },
+            Node::Title { text: "Shelf".into(), code: true, literal: Some(String::new()) },
+            Node::Bold(vec![Node::Text("loud".into())]),
+            Node::Link(Link { text: "abcd".into(), look: LinkLook::Id, ..Link::default() }),
+            Node::Link(Link { text: "old".into(), look: LinkLook::Quiet, ..Link::default() }),
+            Node::Table(Table { rows: vec![vec![Cell::Rate { text: "4 items".into(), rate: Rate::Full, title: Some("Seen 2099-01-01".into()) }]], ..Table::default() }),
+        ];
+        let read: View = serde_json::from_str(&serde_json::to_string(&view).unwrap()).unwrap();
+        assert_eq!(read, view);
+        // A title and a rate written without the new fields read as having none.
+        let old: View = serde_json::from_str(r#"[{"Title":{"text":"a","code":false}},{"Table":{"rows":[[{"Rate":{"text":"1%","rate":"Low"}}]]}}]"#).unwrap();
+        assert_eq!(old[0], Node::Title { text: "a".into(), code: false, literal: None });
+        let Node::Table(table) = &old[1] else { panic!() };
+        assert_eq!(table.rows[0][0], Cell::Rate { text: "1%".into(), rate: Rate::Low, title: None });
+        // And none is not written.
+        let written = serde_json::to_string(&old).unwrap();
+        assert!(!written.contains("\"literal\""), "{written}");
+        assert!(!written.contains("\"title\""), "{written}");
+    }
+
+    #[test]
+    fn a_table_in_bold_keeps_only_the_picks_of_its_plugin() {
+        let pick = |name: &str| Some(Action { name: name.into(), args: serde_json::Value::Null });
+        let mut view = vec![Node::Bold(vec![Node::Table(Table { picks: vec![pick("oncall/go"), pick("junit/go")], ..Table::default() })])];
+        own(&mut view, "junit");
+        let Node::Bold(of) = &view[0] else { panic!() };
+        let Node::Table(table) = &of[0] else { panic!() };
+        assert_eq!(table.picks, vec![None, pick("junit/go")]);
+    }
+
+    #[test]
+    fn what_is_drawn_in_the_line_and_what_as_a_block() {
+        let text = || Node::Text("a".into());
+        let table = || Node::Table(Table::default());
+        for inline in [
+            text(),
+            Node::Link(Link::default()),
+            Node::Strong("a".into()),
+            Node::Muted("a".into()),
+            Node::Person("a".into()),
+            Node::Download { text: String::new(), title: None, act: Action::default() },
+            Node::Bold(vec![text(), Node::Link(Link::default())]),
+            Node::Group(vec![Node::Fit(vec![text()]), Node::Badge(vec![text()])]),
+            Node::Bold(Vec::new()),
+        ] {
+            assert!(inline.is_inline(), "{inline:?}");
+        }
+        for block in [
+            table(),
+            Node::Title { text: "a".into(), code: false, literal: None },
+            Node::Section { name: "a".into(), of: vec![text()] },
+            Node::Line(vec![text()]),
+            Node::Headline(vec![text()]),
+            Node::About(vec![text()]),
+            Node::Note { text: "a".into(), tone: Tone::Plain },
+            Node::Fold(Fold::default()),
+            Node::Fetching("a".into()),
+            Node::Calendar(Vec::new()),
+            // What holds a block is a block, however deep it is.
+            Node::Bold(vec![text(), table()]),
+            Node::Group(vec![Node::Bold(vec![Node::Fit(vec![table()])])]),
+        ] {
+            assert!(!block.is_inline(), "{block:?}");
+        }
+    }
+
+    #[test]
     fn a_table_keeps_only_the_picks_of_its_plugin() {
         let pick = |name: &str| Some(Action { name: name.into(), args: serde_json::Value::Null });
         let mut view = vec![Node::Table(Table { picks: vec![pick("junit/pick"), pick("oncall/pick"), pick("crusti/failed"), None], ..Table::default() })];
@@ -1057,7 +1204,7 @@ mod tests {
             Node::Trend { name: "by day".into(), points: vec![Point { value: Some(50.0), tip: "half".into(), href: None }], labels: vec![(0, "01".into())], marks: vec![Mark { name: "this month 80.0%".into(), value: 80.0, class: "compare-own rate-80".into() }] },
             Node::Grid(Grid { head: vec![("Jan".into(), Some("#/2026-01".into()))], total: "2026".into(), rows: vec![GridRow { name: "main".into(), href: None, cells: vec![cell.clone()], total: cell }], current: Some(0), dots: true, flash: Some("branches".into()) }),
             Node::Link(Link { mark: Some(Marked::Forge), ..Link::default() }),
-            Node::Table(Table { rows: vec![vec![Cell::Rate { text: "100%".into(), rate: Rate::Full }]], faded: vec![0], picks: vec![Some(Action { name: "crusti/failed".into(), args: serde_json::json!({ "workflow": "a" }) })], pick_title: Some("pick".into()), picked: Some(0), ..Table::default() }),
+            Node::Table(Table { rows: vec![vec![Cell::Rate { text: "100%".into(), rate: Rate::Full, title: None }]], faded: vec![0], picks: vec![Some(Action { name: "crusti/failed".into(), args: serde_json::json!({ "workflow": "a" }) })], pick_title: Some("pick".into()), picked: Some(0), ..Table::default() }),
         ];
         let json = serde_json::to_string(&view).unwrap();
         assert_eq!(serde_json::from_str::<View>(&json).unwrap(), view);

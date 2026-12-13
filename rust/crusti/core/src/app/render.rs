@@ -128,17 +128,24 @@ fn linked(href: &str) -> bool {
 }
 
 fn link(link: Link) -> AnyView {
-    // The core does not link there. A pill is only a link, so nothing is drawn for it. Other
-    // links are drawn as their text.
-    if link.href.as_ref().is_some_and(|href| !linked(href)) {
-        return if link.look == LinkLook::Pill { ().into_any() } else { link.text.into_any() };
-    }
     let class = match link.look {
         LinkLook::Pill => Some("log"),
         LinkLook::Action => Some("action"),
         LinkLook::Beside => Some("beside"),
+        LinkLook::Id => Some("link-id"),
+        LinkLook::Quiet => Some("link-quiet"),
         LinkLook::Plain | LinkLook::Code => None,
     };
+    // The core does not link there. A pill is only a link, so nothing is drawn for it. An id
+    // or a quiet link keeps its look, which is only of its text. Other links are drawn as
+    // their text.
+    if link.href.as_ref().is_some_and(|href| !linked(href)) {
+        return match link.look {
+            LinkLook::Pill => ().into_any(),
+            LinkLook::Id | LinkLook::Quiet => view! { <span class=class>{link.text}</span> }.into_any(),
+            _ => link.text.into_any(),
+        };
+    }
     let mark = match (link.look, link.mark) {
         (LinkLook::Action, _) => Some(ui::icon(ui::PLAY_ICON)),
         (_, Some(Marked::Pull)) => Some(ui::icon(ui::PULL_ICON)),
@@ -213,7 +220,14 @@ fn cell(cell: Cell, name: &str) -> AnyView {
         Cell::Name(text) => view! { <th scope="row" class=classes(&[name])>{text}</th> }.into_any(),
         Cell::Head(of) => view! { <th scope="row" class=classes(&[name])>{view(of)}</th> }.into_any(),
         Cell::Muted(text) => view! { <td class=classes(&[name, "muted"])>{text}</td> }.into_any(),
-        Cell::Rate { text, rate } => view! { <td class=classes(&[name, "cell", rated(rate)])>{text}</td> }.into_any(),
+        Cell::Rate { text, rate, title } => {
+            // The title is said on hover of the text, and after it to a screen reader, which
+            // then reads it once. It is not copied with the text.
+            let said = title.filter(|title| !title.trim().is_empty()).map(|title| {
+                view! { <span title=title.clone()>{text.clone()}</span><span class="visually-hidden rate-said">{format!(": {title}")}</span> }.into_any()
+            });
+            view! { <td class=classes(&[name, "cell", rated(rate)])>{said.unwrap_or_else(|| text.into_any())}</td> }.into_any()
+        }
         Cell::Count { text, shade: None, .. } => view! { <td class=classes(&[name, "count"])>{text}</td> }.into_any(),
         Cell::Count { text, shade: Some(shade), value, most } => ui::shaded(shade, text, value, most).into_any(),
         Cell::Said { of, title, step, head } => {
@@ -750,6 +764,9 @@ fn node(node: Node) -> AnyView {
         Node::Run { .. } => ().into_any(),
         Node::Person(login) => ui::person(&login),
         Node::Strong(text) => view! { <strong>{text}</strong> }.into_any(),
+        // A `<strong>` holds only what is in a line, so bold blocks are in a `<div>`.
+        Node::Bold(of) if of.iter().all(Node::is_inline) => view! { <strong class="bold">{view(of)}</strong> }.into_any(),
+        Node::Bold(of) => view! { <div class="bold">{view(of)}</div> }.into_any(),
         Node::Mark { state, why } => {
             let class = format!("mark {}", going(state));
             view! { <span class=class title=why.clone()></span><span class="visually-hidden">{format!("{why}: ")}</span> }.into_any()
@@ -779,8 +796,14 @@ fn node(node: Node) -> AnyView {
         Node::Tabs(of) => tabs(of),
         Node::Status(of) => status(of),
         Node::Group(of) => view(of),
-        Node::Title { text, code: true } => view! { <h1 class="target"><code>{text}</code></h1> }.into_any(),
-        Node::Title { text, code: false } => view! { <h1>{text}</h1> }.into_any(),
+        Node::Title { text, code, literal } => {
+            let literal = literal.filter(|literal| !literal.trim().is_empty()).map(|literal| view! { ": "<code class="literal">{literal}</code> });
+            if code {
+                view! { <h1 class="target"><code>{text}</code>{literal}</h1> }.into_any()
+            } else {
+                view! { <h1>{text}{literal}</h1> }.into_any()
+            }
+        }
         Node::Heading { text, tone: of } => {
             let class = tone("", of);
             view! { <h2 class=(!class.is_empty()).then_some(class)>{text}</h2> }.into_any()
