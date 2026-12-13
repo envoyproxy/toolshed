@@ -33,6 +33,9 @@ use wasm_bindgen_futures::{JsFuture, future_to_promise};
 /// The most a plugin may reply with. Anything longer is taken as a mistake.
 const MOST: u32 = 16 * 1024 * 1024;
 
+/// Where the site's labels are under the data (`crusti/labels`): `labels.json`.
+const LABELS_AT: &str = "labels";
+
 /// The most answers kept of a plugin. They are all dropped when there are this many.
 const KEPT: usize = 4096;
 
@@ -370,6 +373,10 @@ impl Loaded {
             let branches = serde_json::value::to_raw_value(&files::branches()).ok().map(Arc::new);
             return branches.map_or(missing, |branches| ("loaded", Some(branches), false));
         }
+        if reads(crate::core::LABELS) && what.key.is_empty() {
+            let fetched = fetch::raw(Kind(crate::core::LABELS), "");
+            return state_of(&fetched, |file| Some(file.clone()), fetch::unrefreshed(Kind(crate::core::LABELS), ""));
+        }
         if reads(crate::core::MINUTE) && what.key.is_empty() {
             return ("loaded", text(&super::minute()), false);
         }
@@ -704,6 +711,12 @@ async fn load(url: &str, module: JsValue) -> Result<String, String> {
     if let Some(reads) = manifest.reads.iter().find(|reads| !crate::core::KINDS.contains(&reads.as_str())) {
         return Err(format!("it reads \"{reads}\", which this site does not have"));
     }
+    // What of it can be labelled is its own, named for it, and listed once.
+    let own = |kind: &str| crate::labels::is_kind(kind) && kind.strip_prefix(name).is_some_and(|rest| rest.starts_with('/'));
+    let labellable = |at: usize, kind: &str| own(kind) && !manifest.labelled[..at].iter().any(|other| other == kind);
+    if let Some((_, labelled)) = manifest.labelled.iter().enumerate().find(|(at, kind)| !labellable(*at, kind)) {
+        return Err(format!("it says \"{labelled}\" can be labelled, which is not a kind of its own"));
+    }
     // A message is named for the plugin, so that only its own views carry it (`view::own`).
     let taken = |takes: &str| takes == slot::CHANGED || (plain(takes) && takes.strip_prefix(name).is_some_and(|rest| rest.starts_with('/')));
     if let Some(takes) = manifest.takes.iter().find(|takes| !taken(takes) || manifest.answers.contains(takes)) {
@@ -724,7 +737,14 @@ async fn load(url: &str, module: JsValue) -> Result<String, String> {
     let one = |at: &str| !at.ends_with('/');
     let files = |data: &abi::Data| Files { at: kept_text(&data.at), named: if one(&data.at) { Named::One } else { Named::Each } };
     let reads: Vec<(Kind, Files)> = manifest.data.iter().map(|data| (Kind(kept_text(&data.kind)), files(data))).collect();
-    fetch::register_loaded(&reads).map_err(|why| format!("the data it reads cannot be read here: {why}"))?;
+    // The site's labels are one file of the core's, fetched once whichever plugins read them.
+    // No plugin's data is where they are, whether it reads them or not.
+    let labels = (Kind(crate::core::LABELS), Files { at: LABELS_AT, named: Named::One });
+    if let Some((kind, files)) = reads.iter().find(|(_, files)| files.overlaps(&labels.1)) {
+        return Err(format!("the data it reads, \"{}\" at \"{}\", is where the site's labels are", kind.0, files.at));
+    }
+    let registered: Vec<(Kind, Files)> = reads.iter().copied().chain(manifest.reads.iter().any(|reads| reads == crate::core::LABELS).then_some(labels)).collect();
+    fetch::register_loaded(&registered).map_err(|why| format!("the data it reads cannot be read here: {why}"))?;
     let kinds = reads.iter().map(|(kind, files)| (kind.0, files.named == Named::One)).collect();
     for (_, under) in &keeps {
         super::store::own(under, name);
