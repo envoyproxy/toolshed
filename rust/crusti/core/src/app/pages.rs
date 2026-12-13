@@ -81,6 +81,7 @@ pub fn crumbs(name: &str, rest: &str) -> Vec<Crumb> {
 /// is worked out again when a plugin arrives or stops.
 pub fn header() -> impl IntoView {
     move || {
+        provide_context(super::sifted::OutsidePage);
         super::load::asked();
         // Each section's header has its own element, named for the section. The element is
         // empty until the section has something to show.

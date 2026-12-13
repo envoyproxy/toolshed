@@ -4,6 +4,8 @@ use super::ui;
 use crate::chart::{self, Point};
 use super::flash::{self, flash};
 use super::plugin;
+use crate::sift::{self, Sieve};
+use crate::view::Head;
 use crate::view::{Action, Cell, Control, Dot, Fold, Grid, GridCell, Icon, Link, LinkLook, Marked, Node, Rate, State, Status, Tab, Table, TableLook, Tone, View, Week, Went, When, data_href, safe_href};
 use leptos::prelude::*;
 use std::cell::RefCell;
@@ -25,6 +27,7 @@ thread_local! {
 pub fn left_page() {
     OPEN.with_borrow_mut(BTreeSet::clear);
     SHOWN.with_borrow_mut(HashMap::clear);
+    super::sifted::left_page();
 }
 
 /// How many rows are shown of what is paged under a key, while the page is shown.
@@ -176,13 +179,13 @@ fn link(link: Link) -> AnyView {
 }
 
 /// The words of a name that can be classes: lowercase letters, digits and `-`.
-fn names(name: &str) -> String {
+pub(super) fn names(name: &str) -> String {
     let word = |word: &&str| !word.is_empty() && word.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
     name.split(' ').filter(word).collect::<Vec<_>>().join(" ")
 }
 
 /// Classes, without those that are empty.
-fn classes(of: &[&str]) -> Option<String> {
+pub(super) fn classes(of: &[&str]) -> Option<String> {
     let classes = of.iter().filter(|class| !class.is_empty()).copied().collect::<Vec<_>>().join(" ");
     (!classes.is_empty()).then_some(classes)
 }
@@ -224,6 +227,9 @@ fn cell(cell: Cell, name: &str) -> AnyView {
 }
 
 fn table(table: Table) -> AnyView {
+    if let Some(sieve) = Sieve::new(&table) {
+        return super::sifted::table(table, sieve);
+    }
     let Some(key) = table.paged.clone() else { return rows(table, usize::MAX) };
     let (count, shown) = (table.rows.len(), RwSignal::from(shown(&key)));
     // The buttons are there while there are more rows to show.
@@ -232,7 +238,7 @@ fn table(table: Table) -> AnyView {
 
 /// How many of a list are shown, and buttons to show more of them. `show` takes how many to
 /// show, or `None` for all of them, however many there come to be.
-fn more(shown: usize, count: usize, step: usize, show: impl Fn(Option<usize>) + Clone + 'static) -> AnyView {
+pub(super) fn more(shown: usize, count: usize, step: usize, show: impl Fn(Option<usize>) + Clone + 'static) -> AnyView {
     let showing = shown.min(count);
     let left = count - showing;
     // A step of none would be a button that does nothing.
@@ -298,7 +304,7 @@ fn filters(controls: Vec<Control>, query: String) -> AnyView {
     view! { <div class="filters" data-filtered=query>{controls}</div> }.into_any()
 }
 
-fn looked(look: TableLook) -> &'static str {
+pub(super) fn looked(look: TableLook) -> &'static str {
     match look {
         TableLook::Plain | TableLook::Wide => "list",
         TableLook::Trends => "list trends",
@@ -364,53 +370,57 @@ pub fn live_rows(
 }
 
 /// A table, of its first rows.
-fn rows(table: Table, shown: usize) -> AnyView {
+pub(super) fn rows(table: Table, shown: usize) -> AnyView {
     let look = looked(table.look);
     // The rows are noted even when there are none, so that the first to come flashes.
     let changed = table.flash.as_ref().map(|key| flash::rows(&flash::on_page(key), table.keys.iter().cloned())).unwrap_or_default();
-    if let (true, Some(empty)) = (table.rows.is_empty(), table.empty) {
-        return view! { <p class="note">{empty}</p> }.into_any();
+    if let (true, Some(empty)) = (table.rows.is_empty(), &table.empty) {
+        return view! { <p class="note">{empty.clone()}</p> }.into_any();
     }
     let columns: Vec<String> = table.head.iter().map(|head| names(&head.name)).collect();
-    let head = table
-        .head
-        .into_iter()
-        .zip(&columns)
-        .map(|(head, name)| view! { <th scope="col" class=classes(&[name, if head.number { "num" } else { "" }]) title=head.title>{head.text}</th> })
-        .collect_view();
-    let (current, keys, faded) = (table.current, table.keys, table.faded);
-    let (picks, picked, pick_title) = (table.picks, table.picked, table.pick_title);
+    let head = table.head.iter().zip(&columns).map(|(head, name)| heading(head, name)).collect_view();
+    let order: Vec<usize> = (0..table.rows.len()).collect();
     let headed = !columns.is_empty();
-    let rows = table
-        .rows
-        .into_iter()
-        .enumerate()
+    let drawn = view! {
+        <table class=classes(&[look, &names(&table.name)])>
+            {headed.then(|| view! { <thead><tr>{head}</tr></thead> })}
+            <tbody>{trs(&table, &order, shown, &changed, &columns)}</tbody>
+        </table>
+    };
+    if table.look == TableLook::Wide { view! { <div class="scroll">{drawn}</div> }.into_any() } else { drawn.into_any() }
+}
+
+/// The heading of a column with this name.
+pub(super) fn heading(head: &Head, name: &str) -> AnyView {
+    view! { <th scope="col" class=classes(&[name, if head.number { "num" } else { "" }]) title=head.title.clone()>{head.text.clone()}</th> }.into_any()
+}
+
+/// The first `shown` rows of a table, by their places in `order`. `changed` are the keys of
+/// those that flash, and `columns` the names of the columns.
+pub(super) fn trs(table: &Table, order: &[usize], shown: usize, changed: &BTreeSet<String>, columns: &[String]) -> AnyView {
+    order
+        .iter()
         .take(shown)
-        .map(|(at, row)| {
-            let flashes = keys.get(at).is_some_and(|(key, _)| changed.contains(key));
+        .filter_map(|at| Some((table.rows.get(*at)?.clone(), sift::marks(table, *at))))
+        .map(|(row, marks)| {
+            let flashes = marks.key.as_ref().is_some_and(|key| changed.contains(key));
             let cells = row.into_iter().enumerate().map(|(column, of)| cell(of, columns.get(column).map_or("", String::as_str))).collect_view();
-            let pick = picks.get(at).cloned().flatten();
-            let class = match (current == Some(at), &pick, picked == Some(at)) {
+            let pick = marks.pick;
+            let class = match (marks.current, &pick, marks.picked) {
                 (true, ..) => Some("now"),
                 (_, Some(_), true) => Some("pick picked"),
                 (_, Some(_), false) => Some("pick"),
-                _ => faded.contains(&at).then_some("quiet"),
+                _ => marks.faded.then_some("quiet"),
             };
-            let title = pick.as_ref().and(pick_title.clone());
+            let title = pick.as_ref().and(table.pick_title.clone());
             // Only a row that can be picked listens for a click.
             match pick {
                 Some(pick) => view! { <tr class=class title=title on:click=move |_| plugin::send(&pick.name, &pick.args) use:flash=flashes>{cells}</tr> }.into_any(),
                 None => view! { <tr class=class title=title use:flash=flashes>{cells}</tr> }.into_any(),
             }
         })
-        .collect_view();
-    let drawn = view! {
-        <table class=classes(&[look, &names(&table.name)])>
-            {headed.then(|| view! { <thead><tr>{head}</tr></thead> })}
-            <tbody>{rows}</tbody>
-        </table>
-    };
-    if table.look == TableLook::Wide { view! { <div class="scroll">{drawn}</div> }.into_any() } else { drawn.into_any() }
+        .collect_view()
+        .into_any()
 }
 
 fn fold(fold: Fold) -> AnyView {
@@ -460,7 +470,7 @@ fn fold(fold: Fold) -> AnyView {
 /// What follows a tab's text: its count, which flashes when it changes, and its state in
 /// words for readers who do not see colour. Only the count flashes, because a chip's colour
 /// already says how it is going.
-fn counted(count: Option<String>, said: Option<String>, key: Option<String>) -> (Option<impl IntoView>, Option<impl IntoView>) {
+pub(super) fn counted(count: Option<String>, said: Option<String>, key: Option<String>) -> (Option<impl IntoView>, Option<impl IntoView>) {
     let count = count.map(|count| {
         let changed = key.as_ref().is_some_and(|key| flash::value(&flash::on_page(key), &count));
         view! { " (" <span use:flash=changed>{count}</span> ")" }
@@ -468,18 +478,22 @@ fn counted(count: Option<String>, said: Option<String>, key: Option<String>) -> 
     (count, said.map(|said| view! { <span class="visually-hidden">{format!(": {said}")}</span> }))
 }
 
+/// The class that outlines a chip in the colour of a state.
+pub(super) fn shade(state: Option<State>) -> &'static str {
+    match state {
+        Some(State::Good) => "rate-100",
+        Some(State::Warn) => "rate-80",
+        Some(State::Bad) => "rate-0",
+        Some(State::Quiet) | None => "",
+    }
+}
+
 /// Tabs as a row of chips, each outlined in the colour of how what it leads to is going.
 fn chips(tabs: Vec<Tab>) -> AnyView {
     let chips = tabs
         .into_iter()
         .map(|tab| {
-            let shade = match tab.state {
-                Some(State::Good) => "rate-100",
-                Some(State::Warn) => "rate-80",
-                Some(State::Bad) => "rate-0",
-                Some(State::Quiet) | None => "",
-            };
-            let class = classes(&["tab", shade, if tab.current { "current" } else { "" }]);
+            let class = classes(&["tab", shade(tab.state), if tab.current { "current" } else { "" }]);
             let (count, said) = counted(tab.count, tab.said, tab.flash);
             view! {
                 <a class=class href=Some(tab.href).filter(|href| safe_href(href)) title=tab.title aria-current=tab.current.then_some("page")>

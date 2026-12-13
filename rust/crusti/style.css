@@ -325,6 +325,33 @@ thead th.num { text-align: right; }
 /* A faint line under each table's headers, across the gaps between them too. */
 thead th { position: relative; }
 thead th::after { content: ""; position: absolute; left: -1px; right: -1px; bottom: -2px; height: 1px; background: var(--line); }
+/* A heading that sorts its column is a link in the colour of the other headings, with a small
+   arrow after it for the way it is sorted, or a faint two-way one if it is not sorted by it. */
+thead th a.sort { color: inherit; }
+thead th a.sort:hover { color: var(--link); }
+thead th[aria-sort] { color: var(--text); }
+.sort-mark { margin-left: 0.3em; font-size: 0.8em; }
+.sort-mark.idle { opacity: 0.35; }
+a.sort:hover .sort-mark.idle { opacity: 0.8; }
+/* A table's facets and search are at its left, even where what is around them is centred. Each
+   facet is its label and a row of chips, which are outlined so they look like they can be
+   pressed. A chip with no rows is dimmed. */
+.sift { text-align: left; margin: 0.4em 0 0.6em; }
+.sift [hidden], table[hidden], .note[hidden] { display: none; }
+.facet { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3em 0.8em; margin: 0.3em 0; }
+.facet-label { color: var(--muted); font-size: 0.85em; min-width: 6em; }
+.sift .facet .tabs { justify-content: flex-start; gap: 0.4em; margin: 0; }
+.facet .tab { border-color: var(--line); }
+.facet .tab:hover { border-color: var(--muted); }
+.facet .tab.current { border-color: var(--text); }
+.facet .tab.none { opacity: 0.55; }
+.sift-line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4em 1em; margin-top: 0.4em; }
+.sift-search {
+  width: 20em; max-width: 100%; box-sizing: border-box;
+  padding: 0.3em 0.6em; border-radius: 4px; border: 1px solid var(--line);
+  background: var(--rate-none); color: var(--text); font: inherit;
+}
+.sift-search:focus { background: var(--page); }
 /* The branches take what their names need, and the days share what is left. */
 .month-grid th.branch { width: 1%; white-space: nowrap; padding-right: 1em; }
 .month-grid .cell.total { min-width: 4.5em; width: 4.5em; }

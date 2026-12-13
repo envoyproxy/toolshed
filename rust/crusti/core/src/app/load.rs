@@ -613,7 +613,8 @@ fn page_of(rest: &str) -> slot::Page {
     // The day, and not the time, so that the plugin is asked the same thing all day.
     slot::Page {
         rest: rest.into(),
-        query: super::ui::query(),
+        // Not what tables keep in it, which the core sifts them by (`sift`).
+        query: crate::sift::own_query(super::ui::query()),
         data: files::data(""),
         months: fetch::report_months(),
         year: super::this_year(),

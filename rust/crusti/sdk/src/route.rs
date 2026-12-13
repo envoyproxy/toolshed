@@ -251,14 +251,39 @@ pub fn with_query(hash: &str, pairs: &[(&str, String)]) -> String {
     if query.is_empty() { path.to_string() } else { format!("{path}?{}", query.join("&")) }
 }
 
+/// The fragment of a page with the names given set to their values, or taken out where a value
+/// is empty. The rest of the query stays as it is, in its order, so what others keep in it
+/// stays too. An empty fragment is the first page, `#/`. If nothing changes, the fragment is
+/// given back as it is.
+pub fn with_params(hash: &str, pairs: &[(&str, String)]) -> String {
+    let was = query(hash);
+    let mut now = was.clone();
+    for (name, value) in pairs {
+        let at = now.iter().position(|(at, _)| at == name);
+        now.retain(|(at, _)| at != name);
+        if !value.is_empty() {
+            now.insert(at.unwrap_or(now.len()), (name.to_string(), value.clone()));
+        }
+    }
+    if now == was {
+        return hash.to_string();
+    }
+    let path = hash.split_once('?').map_or(hash, |(path, _)| path);
+    let path = if path.is_empty() || path == "#" { "#/" } else { path };
+    let now: Vec<(&str, String)> = now.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
+    with_query(path, &now)
+}
+
 /// Encodes a value of the query, in which a space is `+`, or a path, a branch's, in which `+`
-/// is itself.
+/// is itself. In the query, `*` and `,` are left as they are: neither is read as anything but
+/// itself there, and a table's choices are written with them (`sift`).
 pub fn encode(text: &str, query: bool) -> String {
     text.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b'(' | b')' => {
                 (b as char).to_string()
             }
+            b'*' | b',' if query => (b as char).to_string(),
             b' ' if query => "+".to_string(),
             _ => format!("%{b:02X}"),
         })
@@ -478,6 +503,24 @@ mod tests {
             ("x".to_string(), "%zz".to_string()),
         ]);
         assert!(query("#/2026-11/main").is_empty());
+    }
+
+    #[test]
+    fn params_are_set_keeping_the_rest_of_the_query() {
+        let hash = "#/2026-11/main?fruit/list.sort=-name&job=tsan&fruit/list.q=a+b";
+        assert_eq!(with_params(hash, &[("job", "asan".into()), ("workflow", "w".into())]), "#/2026-11/main?fruit/list.sort=-name&job=asan&fruit/list.q=a+b&workflow=w");
+        assert_eq!(with_params(hash, &[("job", String::new()), ("workflow", String::new())]), "#/2026-11/main?fruit/list.sort=-name&fruit/list.q=a+b");
+        // A filter of the page that keeps itself in the URL leaves what a table keeps there.
+        let tables = "#/2026-12/main?junit/t.sort=-name&junit/t.q=foo";
+        assert_eq!(with_params(tables, &[("workflow", String::new()), ("job", String::new()), ("allowed", String::new())]), tables);
+        assert_eq!(with_params(tables, &[("workflow", "Lint".into()), ("job", String::new())]), "#/2026-12/main?junit/t.sort=-name&junit/t.q=foo&workflow=Lint");
+        // Nothing changes, so nothing is written again.
+        assert_eq!(with_params("#/a?x=%7e", &[("x", "~".into()), ("y", String::new())]), "#/a?x=%7e");
+        assert_eq!(with_params("", &[("y", String::new())]), "");
+        // An empty fragment is the first page, so a link made from it stays on the site.
+        assert_eq!(with_params("", &[("x", "1".into())]), "#/?x=1");
+        assert_eq!(with_params("#", &[("x", "1".into())]), "#/?x=1");
+        assert_eq!(with_params("#?y=2", &[("x", "1".into())]), "#/?y=2&x=1");
     }
 
     #[test]

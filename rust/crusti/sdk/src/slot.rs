@@ -114,7 +114,9 @@ pub struct Searched {
 pub struct Page {
     /// What is after the section's name in the page's address.
     pub rest: String,
-    /// What the address asks of the page, after its `?`: each name and its value.
+    /// What the address asks of the page, after its `?`: each name and its value. Not what the
+    /// tables on it keep there, the names with a `.` in them (`sift`), which change without the
+    /// page being asked for again.
     pub query: Vec<(String, String)>,
     /// Where the site's data is, to link to a file of it.
     pub data: String,

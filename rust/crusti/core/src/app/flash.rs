@@ -70,6 +70,11 @@ pub fn rows<K: Into<String>>(list: &str, rows: impl IntoIterator<Item = (K, u64)
     CHANGES.with_borrow_mut(|changes| changes.rows(list, rows, js_sys::Date::now()))
 }
 
+/// `rows`, for a list of which only some rows are shown, each given with whether it is.
+pub fn rows_shown<K: Into<String>>(list: &str, rows: impl IntoIterator<Item = (K, u64, bool)>) -> BTreeSet<String> {
+    CHANGES.with_borrow_mut(|changes| changes.rows_shown(list, rows, js_sys::Date::now()))
+}
+
 /// Flashes an element as it is drawn, if `on`, as `use:flash=on`. It is started with the others
 /// drawn at the same time, once they are, by `start`, or, if the page is not shown, once it is.
 pub fn flash(element: web_sys::Element, on: bool) {
