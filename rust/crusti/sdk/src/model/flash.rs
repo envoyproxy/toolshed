@@ -85,17 +85,52 @@ impl Changes {
         self.rows.insert(list.to_string(), rows);
         changed
     }
+
+    /// `rows`, for a list of which only some rows are shown, such as one that is filtered: each
+    /// row is given with whether it is shown. A row is noted only as it is shown, so one that
+    /// changes, or is new, while it is hidden is told from how it was when it was last shown.
+    /// A row that is no longer in the list is forgotten.
+    pub fn rows_shown<K: Into<String>>(&mut self, list: &str, rows: impl IntoIterator<Item = (K, u64, bool)>, now: f64) -> BTreeSet<String> {
+        let mut shown: HashMap<String, u64> = HashMap::new();
+        let mut hidden: BTreeSet<String> = BTreeSet::new();
+        for (key, print, seen) in rows {
+            let key = key.into();
+            if seen {
+                shown.entry(key).and_modify(|was| *was = was.rotate_left(1) ^ print).or_insert(print);
+            } else {
+                hidden.insert(key);
+            }
+        }
+        let fresh = self.fresh(now);
+        let Some(was) = self.rows.get(list) else {
+            self.rows.insert(list.to_string(), shown);
+            return BTreeSet::new();
+        };
+        let changed = if fresh { shown.iter().filter(|(key, print)| was.get(*key) != Some(print)).map(|(key, _)| key.clone()).collect() } else { BTreeSet::new() };
+        let mut noted = shown;
+        for key in hidden {
+            if !noted.contains_key(&key)
+                && let Some(print) = was.get(&key)
+            {
+                noted.insert(key, *print);
+            }
+        }
+        self.rows.insert(list.to_string(), noted);
+        changed
+    }
 }
 
 /// What marks the keys of what is drawn on a page, rather than around it, as the header is.
 const PAGE: &str = "page ";
 
 /// The key of something drawn `at` somewhere on a page, by where the page is (its URL's `#`,
-/// less any query), which is forgotten when the page is left.
+/// less any query), which is forgotten when the page is left. No `#`, or one with nothing
+/// after it, is the same page as `#/`.
 pub fn on_page(at: &str, page: &str) -> String {
     // Not by its query, which filters what is shown, and is rewritten as they change without the
     // page being left: what was drawn before is still what a change is told from.
     let page = page.split_once('?').map_or(page, |(path, _)| path);
+    let page = if page.is_empty() || page == "#" { "#/" } else { page };
     format!("{PAGE}{page} {at}")
 }
 
@@ -136,6 +171,28 @@ mod tests {
         changes.value("rate", "90%", 0.0);
         changes.rows("commits", [("a", 1), ("b", 1)], 0.0);
         changes
+    }
+
+    #[test]
+    fn a_row_is_noted_only_as_it_is_shown() {
+        let mut changes = Changes::default();
+        changes.rows_shown("fruit", [("pear", 1, true), ("fig", 1, true), ("kiwi", 1, false)], 0.0);
+        // The fig changes and the kiwi is new while they are hidden: neither is noted.
+        changes.arrived(100.0);
+        assert!(changes.rows_shown("fruit", [("pear", 1, true), ("fig", 2, false), ("kiwi", 1, false)], 110.0).is_empty());
+        // Shown again by a filter, which is not data arriving, nothing flashes.
+        changes.quiet();
+        assert!(changes.rows_shown("fruit", [("pear", 1, false), ("fig", 2, true), ("kiwi", 1, true)], 120.0).is_empty());
+        let mut changes = Changes::default();
+        changes.rows_shown("fruit", [("pear", 1, true), ("fig", 1, true), ("kiwi", 1, false)], 0.0);
+        changes.arrived(100.0);
+        changes.rows_shown("fruit", [("pear", 1, true), ("fig", 2, false), ("kiwi", 1, false)], 110.0);
+        // Shown as data arrives, they flash: the fig as changed, and the kiwi as new.
+        changes.arrived(200.0);
+        assert_eq!(changes.rows_shown("fruit", [("pear", 1, true), ("fig", 2, true), ("kiwi", 1, true)], 210.0), keys(&["fig", "kiwi"]));
+        // A row gone from the list is forgotten, so it is new when it comes back.
+        changes.rows_shown("fruit", [("pear", 1, true)], 220.0);
+        assert_eq!(changes.rows_shown("fruit", [("pear", 1, true), ("fig", 2, true)], 230.0), keys(&["fig"]));
     }
 
     #[test]
@@ -300,6 +357,9 @@ mod tests {
         let mut changes = Changes::default();
         let (here, there) = (on_page("headline", "#/2026-11/main"), on_page("headline", "#/2026-12/main"));
         assert_eq!(on_page("headline", "#/2026-12/main?workflow=x"), there);
+        for home in ["", "#", "#/", "#?a.q=x", "#/?a.q=x", "?a.q=x"] {
+            assert_eq!(on_page("headline", home), on_page("headline", "#/"), "{home}");
+        }
         changes.value(&here, "90%", 0.0);
         changes.value("badge main status", "passing", 0.0);
         changes.left_page();

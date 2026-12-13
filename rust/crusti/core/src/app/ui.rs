@@ -278,18 +278,46 @@ pub fn query() -> Vec<(String, String)> {
     route::query(&window().location().hash().unwrap_or_default())
 }
 
-/// Keeps the URL as a filter is, so that it can be linked to. It is replaced, which is not
-/// navigating: there is no `hashchange`, and nothing to go back through.
+thread_local! {
+    /// The fragment of the URL, for what makes links from it.
+    static HASH: std::cell::RefCell<Option<ArcRwSignal<String>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The fragment of the URL, as the site last knew it. It is set when the reader goes to another
+/// (`set_hash`), and when it is replaced (`replace_hash`), so a link made from it keeps what
+/// was put in it, and what it was before a `hashchange` is known.
+pub fn hash() -> ArcRwSignal<String> {
+    HASH.with_borrow_mut(|hash| hash.get_or_insert_with(|| ArcRwSignal::new(window().location().hash().unwrap_or_default())).clone())
+}
+
+/// Notes that the reader went to another fragment.
+pub fn set_hash(now: &str) {
+    let hash = hash();
+    if hash.get_untracked() != now {
+        hash.set(now.to_string());
+    }
+}
+
+/// Replaces the fragment of the URL, which is not navigating: there is no `hashchange`, and
+/// nothing to go back through. Everything that replaces it does so here, so that `hash` is
+/// as it is.
+pub fn replace_hash(wanted: &str) {
+    let now = window().location().hash().unwrap_or_default();
+    if wanted != now
+        && let Ok(history) = window().history()
+    {
+        let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(wanted));
+    }
+    set_hash(wanted);
+}
+
+/// Keeps the URL as a filter is, so that it can be linked to. Only the filter's own names are
+/// set: the rest of the query, such as what a table keeps (`sift`), stays.
 pub fn keep_in_url(pairs: impl Fn() -> Vec<(&'static str, String)> + 'static) {
     Effect::new(move |_| {
         let pairs = pairs();
         let hash = window().location().hash().unwrap_or_default();
-        let wanted = route::with_query(&hash, &pairs);
-        if wanted != hash
-            && let Ok(history) = window().history()
-        {
-            let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&wanted));
-        }
+        replace_hash(&route::with_params(&hash, &pairs));
     });
 }
 

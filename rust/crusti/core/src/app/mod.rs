@@ -11,6 +11,7 @@ mod month;
 pub mod pages;
 pub mod plugin;
 pub mod render;
+mod sifted;
 pub mod store;
 mod runs;
 mod search;
@@ -253,21 +254,41 @@ fn app() -> impl IntoView {
             show_icon(&crate::favicon::icon(&logo, status.loaded().map(|badge| badge.message.as_str())));
         }
     });
-    let go = move || {
-        // As does going to another page, or another view of one, which is drawn afresh.
-        flash::left_page();
-        render::left_page();
-        fetch::forget_listed();
-        stores.forget_failed();
-        route.set(current_route());
+    // Known before the first `hashchange`, which is told from it.
+    ui::hash();
+    // Going to another page, or another view of one, which is drawn afresh. What tables keep in
+    // the query (`sift`) is not another view: changing only that sifts the tables again where
+    // they are, and nothing else is drawn again or asked of the plugins. The searches and the
+    // fragment the tables read are set before anything is drawn for them. The page left is let
+    // go of first, and its tables, which are sifted only for their own page, are not sifted
+    // again for the next as they go (`sifted::table`).
+    let go = move |navigated: bool| {
+        let hash = window().location().hash().unwrap_or_default();
+        let was = ui::hash().get_untracked();
+        let now = current_route();
+        let leaving = now != route.get_untracked() || crate::sift::page(&was) != crate::sift::page(&hash);
+        if leaving {
+            flash::left_page();
+            render::left_page();
+            fetch::forget_listed();
+            stores.forget_failed();
+            route.set(now);
+        }
+        if navigated {
+            sifted::navigated(&hash);
+        }
+        ui::set_hash(&hash);
+        if !leaving {
+            flash::quiet();
+        }
     };
-    let on_change = Closure::<dyn Fn()>::new(go);
+    let on_change = Closure::<dyn Fn()>::new(move || go(true));
     // A page of `this-week`, `last-30-days`, `this-month` or `this-year` is of the next as the
     // day is, as though gone to.
     Effect::new(move |_| {
         day();
         if current_route() != route.get_untracked() {
-            go();
+            go(false);
         }
     });
     window().set_onhashchange(Some(on_change.as_ref().unchecked_ref()));

@@ -313,7 +313,7 @@ fn workflows_table(rows: impl Fn() -> Vec<(String, Counts)> + Send + Sync + 'sta
         let count = |count: u32, shade, most| Cell::Count { text: count.to_string(), shade: Some(shade), value: f64::from(count), most };
         let (passed, failed, cancelled) = (most(|c| c.success), most(|c| c.failure), most(|c| c.cancelled));
         let chosen = filter.workflow.get();
-        let head = |text: &str, name: &str, title: Option<&str>| Head { text: text.into(), number: !text.is_empty(), name: name.into(), title: title.map(str::to_string) };
+        let head = |text: &str, name: &str, title: Option<&str>| Head { text: text.into(), number: !text.is_empty(), name: name.into(), title: title.map(str::to_string), sort: false };
         let table = Table {
             head: vec![
                 head("", "", None),

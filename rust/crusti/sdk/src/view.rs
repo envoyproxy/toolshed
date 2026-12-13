@@ -15,10 +15,16 @@
 //!
 //! Links are only made to `https://`, to somewhere on the site (`safe_href`), or to the site's
 //! own data, wherever its configuration says that is. Numbers
-//! must be finite: JSON has no NaN or infinity. A field that is missing from the JSON is its
+//! must be finite: JSON has no NaN or infinity, and writes them as `null`. A number that must
+//! be there is read from `null` as 0, and a sort key (`Key`) as none. A field that is missing from the JSON is its
 //! default, so a plugin built before a field was added is still read.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// Reads a number that may be `null`, as JSON writes a number that is not finite, as 0.
+fn number<'de, D: Deserializer<'de>>(of: D) -> Result<f64, D::Error> {
+    Ok(Option::<f64>::deserialize(of)?.unwrap_or_default())
+}
 
 /// A point of a chart, such as a week: its value, if there is one, what is said of it on
 /// hover, and where it links to, if anywhere.
@@ -36,6 +42,7 @@ pub struct Point {
 #[serde(default)]
 pub struct Mark {
     pub name: String,
+    #[serde(deserialize_with = "number")]
     pub value: f64,
     pub class: String,
 }
@@ -339,6 +346,11 @@ pub struct Head {
     pub name: String,
     /// What is said on hover.
     pub title: Option<String>,
+    /// Whether the reader can sort the table by this column, in a table with `sift`. The
+    /// column needs a `name`, which the query of the URL calls it by, with no `.` in it and not
+    /// starting with `-`. It is first sorted the way the table's `order` is, if that is by it,
+    /// and otherwise down if it holds numbers and up if not.
+    pub sort: bool,
 }
 
 impl Head {
@@ -365,9 +377,9 @@ pub enum Cell {
         text: String,
         #[serde(default)]
         shade: Option<Shade>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "number")]
         value: f64,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "number")]
         most: f64,
     },
     /// Secondary text.
@@ -414,7 +426,8 @@ pub struct Table {
     /// shows. A key starts with the plugin's name and a `/`.
     pub flash: Option<String>,
     pub keys: Vec<(String, u64)>,
-    /// What is said in place of the table when it has no rows.
+    /// What is said in place of the table when it has no rows. When a table with `sift` has
+    /// rows and its filters leave none, the core says that nothing matches instead.
     pub empty: Option<String>,
     /// The rows that matter less, by their place. They are drawn as secondary text.
     pub faded: Vec<usize>,
@@ -425,6 +438,169 @@ pub struct Table {
     pub pick_title: Option<String>,
     /// The row that is picked now.
     pub picked: Option<usize>,
+    /// With a key, the reader can sort the rows, filter them by `facets` and search them.
+    /// What they chose is kept in the query of the URL, under the key, so tables with the same
+    /// key share it. A key starts with the plugin's name and a `/`, and has no `.` in it: a
+    /// table with a key that has one is drawn as though it had none. `current`, `picked`,
+    /// `faded`, `picks` and `keys` still say rows by their place in `rows`, and a paged table
+    /// pages what is left (`sift`).
+    pub sift: Option<String>,
+    /// What each row is sorted and filtered by, by its place.
+    pub about: Vec<About>,
+    /// What the rows can be filtered by, drawn above the table as rows of tabs with counts.
+    pub facets: Vec<Facet>,
+    /// With a placeholder, a box to search the rows by their `About::text`: a row is found if
+    /// each word of what is typed is in its text, in any case.
+    pub search: Option<String>,
+    /// How the rows are sorted when the URL says nothing: a column's name, or `-` and its name
+    /// for the other way. Without it they are in the order they are given.
+    pub order: Option<String>,
+}
+
+/// What a sortable value is. Sorted up, numbers are before text, and text is compared without
+/// its case, then as it is; sorted down, all of that is the other way. A row with none for a
+/// column is last, whichever way it is sorted. A number that is not finite is none: `From`
+/// makes it none, and it crosses as JSON as `null`, which is read as none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "KeyRead")]
+pub enum Key {
+    #[default]
+    None,
+    Text(String),
+    Number(f64),
+}
+
+/// A `Key` as it is read, with a number that may be `null`.
+#[derive(Deserialize)]
+enum KeyRead {
+    None,
+    Text(String),
+    Number(Option<f64>),
+}
+
+impl From<KeyRead> for Key {
+    fn from(read: KeyRead) -> Key {
+        match read {
+            KeyRead::None => Key::None,
+            KeyRead::Text(text) => Key::Text(text),
+            KeyRead::Number(number) => number.into(),
+        }
+    }
+}
+
+impl From<&str> for Key {
+    fn from(text: &str) -> Key {
+        Key::Text(text.into())
+    }
+}
+
+impl From<String> for Key {
+    fn from(text: String) -> Key {
+        Key::Text(text)
+    }
+}
+
+impl From<&String> for Key {
+    fn from(text: &String) -> Key {
+        Key::Text(text.clone())
+    }
+}
+
+impl From<f64> for Key {
+    fn from(number: f64) -> Key {
+        if number.is_finite() { Key::Number(number) } else { Key::None }
+    }
+}
+
+macro_rules! number_keys {
+    ($($of:ty),*) => {$(
+        impl From<$of> for Key {
+            fn from(number: $of) -> Key {
+                Key::from(number as f64)
+            }
+        }
+    )*};
+}
+
+number_keys!(f32, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+
+impl<T: Into<Key>> From<Option<T>> for Key {
+    fn from(of: Option<T>) -> Key {
+        of.map_or(Key::None, Into::into)
+    }
+}
+
+/// What a row of a table with `sift` is sorted and filtered by.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct About {
+    /// What it sorts by, for each column, by the column's place.
+    pub sort: Vec<Key>,
+    /// What it is, for each facet, as the facet's name and the value of one of its options. A
+    /// row with two tags of a facet is in both of its options.
+    pub tags: Vec<(String, String)>,
+    /// What a search finds it by, in any case.
+    pub text: String,
+}
+
+impl About {
+    pub fn new() -> About {
+        About::default()
+    }
+
+    /// What it sorts by in the next column.
+    pub fn sort(mut self, key: impl Into<Key>) -> About {
+        self.sort.push(key.into());
+        self
+    }
+
+    pub fn tag(mut self, facet: impl Into<String>, value: impl Into<String>) -> About {
+        self.tags.push((facet.into(), value.into()));
+        self
+    }
+
+    pub fn text(mut self, text: impl Into<String>) -> About {
+        self.text = text.into();
+        self
+    }
+}
+
+/// What the rows of a table with `sift` can be filtered by: a row of tabs, one for each
+/// option, with how many rows each has.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Facet {
+    /// What the query of the URL calls it, and what the rows' tags name. A facet with no name,
+    /// a name with a `.` in it, `sort`, `q`, or the name of a facet before it is not drawn.
+    pub name: String,
+    /// What it is, for screen readers.
+    pub label: String,
+    pub options: Vec<Opt>,
+    /// With text, a tab first for all the rows, which says this.
+    pub any: Option<String>,
+    /// Whether the reader can choose more than one option. A row is then shown if it has any
+    /// of them.
+    pub many: bool,
+    /// What is chosen when the URL says nothing: an option's value, or with `many` values
+    /// with `,` between. Without it nothing is chosen, which shows all the rows. With `many`,
+    /// the URL says what is added to it and taken from it.
+    pub default: Option<String>,
+}
+
+/// One option of a facet. A facet of one option and no `any` is drawn as one chip, which
+/// turns the option on and off.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Opt {
+    /// What the rows' tags and the query of the URL call it. An option with no value, a value
+    /// with a `,` in it, `*`, a value starting with `+`, `-` or a space, or the value of an
+    /// option before it is not drawn.
+    pub value: String,
+    pub text: String,
+    /// The tab is outlined in the colour of this.
+    pub state: Option<State>,
+    /// What is said on hover.
+    pub title: Option<String>,
 }
 
 /// A choice between views of a page. Each is a link, which is only made if it is safe
@@ -692,7 +868,7 @@ pub enum Node {
         name: String,
         #[serde(default)]
         points: Vec<Point>,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "number")]
         most: f64,
     },
     /// A line chart of rates out of 100, with labels under the points at these indexes, and
@@ -915,6 +1091,21 @@ mod tests {
         assert_eq!(view[1], Node::Bars { name: String::new(), points: vec![Point { value: Some(1.0), ..Point::default() }], most: 0.0 });
         let count = Cell::Count { text: "3".into(), shade: None, value: 0.0, most: 0.0 };
         assert_eq!(view[2], Node::Table(Table { rows: vec![vec![count]], ..Table::default() }));
+    }
+
+    // JSON writes a number that is not finite as `null`, which must not lose the whole view.
+    #[test]
+    fn a_number_written_as_null_is_read_as_0() {
+        let view: View = vec![
+            Node::Table(Table { rows: vec![vec![Cell::Count { text: "a".into(), shade: Some(Shade::Failed), value: f64::NAN, most: f64::INFINITY }]], ..Table::default() }),
+            Node::Bars { name: "b".into(), points: vec![Point { value: Some(f64::NAN), ..Point::default() }], most: f64::NAN },
+            Node::Trend { name: "t".into(), points: Vec::new(), labels: Vec::new(), marks: vec![Mark { name: "m".into(), value: f64::NEG_INFINITY, class: String::new() }] },
+        ];
+        let json = serde_json::to_string(&view).unwrap();
+        let read: View = serde_json::from_str(&json).unwrap();
+        assert_eq!(read[0], Node::Table(Table { rows: vec![vec![Cell::Count { text: "a".into(), shade: Some(Shade::Failed), value: 0.0, most: 0.0 }]], ..Table::default() }));
+        assert_eq!(read[1], Node::Bars { name: "b".into(), points: vec![Point::default()], most: 0.0 });
+        assert_eq!(read[2], Node::Trend { name: "t".into(), points: Vec::new(), labels: Vec::new(), marks: vec![Mark { name: "m".into(), value: 0.0, class: String::new() }] });
     }
 
     // A view crosses from a plugin to the core as JSON.
