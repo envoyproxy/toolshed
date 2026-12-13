@@ -11,7 +11,8 @@
 //! an `Action`: a message the core sends to the plugin when the reader uses it. A control and
 //! a paging line add what was chosen to the message's arguments, as `value`. The plugin
 //! answers by changing what it keeps (`app::store`), and the core then asks it for its view
-//! again.
+//! again. A button to save a file (`Node::Download`) carries an `Action` too, and the plugin
+//! answers it with the file (`file`).
 //!
 //! Links are only made to `https://`, to somewhere on the site (`safe_href`), or to the site's
 //! own data, wherever its configuration says that is. Numbers
@@ -99,7 +100,7 @@ pub enum State {
 }
 
 /// A message to a plugin. The core sends it when the reader does what carries it: follows a
-/// link, picks a row, or uses a control or a paging line. `name` starts with a plugin's name and a `/`, and the core sends it to
+/// link, picks a row, uses a control or a paging line, or presses a download. `name` starts with a plugin's name and a `/`, and the core sends it to
 /// that plugin, as a request of that name. A plugin's view keeps only the actions named for
 /// that plugin (`own`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -906,10 +907,26 @@ pub enum Node {
     },
     /// A calendar: weeks under the names of their days, each week from a Sunday.
     Calendar(Vec<Week>),
+    /// A button that saves a file the plugin builds. Pressing it asks the plugin the action's
+    /// request, which the plugin lists in `takes`, and the plugin answers with the file
+    /// (`file::Saved`). The button says it is preparing the file until then, and why there is
+    /// none if there is not. An action not named for the plugin, or not in its `takes`, is
+    /// drawn disabled. A download with no text says "Download". The plugin may be asked the
+    /// request more than once for one press, so answering it should change nothing.
+    Download {
+        #[serde(default)]
+        text: String,
+        /// What is said on hover.
+        #[serde(default)]
+        title: Option<String>,
+        #[serde(default)]
+        act: Action,
+    },
 }
 
 /// Leaves a view with only what is the plugin's own: an action is taken off a link, a row, a
-/// control or a paging line, unless its name starts with the plugin's name and a `/`. The core does this to every view of a
+/// control or a paging line, unless its name starts with the plugin's name and a `/`. A
+/// download's action is then one that names nothing. The core does this to every view of a
 /// plugin, so that it cannot send another plugin's messages.
 pub fn own(view: &mut View, plugin: &str) {
     let named = |name: &str| name.strip_prefix(plugin).is_some_and(|rest| rest.starts_with('/'));
@@ -936,6 +953,7 @@ pub fn own(view: &mut View, plugin: &str) {
             }
             Node::Fold(fold) => fold.items.iter_mut().for_each(|item| own(&mut item.head, plugin)),
             Node::Calendar(weeks) => weeks.iter_mut().flat_map(|week| &mut week.spans).for_each(|span| own(&mut span.of, plugin)),
+            Node::Download { act, .. } if !named(&act.name) => *act = Action::default(),
             _ => {}
         }
     }

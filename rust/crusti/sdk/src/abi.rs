@@ -7,7 +7,7 @@
 //!
 //! # Version
 //!
-//! This is ABI `0.0.10` (`VERSION`). A plugin's manifest lists the ABI versions it works with,
+//! This is ABI `0.0.11` (`VERSION`). A plugin's manifest lists the ABI versions it works with,
 //! and the core loads it only if one of them is compatible with its own (`compatible`). Before
 //! `1.0.0` the ABI can change in any release, so only the same version is compatible. From
 //! `1.0.0` a plugin built for an older minor version of the same major version still loads,
@@ -37,8 +37,9 @@
 //!
 //! An answer depends only on the request, its arguments, the data the plugin read to work it
 //! out, and what other plugins answered it. The core keeps an answer and does not ask again
-//! until one of those changes. A reply is at most 16 MiB. A plugin that traps, or whose reply
-//! the core cannot use, is stopped: it is not asked anything more.
+//! until one of those changes. A reply is at most 16 MiB (`REPLY_MOST`). A plugin that traps,
+//! or whose reply the core cannot use, is stopped: it is not asked anything more. A reply to a
+//! download's request that is too long is only refused (`Downloads`).
 //!
 //! # Data
 //!
@@ -80,6 +81,39 @@
 //! if the plugin's manifest lists the name in `takes`. The answer is not used. When another
 //! tab changes what the plugin keeps, the core asks `crusti/changed` in the same way. Only
 //! the core sends a message: no plugin can ask another what is in its `takes`.
+//!
+//! # Downloads
+//!
+//! A plugin's view can have a button that saves a file the plugin builds
+//! (`view::Node::Download`). Its `Action` is named for the plugin, and the plugin's manifest
+//! lists the name in `takes`, or the button is drawn disabled. When the reader presses it, the
+//! core asks the plugin a request of that name, with a `slot::Message`, as for a message, and
+//! uses the answer: a `file::Saved`, which is `{"name": …, "mime": …, "text": …}` (or
+//! `"base64"` in place of `"text"`), or `{"error": …}`. An object with `"error"` is why there
+//! is no file, whatever else it has, and any other answer is not one the core can use. The
+//! plugin builds the file only then. The answer is not kept, and the request is asked again
+//! the next time the button is pressed.
+//!
+//! If the plugin has no answer, the core calls `crusti_read`, fetches what the plugin read,
+//! gives it with `crusti_data`, and asks again, as it does for any request. It asks up to 8
+//! times, and waits at most 30 seconds in all for what the plugin read to be fetched. It stops
+//! sooner once the plugin answers, or once all it read has arrived or could not be fetched and
+//! it still has no answer. So the request should have no side effects: the plugin may be
+//! asked it up to 8 times for one press. Meanwhile the button says the file is being prepared,
+//! and pressing it again does nothing. Leaving the page drops a file that is still being
+//! prepared: nothing is saved, and the plugin is not asked again for it.
+//!
+//! The core then checks the file (`file::answer`): it has `text` or `base64` and not both, its
+//! base64 is padded and canonical, and it is at most 8 MiB. It saves it under a name it makes
+//! one a file can be saved as (`file::name`), without leaving the page, and tells the browser
+//! its type (`file::mime`), or `application/octet-stream` if that is not a type, or is one a
+//! browser runs script in. That only says what the file is: it does not make it safe to open.
+//! If there is no file, the core says why beside the button. A reply to a download's request
+//! that is longer than `REPLY_MOST` is refused as too long, without stopping the plugin; a
+//! too-long reply to any other request still stops it. A `file::Saved` with a file the core
+//! would save is never that long: a file larger than 8 MiB is written as why there is none,
+//! its name and type are written as the core would make and check them, and text whose JSON
+//! would be too long is written as base64.
 //!
 //! # Asking a plugin
 //!
@@ -129,6 +163,9 @@ pub use serde_json::{Value, to_vec};
 /// How many bytes the length before a reply's JSON takes.
 pub const PREFIX: u32 = 4;
 
+/// The most bytes of JSON a reply can have. A longer one is not read.
+pub const REPLY_MOST: u32 = 16 * 1024 * 1024;
+
 /// A reply as it is in the plugin's memory: the length of the JSON, then the JSON.
 pub fn framed(json: &[u8]) -> Box<[u8]> {
     let mut reply = Vec::with_capacity(PREFIX as usize + json.len());
@@ -145,8 +182,32 @@ pub fn framing(prefix: [u8; PREFIX as usize]) -> (u32, Option<u32>) {
     (len, len.checked_add(PREFIX))
 }
 
+/// What the core makes of a reply, from where it is, the length before its JSON (`prefix`),
+/// how many bytes the plugin's memory has, and the most bytes of JSON it reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply {
+    /// Read the `len` bytes of JSON after the prefix, then free the `all` bytes of the reply.
+    Read { len: u32, all: u32 },
+    /// It is in the memory, and has more JSON than the core reads: free the `all` bytes of it,
+    /// unread.
+    TooLong { all: u32 },
+    /// Its length goes past the end of the memory, or past the most a number can say. It is
+    /// not a reply, and nothing is freed, as how long it is is not known.
+    Bad,
+}
+
+/// What the core makes of a reply at `ptr` (`Reply`).
+pub fn reply(ptr: u32, prefix: [u8; PREFIX as usize], memory: u64, most: u32) -> Reply {
+    let len = u32::from_le_bytes(prefix);
+    let Some(all) = len.checked_add(PREFIX) else { return Reply::Bad };
+    if ptr.checked_add(all).is_none_or(|end| u64::from(end) > memory) {
+        return Reply::Bad;
+    }
+    if len > most { Reply::TooLong { all } } else { Reply::Read { len, all } }
+}
+
 /// The version of the ABI this crate has.
-pub const VERSION: &str = "0.0.10";
+pub const VERSION: &str = "0.0.11";
 
 /// What a plugin says of itself when it is loaded.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,6 +225,7 @@ pub struct Manifest {
     /// as `junit/log-mark`.
     pub answers: Vec<String>,
     /// The messages it takes, by name. Each is named for the plugin, or is `crusti/changed`.
+    /// A download's request is listed here too.
     pub takes: Vec<String>,
     /// The kinds of data it reads.
     pub data: Vec<Data>,
@@ -253,7 +315,8 @@ pub struct Plugin {
     pub wants: &'static [&'static str],
     /// The requests it answers, each by name.
     pub answers: &'static [(&'static str, Answer)],
-    /// The messages it takes, each by name. What one returns is not used.
+    /// The messages it takes, each by name. What one returns is not used, but for a
+    /// download's, which returns a `file::Saved`.
     pub takes: &'static [(&'static str, Answer)],
     /// The kinds of data it reads, each with where it is under the site's data: a directory
     /// that ends with a `/`, or one file without its `.json`.
@@ -508,6 +571,29 @@ mod tests {
 
     fn versions(of: &[&str]) -> Vec<String> {
         of.iter().map(|version| version.to_string()).collect()
+    }
+
+    #[test]
+    fn a_reply_is_read_refused_or_not_one_by_its_length() {
+        let prefix = |len: u32| len.to_le_bytes();
+        // In the memory, and short enough: read, then freed with its prefix.
+        assert_eq!(reply(100, prefix(10), 1000, 50), Reply::Read { len: 10, all: 14 });
+        assert_eq!(reply(100, prefix(0), 104, 50), Reply::Read { len: 0, all: 4 });
+        assert_eq!(reply(100, prefix(50), 154, 50), Reply::Read { len: 50, all: 54 });
+        // In the memory, and too long: freed, unread.
+        assert_eq!(reply(100, prefix(51), 1000, 50), Reply::TooLong { all: 55 });
+        assert_eq!(reply(100, prefix(51), 155, 50), Reply::TooLong { all: 55 });
+        // Past the end of the memory, by one byte or by far: not a reply, and not freed.
+        assert_eq!(reply(100, prefix(51), 154, 50), Reply::Bad);
+        assert_eq!(reply(100, prefix(10), 113, 50), Reply::Bad);
+        assert_eq!(reply(100, prefix(0x00ff_ffff), 65536, REPLY_MOST), Reply::Bad);
+        // A length, or an end, past what a number can say.
+        assert_eq!(reply(100, prefix(u32::MAX), u64::MAX, u32::MAX), Reply::Bad);
+        assert_eq!(reply(100, prefix(u32::MAX - 3), u64::MAX, u32::MAX), Reply::Bad);
+        assert_eq!(reply(u32::MAX - 3, prefix(0), u64::MAX, 50), Reply::Bad);
+        assert_eq!(reply(u32::MAX - 4, prefix(0), u64::MAX, 50), Reply::Read { len: 0, all: 4 });
+        // The most there is, in a memory of 4 GiB.
+        assert_eq!(reply(0, prefix(u32::MAX - 4), 1 << 32, REPLY_MOST), Reply::TooLong { all: u32::MAX });
     }
 
     #[test]

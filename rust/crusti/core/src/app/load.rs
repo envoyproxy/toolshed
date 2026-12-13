@@ -12,10 +12,15 @@
 //! A plugin's answers are kept, each with the data it read to work the answer out and what
 //! it asked other plugins. The core fetches that data, gives it to the plugin, and asks
 //! again whatever depended on it when it arrives or changes.
+//!
+//! The file of a download is not kept: the plugin is asked for it each time the reader presses
+//! the button, and again as what it read arrives, until it answers (`prepared`).
 
 use super::{fetch, files, pages, plugin};
 use crate::abi::{self, Manifest};
 use crate::ask;
+use crate::file;
+use crate::saving::{self, Unreplied};
 use crate::model::{Files, Kind, Named, What};
 use crate::route::Claim;
 use crate::slot;
@@ -31,7 +36,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::{JsFuture, future_to_promise};
 
 /// The most a plugin may reply with. Anything longer is taken as a mistake.
-const MOST: u32 = 16 * 1024 * 1024;
+const MOST: u32 = abi::REPLY_MOST;
 
 /// Where the site's labels are under the data (`crusti/labels`): `labels.json`.
 const LABELS_AT: &str = "labels";
@@ -253,16 +258,30 @@ fn read(memory: &WebAssembly::Memory, ptr: u32, len: u32) -> Option<Vec<u8>> {
 /// Takes a reply: reads it, then gives it back to the plugin with `free`, which is given the
 /// pointer and the length of the whole reply.
 fn reply(memory: &WebAssembly::Memory, free: impl Fn(u32, u32), ptr: u32) -> Option<Vec<u8>> {
+    replied(memory, free, ptr).ok()
+}
+
+/// `reply`, saying whether one that could not be had was too long. One whose length goes past
+/// the end of the memory is not given back, as how long it is is not known.
+fn replied(memory: &WebAssembly::Memory, free: impl Fn(u32, u32), ptr: u32) -> Result<Vec<u8>, Unreplied> {
     if ptr == 0 {
-        return None;
+        return Err(Unreplied::Failed);
     }
-    // A reply whose length cannot be read cannot be given back: its size is not known.
-    let (len, all) = abi::framing(read(memory, ptr, abi::PREFIX)?.try_into().ok()?);
-    let bytes = (len <= MOST).then(|| read(memory, ptr.checked_add(abi::PREFIX)?, len)).flatten();
-    if let Some(all) = all {
-        free(ptr, all);
+    let prefix = read(memory, ptr, abi::PREFIX).and_then(|prefix| prefix.try_into().ok()).ok_or(Unreplied::Failed)?;
+    // In bytes, which a `u32` cannot hold for a memory of 4 GiB.
+    let size = Reflect::get(&memory.buffer(), &"byteLength".into()).ok().and_then(|size| size.as_f64()).map_or(0, |size| size as u64);
+    match abi::reply(ptr, prefix, size, MOST) {
+        abi::Reply::Read { len, all } => {
+            let bytes = read(memory, ptr + abi::PREFIX, len);
+            free(ptr, all);
+            bytes.ok_or(Unreplied::Failed)
+        }
+        abi::Reply::TooLong { all } => {
+            free(ptr, all);
+            Err(Unreplied::TooLong)
+        }
+        abi::Reply::Bad => Err(Unreplied::Failed),
     }
-    bytes
 }
 
 /// Says that a plugin was left out, or stopped: in the console, and in the footer.
@@ -327,22 +346,30 @@ impl Loaded {
     }
 
     /// Asks the plugin a request, with the arguments as JSON. `Ok(None)` is the plugin saying
-    /// it has no answer. `Err` is the asking going wrong, which says nothing of its answer.
-    fn asked(&self, name: &str, args: &[u8]) -> Result<Option<Value>, ()> {
-        let name = self.write(name.as_bytes()).ok_or(())?;
+    /// it has no answer. `Err` is the asking going wrong, which says nothing of its answer, or
+    /// the reply being too long to read.
+    fn asked(&self, name: &str, args: &[u8]) -> Result<Option<Value>, Unreplied> {
+        let name = self.write(name.as_bytes()).ok_or(Unreplied::Failed)?;
         let at = self.write(args).and_then(|args| {
             let at = self.call(&self.ask, &[name.0, name.1, args.0, args.1]);
             self.free(args.0, args.1);
             at
         });
         self.free(name.0, name.1);
-        let at = at.and_then(|at| number(&at)).ok_or(())?;
+        let at = at.and_then(|at| number(&at)).ok_or(Unreplied::Failed)?;
         if at == 0 {
             return Ok(None);
         }
-        let answer = reply(&self.memory, |ptr, len| self.free(ptr, len), at).and_then(|answer| serde_json::from_slice(&answer).ok());
+        let replied = replied(&self.memory, |ptr, len| self.free(ptr, len), at);
         // A plugin that trapped as its reply was freed is not believed either.
-        answer.filter(|_| !self.dead.get()).map(Some).ok_or(())
+        if self.dead.get() {
+            return Err(Unreplied::Failed);
+        }
+        let bytes = replied?;
+        let answer = serde_json::from_slice(&bytes).map_err(|_| Unreplied::Failed);
+        // Not held while what was read from it is used.
+        drop(bytes);
+        answer.map(Some)
     }
 
     /// The state of something the plugin reads, as it is now. Whatever is being drawn is
@@ -462,6 +489,41 @@ impl Loaded {
         self.reads();
     }
 
+    /// Asks the plugin a request once, and does not keep the answer. Returns the answer, and
+    /// what was read to work it out, by the plugin and by the plugins it asked. `Err` is why
+    /// there is no answer to use: the plugin stopped, or was in the middle of answering
+    /// something else, or its reply was too long, which does not stop it.
+    fn once(&self, name: &str, args: &[u8]) -> Result<(Option<Value>, Vec<Read>), &'static str> {
+        if self.dead.get() {
+            return Err(saving::STOPPED);
+        }
+        if self.busy.get() {
+            return Err(saving::BUSY);
+        }
+        READING.with_borrow_mut(|reading| reading.push(Vec::new()));
+        // Whether a plugin it asks would not answer does not matter: nothing here is kept.
+        let before = REFUSED.replace(false);
+        self.busy.set(true);
+        let answer = self.asked(name, args);
+        let own = if self.dead.get() { None } else { self.reads() };
+        self.busy.set(false);
+        REFUSED.set(before);
+        let mut read = READING.with_borrow_mut(|reading| reading.pop()).unwrap_or_default();
+        let said = own.is_some();
+        let answer = match saving::once(answer, said) {
+            saving::Once::Asked(answer) => answer,
+            saving::Once::Refused(why) => return Err(why),
+            saving::Once::Stop => {
+                self.stop("it could not be asked for a file, or its reply could not be used");
+                return Err(saving::STOPPED);
+            }
+        };
+        read.extend(own.unwrap_or_default());
+        read.sort();
+        read.dedup();
+        Ok((answer, read))
+    }
+
     /// Answers what the plugin asks other plugins, from inside a request it is answering. It
     /// returns a reply in the plugin's memory, or None if there is no answer.
     fn asks(&self, name: (u32, u32), args: (u32, u32), skip: u32) -> Option<u32> {
@@ -569,6 +631,80 @@ impl Loaded {
         }
         READING.with_borrow_mut(|reading| reading.last_mut().map(|reading| reading.extend(last.read.iter().map(|(read, _)| read.clone()))));
         last.answer.as_deref().cloned()
+    }
+}
+
+/// Waits for a time, in milliseconds.
+async fn wait(ms: i32) {
+    let promise = js_sys::Promise::new(&mut |done, _| {
+        if let Some(window) = web_sys::window() {
+            let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(&done, ms);
+        }
+    });
+    let _ = JsFuture::from(promise).await;
+}
+
+/// The state of something a plugin reads, as it is now.
+fn state_now(read: &Read) -> &'static str {
+    let plugin = RUNNING.with_borrow(|running| running.iter().find(|plugin| plugin.name == read.0).cloned());
+    plugin.map_or("missing", |plugin| plugin.state(&read.1).0)
+}
+
+/// The versions of what was read, as they are known now.
+fn versions(read: &[Read]) -> Vec<u64> {
+    VERSIONS.with_borrow(|versions| read.iter().map(|read| versions.get(read).copied().unwrap_or(0)).collect())
+}
+
+/// The file a plugin builds for a download, or why there is none, as the reader is told. The
+/// plugin is asked the download's request, with a message, as it is sent one. If it has no
+/// answer, what it read is fetched and given to it, and it is asked again, until it answers,
+/// or has none once all it read has arrived or could not be fetched (`saving::next`). The
+/// answer is not kept. Once `wanted` says the download is not, as the page was left, the
+/// plugin is not asked again, and there is no file.
+async fn prepared(plugin: Rc<Loaded>, name: String, args: Value, wanted: plugin::Wanted) -> Result<file::Ready, String> {
+    if !file::taken(plugin.name, &plugin.takes, &name) {
+        return Err(saving::NOT_TAKEN.into());
+    }
+    let message = serde_json::to_vec(&slot::Message { args, now: super::today() }).map_err(|_| saving::NOT_TAKEN.to_string())?;
+    let started = js_sys::Date::now();
+    let mut asked = 0;
+    loop {
+        if !wanted() {
+            return Err(saving::CANCELLED.into());
+        }
+        // What runs after the reader pressed the button is not under a page, and what the
+        // plugin reads is under the app. Nothing here is drawn, so nothing it reads is tracked.
+        let (answer, read) = super::within(|| untrack(|| plugin.once(&name, &message)))?;
+        asked += 1;
+        if let Some(answer) = answer {
+            return file::answer(answer);
+        }
+        // What the plugin had been told of what it read when it was asked. It is told what
+        // changes as it arrives.
+        let was = versions(&read);
+        loop {
+            let states: Vec<&str> = super::within(|| {
+                untrack(|| {
+                    read.iter()
+                        .map(|read| {
+                            version(read);
+                            state_now(read)
+                        })
+                        .collect()
+                })
+            });
+            if plugin.dead.get() {
+                return Err(saving::STOPPED.into());
+            }
+            if !wanted() {
+                return Err(saving::CANCELLED.into());
+            }
+            match saving::next(asked, js_sys::Date::now() - started, &states, versions(&read) != was) {
+                saving::Next::Wait => wait(saving::LOOK).await,
+                saving::Next::Ask => break,
+                saving::Next::Stop(why) => return Err(why.into()),
+            }
+        }
     }
 }
 
@@ -683,10 +819,11 @@ async fn load(url: &str, module: JsValue) -> Result<String, String> {
     if !plain(&manifest.name) || manifest.name.contains('/') || manifest.name == "crusti" {
         return Err(format!("its name, \"{}\", cannot be used", manifest.name));
     }
-    if plugin::has(&manifest.name) {
+    // Nothing is drawn as a plugin loads, so nothing that is read here is tracked.
+    if untrack(|| plugin::has(&manifest.name)) {
         return Err(format!("its name, \"{}\", is taken", manifest.name));
     }
-    if let Some(needs) = manifest.needs.iter().find(|needs| !plugin::has(needs)) {
+    if let Some(needs) = manifest.needs.iter().find(|needs| !untrack(|| plugin::has(needs))) {
         return Err(format!("it needs the plugin {needs}, which is not there"));
     }
     let name = kept_text(&manifest.name);
@@ -788,12 +925,15 @@ async fn load(url: &str, module: JsValue) -> Result<String, String> {
     let column = manifest.column.as_ref().map(|column| (kept_text(&column.title), kept_text(&column.class)));
     let asked = loaded.clone();
     let told = loaded.clone();
+    let preparing = loaded.clone();
     plugin::loaded(plugin::Loaded {
         name,
         answers: manifest.answers,
         column,
+        takes: manifest.takes.clone(),
         ask: Rc::new(move |request, args| asked.ask(request, args)),
         tell: Rc::new(move |message, args| told.message(message, args)),
+        save: Rc::new(move |request, args, wanted| Box::pin(prepared(preparing.clone(), request.to_string(), args.clone(), wanted))),
     });
     RUNNING.with_borrow_mut(|running| running.push(loaded));
     forget_answers();
