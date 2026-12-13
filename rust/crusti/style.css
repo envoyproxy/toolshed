@@ -21,11 +21,12 @@
   --chip: light-dark(#f3f4f5, #22272b);
   --bad: light-dark(#e0716a, #c4524b);
   /* As text, which is darker, or lighter, than as fills, to be read. */
-  --bad-text: light-dark(#b3443c, #f0857d);
+  --bad-text: light-dark(#b3443c, #ec7068);
   --ok-text: light-dark(#2f7d40, #6cc47c);
-  --cancelled-text: light-dark(#8a5d12, #e0ad55);
+  /* The rust of crusti: in progress, or partly done. */
+  --cancelled-text: light-dark(#8a5222, #c97f42);
   --ok: light-dark(#5aa469, #4f9a5e);
-  --cancelled: light-dark(#d9a03f, #c08a2e);
+  --cancelled: light-dark(#a8672e, #a8672e);
   --bad-over: light-dark(#9e2a23, #ff9a92);
   /* Those who are on-call, in turn: eight hues, which are apart for those who see fewer. */
   --hue-1: light-dark(#257de0, #338ced);
@@ -134,10 +135,26 @@ thead th { color: var(--muted); font-weight: 500; font-size: 0.9em; text-align: 
 .failures td:nth-child(-n+3) { white-space: nowrap; }
 
 .more, .filters { display: flex; align-items: center; gap: 0.8em; }
-.filters { margin: 0 0 0.6em; }
-.filters select { font: inherit; padding: 0.15em 0.3em; }
+.filters { flex-wrap: wrap; gap: 0.5em 1em; margin: 0 0 0.6em; }
+.filters select, .filters input[type="text"] {
+  font: inherit; padding: 0.2em 0.4em; border: 1px solid var(--line); border-radius: 5px;
+  background: var(--page); color: var(--text);
+}
+.filters select:focus-visible, .filters input[type="text"]:focus-visible { outline: 2px solid var(--link); outline-offset: 1px; }
+.field { display: inline-flex; align-items: center; gap: 0.4em; }
+.field .label { color: var(--muted); }
+.field.check { cursor: pointer; }
+/* A field with an icon: the icon sits inside the input, at its start, and stays as it is typed in. */
+.field.iconed { position: relative; }
+.field.iconed > .icon { position: absolute; left: 0.55em; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; display: inline-flex; }
+.field.iconed input[type="text"] { padding-left: 1.9em; }
+/* In a dialog, fields stack as a form: the label above, the field full width. */
+.modal-body .filters { flex-direction: column; align-items: stretch; gap: 0.8em; }
+.modal-body .field:not(.check) { flex-direction: column; align-items: stretch; gap: 0.2em; }
 .hidden { visibility: hidden; }
 .tag {
+  display: inline-block;
+  white-space: nowrap;
   margin-left: 0.6em;
   padding: 0 0.5em;
   border: 1px solid var(--line);
@@ -145,6 +162,18 @@ thead th { color: var(--muted); font-weight: 500; font-size: 0.9em; text-align: 
   font-size: 0.85em;
   color: var(--muted);
 }
+/* A tag in its own colour, such as a label's: filled with it, written in dark or light,
+   whichever can be read on it (`--tag-ink`), and outlined in a mix of the two, so that a colour
+   as the page is, as white on the light page or black on the dark, still has an edge. */
+.tag.hued {
+  border-color: color-mix(in srgb, var(--tag) 65%, var(--tag-ink));
+  background: var(--tag);
+  color: var(--tag-ink);
+  font-weight: 600;
+}
+/* A line of tags alone, such as labels, starts at the edge, and its tags wrap whole, a little
+   apart. */
+.tags > .tag { margin: 0.2em 0.4em 0 0; }
 .more button, .filters button {
   font: inherit;
   color: var(--link);
@@ -155,6 +184,25 @@ thead th { color: var(--muted); font-weight: 500; font-size: 0.9em; text-align: 
   cursor: pointer;
 }
 .more button:hover, .filters button:hover { border-color: var(--link); }
+/* The bars of a paged table: first and previous at the left, next and last at the right, and
+   how many rows a page shows between them, quiet. Over the left end, the page can be typed. */
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 1em; margin: 0.35em 0; padding: 0.25em 0.4em; background: var(--stripe); border-radius: 6px; color: var(--muted); font-size: 0.9em; }
+.pager .pager-end { display: flex; align-items: center; gap: 0.1em; flex: 1 1 0; white-space: nowrap; }
+.pager .pager-end.right { justify-content: flex-end; }
+.pager-step { min-width: 1.6em; padding: 0.05em 0.35em; border-radius: 4px; text-align: center; color: var(--link); text-decoration: none; font-size: 1.1em; line-height: 1.4; }
+.pager-step:hover { background: var(--stripe); text-decoration: none; }
+.pager-step.off { color: var(--muted); }
+.pager-jump { white-space: nowrap; }
+.pager input, .pager select { font: inherit; color: var(--text); background: var(--page); border: 1px solid var(--line); border-radius: 4px; padding: 0 0.25em; }
+.pager input { width: 3.2em; text-align: right; }
+.pager input:hover, .pager select:hover { border-color: var(--link); }
+.pager-said { white-space: nowrap; display: flex; align-items: center; gap: 1.5em; }
+/* On a narrow screen, what is between the steps wraps, centred, rather than run past them. */
+@media (max-width: 40em) {
+  .pager { gap: 0.4em; }
+  .pager .pager-end { flex: 0 0 auto; }
+  .pager-said { flex: 1 1 0; min-width: 0; flex-wrap: wrap; justify-content: center; gap: 0.2em 1em; text-align: center; }
+}
 
 .pick { cursor: pointer; }
 .pick:hover th { color: var(--link); }
@@ -204,7 +252,8 @@ svg .bar.over { fill: var(--bad-over); }
 td.dots { white-space: nowrap; line-height: 0; }
 .run { display: inline-block; width: 10px; height: 10px; margin-right: 2px; border-radius: 2px; }
 .run.ok { background: var(--ok); }
-.run.bad { background: var(--bad-over); }
+/* The red of the i of crusti: an error, neither pink nor loud. */
+.run.bad { background: light-dark(#b3443c, #d0473f); }
 .run.cancelled { background: var(--cancelled); }
 .run.pending, .run.other { background: var(--muted); }
 .run.none { background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
@@ -320,9 +369,14 @@ main { margin: 0 auto; }
 .headline { text-align: center; }
 
 th.passed { color: var(--ok-text); }
+/* Headings of what failed, in the red of the squares, a little lighter on the dark
+   page to be read. */
 th.failed { color: var(--bad-text); }
 th.cancelled { color: var(--cancelled-text); }
-th.passed, th.failed, th.cancelled { cursor: help; }
+th.passed a, th.failed a, th.cancelled a { color: inherit; }
+/* A heading that links somewhere: a pointer over the link, not the help mark, and an underline
+   to tell it from a plain heading. */
+th:is(.passed, .failed, .cancelled) a:not(.sort) { cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; text-decoration-color: color-mix(in srgb, currentColor 55%, transparent); }
 .found td:first-child, .found td:nth-child(2) { white-space: nowrap; }
 .commits td.not-green, .found td.not-green { min-width: 16em; }
 .commits td.tests, .found td.tests { min-width: 13em; }
@@ -483,10 +537,26 @@ a.action:hover, a.action:focus-visible { border-color: var(--link); color: var(-
 .action.locked { color: var(--muted); cursor: not-allowed; }
 /* A button that saves a file, drawn as an action is, and why there is no file beside it. */
 button.action { font: inherit; background: none; cursor: pointer; }
+/* A button that opens a dialog: a real button, with room around its icon and text. */
+.action.opens { display: inline-flex; align-items: center; gap: 0.45em; padding: 0.35em 0.85em; background: var(--rate-none); border-color: light-dark(#d0d5d9, #3d444b); border-radius: 6px; font-weight: 500; }
+.action.opens .icon { margin: 0; display: inline-flex; }
 button.action:hover:enabled:not([aria-disabled="true"]), button.action:focus-visible { border-color: var(--link); color: var(--link); }
 button.action:disabled, button.action[aria-disabled="true"] { color: var(--muted); cursor: not-allowed; }
 button.action[aria-busy="true"] { cursor: progress; }
 .download-error { margin-left: 0.5em; color: var(--bad-text); font-size: 0.9em; }
+/* A modal dialog, wide enough for a form or some text. Only its body scrolls, so its heading
+   and close button stay in view. It has no padding, so a click on it is on the backdrop. */
+dialog.modal { width: min(48em, calc(100vw - 2em)); max-height: calc(100vh - 4em); padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--page); color: var(--text); box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3); }
+/* It is as the page is, and takes nothing from what its button is in, such as a cell. */
+dialog.modal { font-size: 14px; font-weight: normal; line-height: 1.45; white-space: normal; text-align: start; }
+dialog.modal::backdrop { background: rgba(0, 0, 0, 0.45); }
+dialog.modal[open] { display: flex; }
+.modal-box { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.modal-head { display: flex; align-items: center; gap: 1em; padding: 0.75em 1em; border-bottom: 1px solid var(--line); }
+.modal-head h2 { flex: 1; margin: 0; font-size: 1.15em; }
+.modal-close { padding: 0 0.4em; border: 1px solid transparent; border-radius: 5px; background: none; color: var(--muted); font: inherit; font-size: 1.4em; line-height: 1.2; cursor: pointer; }
+.modal-close:hover, .modal-close:focus-visible { border-color: var(--link); color: var(--link); }
+.modal-body { overflow: auto; padding: 1em; }
 /* Of what failed, the commit, then what failed of it, which has the rest, as its tests are long:
    each on a line of its own, cut short if it must be, rather than broken at its slashes. */
 .tasks .list.failing .title { width: 40%; }
@@ -568,3 +638,11 @@ footer .updated { margin: 0; color: var(--muted); font-size: 0.9em; }
 @keyframes flash {
   from { background-color: var(--flash); }
 }
+
+/* A heading for what is set aside: not part of the main list. */
+h2.aside { color: var(--cancelled-text); }
+/* A heading's square: how what it heads is going. */
+h2 > .status { display: inline-block; width: 0.6em; height: 0.6em; border-radius: 2px; margin-right: 0.45em; vertical-align: 0.05em; background: var(--muted); }
+h2 > .status.passed { background: var(--ok); }
+h2 > .status.failed { background: light-dark(#b3443c, #d0473f); }
+h2 > .status.cancelled { background: var(--cancelled); }

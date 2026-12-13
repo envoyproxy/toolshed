@@ -6,7 +6,7 @@ use super::fetch;
 use super::flash;
 use super::plugin::{self, Commits};
 use super::render;
-use super::ui::{self, PAGE};
+use super::{pager, ui};
 use crate::model::{self, Commit, Failure, Links, Report, Span, when};
 use crate::route;
 use crate::slot;
@@ -26,8 +26,10 @@ struct CommitFilter {
     sha: RwSignal<Option<String>>,
     status: RwSignal<String>,
     workflow: RwSignal<Option<String>>,
-    shown: RwSignal<usize>,
 }
+
+/// What the commits are paged under: their page is `commits.page` in the URL.
+const PAGED: &str = "commits";
 
 impl CommitFilter {
     fn from_url() -> Self {
@@ -35,7 +37,6 @@ impl CommitFilter {
             sha: RwSignal::new(None),
             status: RwSignal::new(String::new()),
             workflow: RwSignal::new(None),
-            shown: RwSignal::new(PAGE),
         };
         for (name, value) in ui::query() {
             match name.as_str() {
@@ -45,7 +46,7 @@ impl CommitFilter {
                 _ => {}
             }
         }
-        ui::keep_in_url(move || filter.pairs());
+        ui::keep_in_url(PAGED, move || filter.pairs());
         filter
     }
 
@@ -201,17 +202,11 @@ pub fn runs_table(runs: impl Fn() -> Option<Runs> + Send + Sync + 'static, month
         match args.get("set").and_then(|set| set.as_str()) {
             Some("status") => {
                 filter.status.set(chosen);
-                filter.shown.set(PAGE);
             }
             Some("workflow") => {
                 filter.workflow.set(Some(chosen).filter(|workflow| !workflow.is_empty()));
-                filter.shown.set(PAGE);
             }
             Some("all") => filter.sha.set(None),
-            Some("shown") => {
-                // No number is all of them, however many there come to be.
-                filter.shown.set(value.and_then(|value| value.as_u64()).map_or(usize::MAX, |shown| shown as usize));
-            }
             _ => {}
         }
     });
@@ -224,8 +219,8 @@ pub fn runs_table(runs: impl Fn() -> Option<Runs> + Send + Sync + 'static, month
             let statuses = [("", "All commits"), ("bad", "Not green"), ("good", "Green")].map(|(value, label)| (value.to_string(), label.to_string()));
             let named = std::iter::once((String::new(), "Any workflow".to_string())).chain(workflows.iter().map(|name| (name.clone(), name.clone())));
             let mut controls = vec![
-                Control::Choice { label: "How the commits went".into(), options: statuses.into(), chosen: filter.status.get(), act: set("status") },
-                Control::Choice { label: "Workflow".into(), options: named.collect(), chosen: filter.workflow.get().unwrap_or_default(), act: set("workflow") },
+                Control::Choice { label: "How the commits went".into(), options: statuses.into(), chosen: filter.status.get(), act: set("status"), param: None },
+                Control::Choice { label: "Workflow".into(), options: named.collect(), chosen: filter.workflow.get().unwrap_or_default(), act: set("workflow"), param: None },
             ];
             if let Some(sha) = filter.sha.get() {
                 let short: String = sha.chars().take(7).collect();
@@ -236,6 +231,7 @@ pub fn runs_table(runs: impl Fn() -> Option<Runs> + Send + Sync + 'static, month
     };
 
     let matching = Memo::new(move |_| listed.with(|listed| listed.commits.iter().filter(|c| filter.matches(c)).count()));
+    let page = pager::page_of(PAGED, move || filter.pairs());
     // The rows that changed with new data, and how many times that has been worked out. It is
     // worked out over all the commits, whichever are shown, once the plugins say what they
     // show of them.
@@ -267,7 +263,8 @@ pub fn runs_table(runs: impl Fn() -> Option<Runs> + Send + Sync + 'static, month
         // The commits are noted even when none is shown, so that the first shown flashes.
         // Reading the memo works it out. Only tracking it would not.
         changed.with(|_| ());
-        listed.with(|listed| listed.commits.iter().filter(|c| filter.matches(c)).take(filter.shown.get()).map(|commit| commit.sha.clone()).collect::<Vec<_>>())
+        let paging = pager::paging(PAGED, matching.get(), page.get());
+        listed.with(|listed| listed.commits.iter().filter(|c| filter.matches(c)).skip(paging.start()).take(paging.shown()).map(|commit| commit.sha.clone()).collect::<Vec<_>>())
     };
     // Each row is worked out on its own, because each waits on its own listing of the bucket.
     // It is worked out again when the data changes, and drawn again only if its cells did.
@@ -312,8 +309,9 @@ pub fn runs_table(runs: impl Fn() -> Option<Runs> + Send + Sync + 'static, month
         <div hidden=none>
             <p class="note">{note}</p>
             {render::live(controls)}
+            {pager::live_bar(PAGED, page, move || matching.get(), move || listed.with(|listed| listed.commits.len()), false)}
             {listed_rows}
-            {render::live(move || vec![Node::More { shown: filter.shown.get(), of: matching.get(), step: PAGE, act: set("shown") }])}
+            {pager::live_bar(PAGED, page, move || matching.get(), move || listed.with(|listed| listed.commits.len()), true)}
         </div>
     }
     .into_any()

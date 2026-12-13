@@ -314,6 +314,47 @@ async fn get<T: DeserializeOwned>(source: Rc<dyn Source>, what: What) -> Fetched
     }
 }
 
+/// Whether any of the data of a kind (`fetched`, and fetching again what changed) started
+/// being fetched less than `COUNTED_MS` ago and is not here yet, as what a plugin was told may
+/// be waiting on it. Plugins themselves, the site's files and listings of what changed are not
+/// counted.
+pub fn fetching() -> bool {
+    FETCHING.get() > 0
+}
+
+/// How long a fetch of the data of a kind counts as on its way (`fetching`), in milliseconds,
+/// as long as a plugin is waited for (`files::module`). One that takes longer still runs to
+/// the end, and what it fetched is used when it arrives: it only stops being counted.
+const COUNTED_MS: i32 = 30_000;
+
+/// Fetches the data of a kind, counted as on its way (`fetching`) until it arrives, or for
+/// `COUNTED_MS` if it takes longer, whichever is first.
+async fn counted<T: DeserializeOwned>(source: Rc<dyn Source>, what: What) -> Fetched<T> {
+    // Whether it is still counted, so that it stops being counted once, at the timer or as it
+    // arrives.
+    let counting = Rc::new(Cell::new(true));
+    let stop = move |counting: &Cell<bool>| {
+        if counting.replace(false) {
+            FETCHING.set(FETCHING.get().saturating_sub(1));
+        }
+    };
+    FETCHING.set(FETCHING.get() + 1);
+    let late = wasm_bindgen::closure::Closure::once({
+        let counting = counting.clone();
+        move || stop(&counting)
+    });
+    let window = web_sys::window();
+    let timer = window.as_ref().and_then(|window| window.set_timeout_with_callback_and_timeout_and_arguments_0(wasm_bindgen::JsCast::unchecked_ref(late.as_ref()), COUNTED_MS).ok());
+    let done = get::<T>(source, what).await;
+    if let (Some(window), Some(timer)) = (window, timer) {
+        window.clear_timeout_with_handle(timer);
+    }
+    // Dropped here, as the timer is cleared or has run it.
+    drop(late);
+    stop(&counting);
+    done
+}
+
 /// Something of a kind, which is fetched into its store if it is not there already, and which
 /// whoever reads it is told of when it changes.
 pub fn fetched<T: DeserializeOwned + Send + Sync + 'static>(of: Of<T>, key: &str) -> Fetched<T> {
@@ -334,7 +375,7 @@ pub fn fetched<T: DeserializeOwned + Send + Sync + 'static>(of: Of<T>, key: &str
     spawn_local({
         let entry = entry.clone();
         async move {
-            let state = get::<T>(source, what).await;
+            let state = counted::<T>(source, what).await;
             if listed && matches!(state, Fetched::Loaded(_) | Fetched::Missing) {
                 flash::arrived();
             }
@@ -382,7 +423,7 @@ where
         return Reload::Later;
     }
     spawn_local(async move {
-        let state = get::<T>(source, what.clone()).await;
+        let state = counted::<T>(source, what.clone()).await;
         let done = matches!(state, Fetched::Loaded(_) | Fetched::Missing);
         if done {
             flash::arrived();
@@ -804,6 +845,8 @@ thread_local! {
     static LISTED: RefCell<HashMap<String, BTreeSet<What>>> = RefCell::new(HashMap::new());
     /// How many times a page has been left.
     static PAGE: Cell<u64> = const { Cell::new(0) };
+    /// How many fetches are on their way.
+    static FETCHING: Cell<u32> = const { Cell::new(0) };
     /// How many times a page had been left, as each source last started finding what changed.
     static SINCE: RefCell<HashMap<String, u64>> = RefCell::new(HashMap::new());
     /// What each source says there is, as it is now, once it has said all that there is.

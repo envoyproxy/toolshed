@@ -313,7 +313,7 @@ fn workflows_table(rows: impl Fn() -> Vec<(String, Counts)> + Send + Sync + 'sta
         let count = |count: u32, shade, most| Cell::Count { text: count.to_string(), shade: Some(shade), value: f64::from(count), most };
         let (passed, failed, cancelled) = (most(|c| c.success), most(|c| c.failure), most(|c| c.cancelled));
         let chosen = filter.workflow.get();
-        let head = |text: &str, name: &str, title: Option<&str>| Head { text: text.into(), number: !text.is_empty(), name: name.into(), title: title.map(str::to_string), sort: false };
+        let head = |text: &str, name: &str, title: Option<&str>| Head { text: text.into(), number: !text.is_empty(), name: name.into(), title: title.map(str::to_string), ..Head::default() };
         let table = Table {
             head: vec![
                 head("", "", None),
@@ -342,7 +342,7 @@ fn workflows_table(rows: impl Fn() -> Vec<(String, Counts)> + Send + Sync + 'sta
             faded: rows.iter().enumerate().filter(|(_, (_, counts))| counts.failure + counts.cancelled == 0).map(|(at, _)| at).collect(),
             ..Table::default()
         };
-        vec![Node::Section { name: String::new(), of: vec![Node::Heading { text: "Workflows".into(), tone: Tone::Plain }, Node::Table(table)] }]
+        vec![Node::Section { name: String::new(), of: vec![Node::Heading { text: "Workflows".into(), tone: Tone::Plain, state: None, why: None, href: None }, Node::Table(table)] }]
     })
 }
 

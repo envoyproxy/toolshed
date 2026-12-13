@@ -2,7 +2,7 @@
 //! filters them by.
 
 use super::render;
-use super::ui::{self, PAGE};
+use super::{pager, ui};
 use crate::model::{self, Allowed, Failure, FailureRow, Links};
 use crate::route;
 use crate::view::{Action, Cell, Control, Head, Node, Shade, Table, Tone};
@@ -16,9 +16,10 @@ pub struct Filter {
     pub workflow: RwSignal<Option<String>>,
     pub job: RwSignal<Option<String>>,
     pub allowed: RwSignal<Allowed>,
-    /// How many of them are listed.
-    pub shown: RwSignal<usize>,
 }
+
+/// What the failed runs are paged under: their page is `failures.page` in the URL.
+const PAGED: &str = "failures";
 
 impl Filter {
     /// The filter the URL has, as it is when a page is loaded or linked to, which is kept in it.
@@ -27,7 +28,6 @@ impl Filter {
             workflow: RwSignal::new(None),
             job: RwSignal::new(None),
             allowed: RwSignal::new(Allowed::default()),
-            shown: RwSignal::new(PAGE),
         };
         for (name, value) in ui::query() {
             match name.as_str() {
@@ -37,7 +37,7 @@ impl Filter {
                 _ => {}
             }
         }
-        ui::keep_in_url(move || filter.pairs());
+        ui::keep_in_url(PAGED, move || filter.pairs());
         filter
     }
 
@@ -52,7 +52,6 @@ impl Filter {
     pub fn choose(&self, workflow: Option<String>, job: Option<String>) {
         self.workflow.set(workflow);
         self.job.set(job);
-        self.shown.set(PAGE);
     }
 
     /// Chooses a workflow or job of those which failed their runs, which are not listed with only
@@ -120,7 +119,7 @@ pub fn most_failed_jobs(failures: impl Fn() -> Vec<Failure> + Send + Sync + 'sta
             pick_title: Some("List the runs in which this job failed".into()),
             ..Table::default()
         };
-        vec![Node::Section { name: String::new(), of: vec![Node::Heading { text: "Failed jobs".into(), tone: Tone::Failed }, Node::Table(table)] }]
+        vec![Node::Section { name: String::new(), of: vec![Node::Heading { text: "Failed jobs".into(), tone: Tone::Failed, state: None, why: None, href: None }, Node::Table(table)] }]
     })
 }
 
@@ -147,7 +146,6 @@ pub fn failure_table(failed: impl Fn() -> Option<(Links, Vec<Failure>, Vec<Failu
             Some("job") => filter.choose(filter.workflow.get_untracked(), chosen),
             Some("allowed") => {
                 filter.allowed.set(Allowed::from_value(chosen.as_deref().unwrap_or_default()));
-                filter.shown.set(PAGE);
                 // A job which is not of those listed now is no longer chosen.
                 if filter.job.get_untracked().is_some_and(|job| !job_choices().contains(&job)) {
                     filter.job.set(None);
@@ -156,10 +154,6 @@ pub fn failure_table(failed: impl Fn() -> Option<(Links, Vec<Failure>, Vec<Failu
             Some("clear") => {
                 filter.allowed.set(Allowed::default());
                 filter.choose(None, None);
-            }
-            Some("shown") => {
-                // No number is all of them, however many there come to be.
-                filter.shown.set(value.and_then(|value| value.as_u64()).map_or(usize::MAX, |shown| shown as usize));
             }
             _ => {}
         }
@@ -172,13 +166,14 @@ pub fn failure_table(failed: impl Fn() -> Option<(Links, Vec<Failure>, Vec<Failu
         let allowed = filter.allowed.get();
         let chosen = filter.workflow.get().is_some() || filter.job.get().is_some() || allowed != Allowed::default();
         let controls = vec![
-            Control::Choice { label: "Workflow".into(), options: listing("All workflows", &workflows), chosen: filter.workflow.get().unwrap_or_default(), act: set("workflow") },
-            Control::Choice { label: "Job".into(), options: listing("All jobs", &job_choices()), chosen: filter.job.get().unwrap_or_default(), act: set("job") },
+            Control::Choice { label: "Workflow".into(), options: listing("All workflows", &workflows), chosen: filter.workflow.get().unwrap_or_default(), act: set("workflow"), param: None },
+            Control::Choice { label: "Job".into(), options: listing("All jobs", &job_choices()), chosen: filter.job.get().unwrap_or_default(), act: set("job"), param: None },
             Control::Choice {
                 label: "Jobs which are allowed to fail".into(),
                 options: Allowed::ALL.map(|allowed| (allowed.value().to_string(), allowed.label().to_string())).into(),
                 chosen: allowed.value().to_string(),
                 act: set("allowed"),
+                param: None,
             },
             Control::Button { text: "Clear".into(), title: String::new(), act: set("clear"), chosen: false, hidden: !chosen },
         ];
@@ -186,11 +181,13 @@ pub fn failure_table(failed: impl Fn() -> Option<(Links, Vec<Failure>, Vec<Failu
     };
 
     let matching = Memo::new(move |_| rows().iter().filter(|row| filter.matches(row)).count());
+    let page = pager::page_of(PAGED, move || filter.pairs());
     let listed = move || {
         let Some(links) = failed.with(|failed| failed.as_ref().map(|(links, _)| links.clone())) else { return Vec::new() };
         let rows = rows();
         let allowed = filter.allowed.get();
-        let shown: Vec<&FailureRow> = rows.iter().filter(|row| filter.matches(row)).take(filter.shown.get()).collect();
+        let paging = pager::paging(PAGED, matching.get(), page.get());
+        let shown: Vec<&FailureRow> = rows.iter().filter(|row| filter.matches(row)).skip(paging.start()).take(paging.shown()).collect();
         let body = shown
             .iter()
             .map(|row| {
@@ -198,7 +195,7 @@ pub fn failure_table(failed: impl Fn() -> Option<(Links, Vec<Failure>, Vec<Failu
                 for (at, (job, is_allowed)) in allowed.jobs(row).into_iter().enumerate() {
                     jobs.push(Node::Text(format!("{}{job}", if at > 0 { ", " } else { "" })));
                     if is_allowed {
-                        jobs.push(Node::Tag { text: "allowed to fail".into(), title: String::new() });
+                        jobs.push(Node::Tag { text: "allowed to fail".into(), title: String::new(), color: None });
                     }
                 }
                 vec![
@@ -214,7 +211,9 @@ pub fn failure_table(failed: impl Fn() -> Option<(Links, Vec<Failure>, Vec<Failu
         let head = ["Committed (UTC)", "Commit", "Workflow", "Failed jobs", ""].into_iter().map(|text| Head { text: text.into(), name: if text == "Failed jobs" { "jobs".into() } else { String::new() }, ..Head::default() }).collect();
         vec![Node::Table(Table { head, rows: body, name: "failures".into(), faded, ..Table::default() })]
     };
-    let more = move || vec![Node::More { shown: filter.shown.get(), of: matching.get(), step: PAGE, act: set("shown") }];
+    // The bars, above and below the runs, as they can be filtered.
+    let total = move || rows().len();
+    let bar = move |bottom: bool| pager::live_bar(PAGED, page, move || matching.get(), total, bottom);
     // Each part is its own view, so that a change draws again only the part that reads it.
-    view! { {render::live(controls)} {render::live(listed)} {render::live(more)} }.into_any()
+    view! { {render::live(controls)} {bar(false)} {render::live(listed)} {bar(true)} }.into_any()
 }

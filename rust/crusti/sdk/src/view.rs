@@ -14,6 +14,9 @@
 //! again. A button to save a file (`Node::Download`) carries an `Action` too, and the plugin
 //! answers it with the file (`file`).
 //!
+//! A dialog (`Node::Dialog`) keeps no state of its own. The plugin says whether it is open
+//! from the page's query, and its button and its close each go to a page.
+//!
 //! Links are only made to `https://`, to somewhere on the site (`safe_href`), or to the site's
 //! own data, wherever its configuration says that is. Numbers
 //! must be finite: JSON has no NaN or infinity, and writes them as `null`. A number that must
@@ -86,6 +89,8 @@ pub enum Tone {
     Problem,
     /// There is nothing to show, which is said in the middle of the page.
     Nothing,
+    /// What follows is set aside: kept in view, but not part of the main list.
+    Aside,
 }
 
 /// How something is going, which is coloured and also said in words.
@@ -97,6 +102,18 @@ pub enum State {
     /// Nothing to act on yet. It is drawn as secondary text.
     #[default]
     Quiet,
+}
+
+impl State {
+    /// What the state is said as, where nothing more is said of it, as to a screen reader.
+    pub fn words(self) -> &'static str {
+        match self {
+            State::Good => "Good",
+            State::Warn => "Needs a look",
+            State::Bad => "Bad",
+            State::Quiet => "Quiet",
+        }
+    }
 }
 
 /// A message to a plugin. The core sends it when the reader does what carries it: follows a
@@ -212,9 +229,27 @@ pub enum Went {
 /// to the action's arguments, as `value`, if the arguments are an object or null. A control
 /// with no action is drawn disabled.
 ///
+/// A control with a `param` keeps its value in the page's address instead: changing it goes to
+/// the page with that query name set to the new value, or taken out when the value is empty,
+/// and every paged table on the page back to its first page. The plugin reads the value back
+/// from the page's query, as it reads a filter link's. A `param` must not be empty, and has no
+/// `.`, which names what a table keeps, and no control characters (`sift::named`). A control
+/// with any other `param` is drawn disabled, whatever its action.
+///
 /// A control shows what the view says is chosen. A plugin that takes a control's message
 /// writes the choice to what it keeps, which has the core ask for its views again, and gives
-/// the choice back in the view. Until it does, the control stays as it was.
+/// the choice back in the view. The control shows what the reader chose until a view says
+/// something else for it, and then what that says. If none does, as when the plugin did not
+/// take the choice, the control shows what the view says once two seconds have passed, no
+/// fetch of the data plugins and pages read is on its way (a fetch counts for its first 30
+/// seconds; one that takes longer still finishes and is used), and the reader is not on the
+/// control.
+///
+/// A control in a row at the top level of a view stays the same one, with what the reader has
+/// typed in it, as the views are drawn again. It is known by its kind, and its `param` or label,
+/// or for a button its place in the row. One with an action that is about
+/// one item says which in the action's arguments, so that what was chosen for one item is not
+/// shown for another (the README says when it is).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Control {
     /// A list to choose one from. `options` are each a value and its label. Choosing one
@@ -230,6 +265,52 @@ pub enum Control {
         chosen: String,
         #[serde(default)]
         act: Option<Action>,
+        /// The query name that keeps the choice, in place of `act`.
+        #[serde(default)]
+        param: Option<String>,
+    },
+    /// A text field. Changing it (on Enter, or when the focus leaves it) sends the action with
+    /// the text as `value`, or with a `param` goes to the page with the text.
+    Text {
+        /// What the field is for, shown beside it.
+        #[serde(default)]
+        label: String,
+        #[serde(default)]
+        value: String,
+        /// Shown in the field while it is empty.
+        #[serde(default)]
+        placeholder: String,
+        #[serde(default)]
+        act: Option<Action>,
+        /// The query name that keeps the text, in place of `act`.
+        #[serde(default)]
+        param: Option<String>,
+        /// Drawn at the start of the field, in place of the label, which is then only read
+        /// out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<Icon>,
+    },
+    /// A checkbox. Ticking or clearing it sends the action with `value` true or false.
+    ///
+    /// With a `param`, the box shows what the page's query says (`checked_by`), and `checked`
+    /// is not used: `1` is ticked, `0` is clear, and no value, or another, is `default`.
+    /// Changing it writes `1` or `0`, or takes the name out when the box is then as `default`
+    /// says (`check_value`), so a box that is ticked unless the reader clears it has
+    /// `default: true`.
+    Check {
+        /// What the box is for, shown beside it.
+        #[serde(default)]
+        label: String,
+        #[serde(default)]
+        checked: bool,
+        #[serde(default)]
+        act: Option<Action>,
+        /// The query name that keeps whether it is ticked, in place of `act`.
+        #[serde(default)]
+        param: Option<String>,
+        /// Whether the box is ticked when the query does not say, with a `param`.
+        #[serde(default)]
+        default: bool,
     },
     /// A button. Pressing it sends the action as it is.
     Button {
@@ -246,6 +327,26 @@ pub enum Control {
         #[serde(default)]
         hidden: bool,
     },
+}
+
+/// Whether a `Check` with a `param` is ticked, as the query's value for it says: `1` is ticked,
+/// `0` is clear, and none, or another value, is its `default`.
+pub fn checked_by(said: Option<&str>, default: bool) -> bool {
+    match said {
+        Some("1") => true,
+        Some("0") => false,
+        _ => default,
+    }
+}
+
+/// What a `Check` with a `param` writes in the query when it is ticked or cleared: nothing,
+/// which takes the name out, when that is its `default`, else `1` or `0`.
+pub fn check_value(ticked: bool, default: bool) -> &'static str {
+    match (ticked == default, ticked) {
+        (true, _) => "",
+        (false, true) => "1",
+        (false, false) => "0",
+    }
 }
 
 /// A small square for one of a row of things, such as a workflow's latest run on a commit.
@@ -356,10 +457,20 @@ pub struct Head {
     pub name: String,
     /// What is said on hover.
     pub title: Option<String>,
+    /// An icon drawn in place of the text, which is kept for screen readers and shown on hover
+    /// when there is no `title`. A core that does not support icons draws the text.
+    pub icon: Option<Icon>,
+    /// Where the heading links to, if anywhere. A core that does not support links draws the
+    /// heading as plain text. A heading with a link keeps it in a table with `sift`, and the
+    /// table is not sorted by its column, whatever `sort` says.
+    pub href: Option<String>,
+    /// The overall state of the column, used to colour the heading. `Quiet` is drawn plain.
+    pub state: Option<State>,
     /// Whether the reader can sort the table by this column, in a table with `sift`. The
     /// column needs a `name`, which the query of the URL calls it by, with no `.` in it and not
-    /// starting with `-`. It is first sorted the way the table's `order` is, if that is by it,
-    /// and otherwise down if it holds numbers and up if not.
+    /// starting with `-`, and no `href`: a heading that links somewhere is not sorted by. It is
+    /// first sorted the way the table's `order` is, if that is by it, and otherwise down if it
+    /// holds numbers and up if not.
     pub sort: bool,
 }
 
@@ -427,10 +538,18 @@ pub struct Table {
     pub rows: Vec<Vec<Cell>>,
     /// The row to pick out, such as the one for now.
     pub current: Option<usize>,
-    /// With a key, only the first rows are shown, with buttons to show more. The core
-    /// remembers how many are shown while the page is. A key starts with the plugin's name and
-    /// a `/`.
+    /// With a key, the rows are shown a page at a time, with bars to go between the pages and
+    /// choose how many rows a page has. The page is in the query of the URL, under the key
+    /// (`sift::page_href`), and how many rows a page has is kept in the browser, by the key. A
+    /// key starts with the plugin's name and a `/`, and has no `.` in it: a table whose key
+    /// has one is drawn whole, as though it had none. Sorting, filtering or searching a table
+    /// with `sift` goes back to its first page.
     pub paged: Option<String>,
+    /// How many rows a page of a paged table has until the reader chooses: one of 10, 20, 50
+    /// or 100. Without it, or with another number, 20.
+    pub per_page: Option<usize>,
+    /// Where a paged table has its bars (`Bars`).
+    pub bars: Bars,
     /// Names the table for the site's stylesheet, as classes. Words of lowercase letters,
     /// digits and `-`, with spaces between.
     pub name: String,
@@ -468,6 +587,20 @@ pub struct Table {
     /// How the rows are sorted when the URL says nothing: a column's name, or `-` and its name
     /// for the other way. Without it they are in the order they are given.
     pub order: Option<String>,
+}
+
+/// Where a paged table has its bars. A bar is drawn only while there is more than one page,
+/// or more rows than the smallest page has (`sift::PAGE_SIZES`), so a smaller page can be
+/// chosen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Bars {
+    /// Below the rows, and above them too in a table with `sift`, whether it can be sorted,
+    /// filtered or searched.
+    #[default]
+    Auto,
+    Bottom,
+    Both,
 }
 
 /// What a sortable value is. Sorted up, numbers are before text, and text is compared without
@@ -750,6 +883,11 @@ pub enum Node {
         text: String,
         #[serde(default)]
         title: String,
+        /// Its colour, as six hex digits such as `2da44e`, as a label's is. The tag is filled
+        /// with it, written in dark or light text, whichever can be read on it
+        /// (`labels::ink`), and outlined in a mix of the two. Any other value is not used.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        color: Option<String>,
     },
     /// Output or an error message, shown as preformatted text.
     Message(String),
@@ -872,6 +1010,16 @@ pub enum Node {
         text: String,
         #[serde(default)]
         tone: Tone,
+        /// How what the heading heads is going, drawn as a square before it, with `why` said on
+        /// hover and to a screen reader, or without a `why`, what the state is (`State::words`).
+        /// A core that does not support it draws the heading alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<State>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
+        /// Where the heading links to. A core that does not support it draws plain text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        href: Option<String>,
     },
     /// A paragraph of secondary text.
     Note {
@@ -942,6 +1090,44 @@ pub enum Node {
         #[serde(default)]
         act: Action,
     },
+    /// A button that opens a modal dialog. The dialog is open when `open` is true: the plugin
+    /// decides that from the page's query, so the dialog's state is in the URL like a filter's.
+    /// The button links to `href` (the page with the dialog open). Closing the dialog (its close
+    /// button, Escape, or a click on the backdrop that also started on it) goes to `close` (the
+    /// page without it). As the plugin is given only the page's own query, the core adds what
+    /// the page's tables keep in it to both links, unless they say it (`sift::with_tables`).
+    /// Opening a dialog, what is changed in it on the same path, and closing it all stay in one
+    /// history entry, as the README says. The focus then goes back to the button.
+    ///
+    /// `href` and `close` are places on the site, as `#/…`, and the core follows nothing else: a
+    /// button with no such link is drawn disabled, and a dialog with no such `close` only
+    /// closes. A dialog and its button are known by their `text` and `title`, so two that say
+    /// the same are taken for one: a page has one of each. Either can change while it is open. A
+    /// button with no text says the title, or "Open". The dialog stays open as the plugin's views
+    /// are drawn again, with what it shows changed. It is drawn above the page, so it takes no
+    /// room in the line its button is in.
+    Dialog {
+        /// What the button says.
+        #[serde(default)]
+        text: String,
+        /// The dialog's heading.
+        #[serde(default)]
+        title: String,
+        /// Where the button goes.
+        #[serde(default)]
+        href: Option<String>,
+        #[serde(default)]
+        open: bool,
+        /// Where closing the dialog goes.
+        #[serde(default)]
+        close: Option<String>,
+        /// What the dialog shows. It can have any nodes.
+        #[serde(default)]
+        body: View,
+        /// Drawn on the button, before its text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        icon: Option<Icon>,
+    },
 }
 
 impl Node {
@@ -963,7 +1149,10 @@ impl Node {
             | Node::Rate { .. }
             | Node::Dots(_)
             | Node::Status(_)
-            | Node::Download { .. } => true,
+            | Node::Download { .. }
+            // A dialog's button is in the line, and the dialog it opens is drawn above the page,
+            // taking no room in it.
+            | Node::Dialog { .. } => true,
             Node::Bold(of) | Node::Fit(of) | Node::Badge(of) | Node::Group(of) => of.iter().all(Node::is_inline),
             Node::Message(_)
             | Node::Days(_)
@@ -993,8 +1182,9 @@ impl Node {
 
 /// Leaves a view with only what is the plugin's own: an action is taken off a link, a row, a
 /// control or a paging line, unless its name starts with the plugin's name and a `/`. A
-/// download's action is then one that names nothing. The core does this to every view of a
-/// plugin, so that it cannot send another plugin's messages.
+/// download's action is then one that names nothing. The same is done to what a dialog
+/// shows. The core does this to every view of a plugin, so that it cannot send another
+/// plugin's messages.
 pub fn own(view: &mut View, plugin: &str) {
     let named = |name: &str| name.strip_prefix(plugin).is_some_and(|rest| rest.starts_with('/'));
     for node in view {
@@ -1014,13 +1204,14 @@ pub fn own(view: &mut View, plugin: &str) {
             Node::More { act, .. } => *act = act.take().filter(|act| named(&act.name)),
             Node::Filters { controls, .. } => {
                 for control in controls {
-                    let (Control::Choice { act, .. } | Control::Button { act, .. }) = control;
+                    let (Control::Choice { act, .. } | Control::Text { act, .. } | Control::Check { act, .. } | Control::Button { act, .. }) = control;
                     *act = act.take().filter(|act| named(&act.name));
                 }
             }
             Node::Fold(fold) => fold.items.iter_mut().for_each(|item| own(&mut item.head, plugin)),
             Node::Calendar(weeks) => weeks.iter_mut().flat_map(|week| &mut week.spans).for_each(|span| own(&mut span.of, plugin)),
             Node::Download { act, .. } if !named(&act.name) => *act = Action::default(),
+            Node::Dialog { body, .. } => own(body, plugin),
             _ => {}
         }
     }
@@ -1078,18 +1269,24 @@ mod tests {
     #[test]
     fn controls_keep_only_the_actions_of_their_plugin() {
         let act = |name: &str| Some(Action { name: name.into(), args: serde_json::Value::Null });
-        let choice = |name: &str| Control::Choice { label: "Job".into(), options: vec![("a".into(), "A".into())], chosen: "a".into(), act: act(name) };
+        let choice = |name: &str| Control::Choice { label: "Job".into(), options: vec![("a".into(), "A".into())], chosen: "a".into(), act: act(name), param: None };
         let button = |name: &str| Control::Button { text: "Clear".into(), title: String::new(), act: act(name), chosen: false, hidden: true };
         let more = |name: &str| Node::More { shown: 25, of: 60, step: 25, act: act(name) };
-        let mut view = vec![Node::Filters { controls: vec![choice("junit/set"), choice("crusti/commits"), button("oncall/set"), button("junit/clear")], query: "?job=a".into() }, more("junit/more"), more("crusti/failures")];
+        let text = |name: &str| Control::Text { label: "Find".into(), value: "a".into(), placeholder: String::new(), act: act(name), param: None, icon: None };
+        let check = |name: &str| Control::Check { label: "Flaky".into(), checked: true, act: act(name), param: None, default: false };
+        let controls = vec![choice("junit/set"), choice("crusti/commits"), button("oncall/set"), button("junit/clear"), text("junit/find"), text("oncall/find"), check("junit/flaky"), check("junitx/flaky")];
+        let mut view = vec![Node::Filters { controls, query: "?job=a".into() }, more("junit/more"), more("crusti/failures")];
         let whole = view.clone();
         let json = serde_json::to_string(&view).unwrap();
         assert_eq!(serde_json::from_str::<View>(&json).unwrap(), view);
         own(&mut view, "junit");
         let Node::Filters { controls, .. } = &view[0] else { panic!() };
-        let acts: Vec<bool> = controls.iter().map(|control| matches!(control, Control::Choice { act: Some(_), .. } | Control::Button { act: Some(_), .. })).collect();
+        let acts: Vec<bool> = controls
+            .iter()
+            .map(|control| matches!(control, Control::Choice { act: Some(_), .. } | Control::Button { act: Some(_), .. } | Control::Text { act: Some(_), .. } | Control::Check { act: Some(_), .. }))
+            .collect();
         // The controls stay, without what they would send.
-        assert_eq!(acts, [true, false, false, true]);
+        assert_eq!(acts, [true, false, false, true, true, false, true, false]);
         assert_eq!(view[1], whole[1]);
         assert_eq!(view[2], Node::More { shown: 25, of: 60, step: 25, act: None });
     }
@@ -1146,6 +1343,62 @@ mod tests {
     }
 
     #[test]
+    fn a_check_with_a_param_shows_and_writes_against_its_default() {
+        // Clear unless the query says: ticking it writes 1, and clearing it takes it out.
+        assert!(!checked_by(None, false) && checked_by(Some("1"), false) && !checked_by(Some("0"), false) && !checked_by(Some("yes"), false));
+        assert_eq!((check_value(true, false), check_value(false, false)), ("1", ""));
+        // Ticked unless the query says: clearing it writes 0, and ticking it again takes it out.
+        assert!(checked_by(None, true) && !checked_by(Some("0"), true) && checked_by(Some("1"), true) && checked_by(Some(""), true));
+        assert_eq!((check_value(false, true), check_value(true, true)), ("0", ""));
+        // The default is false when it is not written.
+        let control: Control = serde_json::from_str(r#"{"Check": {"label": "Ripe", "param": "ripe"}}"#).unwrap();
+        assert_eq!(control, Control::Check { label: "Ripe".into(), checked: false, act: None, param: Some("ripe".into()), default: false });
+        let control = Control::Check { label: "Ripe".into(), checked: false, act: None, param: Some("ripe".into()), default: true };
+        assert_eq!(serde_json::from_str::<Control>(&serde_json::to_string(&control).unwrap()).unwrap(), control);
+    }
+
+    #[test]
+    fn controls_and_heads_survive_being_serialized_and_have_defaults() {
+        let icon = Icon { view_box: "0 0 16 16".into(), width: 14, height: 14, paths: vec!["M0 0h16v16H0Z".into()] };
+        let controls = vec![
+            Control::Text { label: "Find".into(), value: "fig".into(), placeholder: "Name".into(), act: None, param: Some("find".into()), icon: Some(icon.clone()) },
+            Control::Choice { label: "Size".into(), options: vec![("s".into(), "Small".into())], chosen: "s".into(), act: None, param: Some("size".into()) },
+        ];
+        assert_eq!(serde_json::from_str::<Vec<Control>>(&serde_json::to_string(&controls).unwrap()).unwrap(), controls);
+        let control: Control = serde_json::from_str(r#"{"Text": {}}"#).unwrap();
+        assert_eq!(control, Control::Text { label: String::new(), value: String::new(), placeholder: String::new(), act: None, param: None, icon: None });
+        let head = Head { text: "Failed".into(), icon: Some(icon), href: Some("#/failed".into()), state: Some(State::Bad), ..Head::default() };
+        assert_eq!(serde_json::from_str::<Head>(&serde_json::to_string(&head).unwrap()).unwrap(), head);
+        let head: Head = serde_json::from_str(r#"{"text": "A"}"#).unwrap();
+        assert_eq!((head.icon, head.href, head.state, head.sort), (None, None, None, false));
+    }
+
+    #[test]
+    fn a_paged_table_says_where_its_bars_are() {
+        let table: Table = serde_json::from_str(r#"{"paged": "fruit/list"}"#).unwrap();
+        assert_eq!((table.bars, table.per_page), (Bars::Auto, None));
+        for (bars, json) in [(Bars::Auto, "\"auto\""), (Bars::Bottom, "\"bottom\""), (Bars::Both, "\"both\"")] {
+            assert_eq!(serde_json::to_string(&bars).unwrap(), json);
+            assert_eq!(serde_json::from_str::<Bars>(json).unwrap(), bars);
+        }
+        let table = Table { paged: Some("fruit/list".into()), per_page: Some(50), bars: Bars::Both, ..Table::default() };
+        assert_eq!(serde_json::from_str::<Table>(&serde_json::to_string(&table).unwrap()).unwrap(), table);
+        assert!(serde_json::from_str::<Bars>("\"top\"").is_err());
+    }
+
+    #[test]
+    fn a_tag_and_a_heading_say_more_only_when_they_have_it() {
+        let view: View = serde_json::from_str(r##"[{"Tag": {"text": "a"}}, {"Tag": {"text": "b", "color": "2da44e"}}, {"Heading": {"text": "c", "tone": "Aside", "state": "Bad", "why": "Two failed", "href": "#/c"}}]"##).unwrap();
+        assert_eq!(view[0], Node::Tag { text: "a".into(), title: String::new(), color: None });
+        assert_eq!(view[1], Node::Tag { text: "b".into(), title: String::new(), color: Some("2da44e".into()) });
+        assert_eq!(view[2], Node::Heading { text: "c".into(), tone: Tone::Aside, state: Some(State::Bad), why: Some("Two failed".into()), href: Some("#/c".into()) });
+        // What is not there is not written.
+        assert_eq!(serde_json::to_string(&view[0]).unwrap(), r#"{"Tag":{"text":"a","title":""}}"#);
+        assert_eq!(serde_json::from_str::<View>(&serde_json::to_string(&view).unwrap()).unwrap(), view);
+        assert_eq!([State::Good, State::Warn, State::Bad, State::Quiet].map(State::words), ["Good", "Needs a look", "Bad", "Quiet"]);
+    }
+
+    #[test]
     fn what_is_drawn_in_the_line_and_what_as_a_block() {
         let text = || Node::Text("a".into());
         let table = || Node::Table(Table::default());
@@ -1159,6 +1412,8 @@ mod tests {
             Node::Bold(vec![text(), Node::Link(Link::default())]),
             Node::Group(vec![Node::Fit(vec![text()]), Node::Badge(vec![text()])]),
             Node::Bold(Vec::new()),
+            Node::Dialog { text: "Edit".into(), title: String::new(), href: None, open: true, close: None, body: vec![table()], icon: None },
+            Node::Bold(vec![text(), Node::Dialog { text: String::new(), title: String::new(), href: None, open: false, close: None, body: Vec::new(), icon: None }]),
         ] {
             assert!(inline.is_inline(), "{inline:?}");
         }
@@ -1179,6 +1434,43 @@ mod tests {
         ] {
             assert!(!block.is_inline(), "{block:?}");
         }
+    }
+
+    #[test]
+    fn a_dialog_keeps_only_the_actions_of_its_plugin() {
+        let act = |name: &str| Action { name: name.into(), args: serde_json::Value::Null };
+        let link = |name: &str| Node::Link(Link { text: "a".into(), act: Some(act(name)), ..Link::default() });
+        let download = |name: &str| Node::Download { text: "Save".into(), title: None, act: act(name) };
+        let dialog = |body: View| Node::Dialog { text: "Edit".into(), title: "Edit".into(), href: None, open: true, close: None, body, icon: None };
+        let mut view = vec![dialog(vec![link("junit/look"), link("oncall/look"), download("junit/save"), download("oncall/save"), dialog(vec![link("oncall/look")])])];
+        own(&mut view, "junit");
+        let Node::Dialog { body, .. } = &view[0] else { panic!() };
+        assert_eq!(body[0], link("junit/look"));
+        // What it shows stays, without what it would send.
+        assert_eq!(body[1], Node::Link(Link { text: "a".into(), ..Link::default() }));
+        assert_eq!(body[2], download("junit/save"));
+        assert_eq!(body[3], Node::Download { text: "Save".into(), title: None, act: Action::default() });
+        // A dialog in a dialog too.
+        assert_eq!(body[4], dialog(vec![Node::Link(Link { text: "a".into(), ..Link::default() })]));
+    }
+
+    #[test]
+    fn a_dialog_survives_being_serialized_and_has_defaults() {
+        let view: View = vec![Node::Dialog {
+            text: "Add a note".into(),
+            title: "A note".into(),
+            href: Some("#/notes?note=new".into()),
+            open: true,
+            close: Some("#/notes".into()),
+            body: vec![Node::note("Say what changed."), Node::Download { text: String::new(), title: None, act: Action { name: "notes/save".into(), args: serde_json::json!({"id": 1}) } }],
+            icon: Some(Icon { view_box: "0 0 16 16".into(), width: 14, height: 14, paths: vec!["M0 0h16v16H0Z".into()] }),
+        }];
+        let json = serde_json::to_string(&view).unwrap();
+        assert_eq!(serde_json::from_str::<View>(&json).unwrap(), view);
+        // A field that is missing is its default.
+        let view: View = serde_json::from_str(r#"[{"Dialog": {}}, {"Dialog": {"text": "Open", "open": true}}]"#).unwrap();
+        assert_eq!(view[0], Node::Dialog { text: String::new(), title: String::new(), href: None, open: false, close: None, body: Vec::new(), icon: None });
+        assert_eq!(view[1], Node::Dialog { text: "Open".into(), title: String::new(), href: None, open: true, close: None, body: Vec::new(), icon: None });
     }
 
     #[test]
@@ -1246,7 +1538,7 @@ mod tests {
         let view: View = serde_json::from_str(r#"[{"Heading": {"text": "a"}}, {"Bars": {"points": [{"value": 1.0}]}},
             {"Table": {"rows": [[{"Count": {"text": "3"}}]]}}, {"Link": {"icon": {"paths": ["M0 0"]}}}]"#)
         .unwrap();
-        assert_eq!(view[0], Node::Heading { text: "a".into(), tone: Tone::Plain });
+        assert_eq!(view[0], Node::Heading { text: "a".into(), tone: Tone::Plain, state: None, why: None, href: None });
         let view: View = serde_json::from_str(r#"[{"Mark": {"why": "failed"}}, {"Said": {"text": "Failing"}}]"#).unwrap();
         assert_eq!(view[0], Node::Mark { state: State::Quiet, why: "failed".into() });
         assert_eq!(view[1], Node::Said { text: "Failing".into(), title: None, state: State::Quiet });
@@ -1277,7 +1569,7 @@ mod tests {
     #[test]
     fn a_view_survives_being_serialized() {
         let view: View = vec![
-            Node::Heading { text: "Failed tests".into(), tone: Tone::Failed },
+            Node::Heading { text: "Failed tests".into(), tone: Tone::Failed, state: None, why: None, href: None },
             Node::Table(Table {
                 look: TableLook::Trends,
                 head: vec![Head::text(""), Head::number("Failed")],

@@ -226,7 +226,7 @@ pub fn task_lists(of: Lists) -> Node {
         return Node::Fetching("tasks".into());
     };
     page.push(Node::Tabs(of.lists.iter().map(|each| chip(each, each.key == list.key)).collect()));
-    page.push(Node::Heading { text: list.name.clone(), tone: view::Tone::Plain });
+    page.push(Node::Heading { text: list.name.clone(), tone: view::Tone::Plain, state: None, why: None, href: None });
     let heed = list.heed.map(|heed| [Node::text(" "), Node::Strong(heed.into())]);
     page.push(Node::About(std::iter::once(Node::text(list.about.clone())).chain(heed.into_iter().flatten()).collect()));
     page.push(table(list, of.now, of.viewed));
@@ -487,7 +487,7 @@ mod tests {
         // The first list with anything in it is chosen.
         assert_eq!(chips.iter().map(|chip| (chip.text.as_str(), chip.current, chip.state)).collect::<Vec<_>>(), vec![("triage", false, Some(State::Good)), ("deploys", true, Some(State::Warn))]);
         assert_eq!((chips[1].count.as_deref(), chips[1].flash.as_deref(), chips[1].href.as_str()), (Some("1"), Some("oncall/tasks deploys"), "#/oncall?list=deploys"));
-        assert_eq!(page[2], Node::Heading { text: "The deploys".into(), tone: view::Tone::Plain });
+        assert_eq!(page[2], Node::Heading { text: "The deploys".into(), tone: view::Tone::Plain, state: None, why: None, href: None });
         assert_eq!(page[3], Node::About(vec![Node::text("What they are."), Node::text(" "), Node::Strong("Take care.".into())]));
         let Node::Table(table) = &page[4] else { panic!("{:?}", page[4]) };
         // Only the columns with anything in them are there.

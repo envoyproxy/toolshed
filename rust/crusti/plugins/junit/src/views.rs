@@ -66,7 +66,7 @@ pub fn tests_of(commit: &Commit, runs: &[TestRun]) -> View {
     let failed: Vec<TestFailure> = runs.iter().flat_map(|r| r.failed.clone()).collect();
     let targets: u32 = runs.iter().filter_map(|r| r.tests.as_ref()).map(|t| t.targets).sum();
     let other = super::failed_without_tests(commit, runs);
-    let tag = (!other.is_empty()).then(|| Node::Tag { text: "no test failed".into(), title: format!("{} failed, though none of its tests did", other.join(", ")) });
+    let tag = (!other.is_empty()).then(|| Node::Tag { text: "no test failed".into(), title: format!("{} failed, though none of its tests did", other.join(", ")), color: None });
     let said = if failed.is_empty() {
         Node::Muted(if targets > 0 { format!("{targets} passed") } else { String::new() })
     } else {
@@ -100,7 +100,7 @@ pub fn summary(runs: &[&TestRun], problems: bool) -> View {
         .take(15)
         .map(|t| vec![Cell::Of(vec![test_link(&t.target)]), failed_count(t, most), Cell::Muted(t.jobs.join(", ")), Cell::Muted(when(&t.last))])
         .collect();
-    [Some(Node::Heading { text: "Failed tests".into(), tone: Tone::Failed }), problem(problems)]
+    [Some(Node::Heading { text: "Failed tests".into(), tone: Tone::Failed, state: None, why: None, href: None }), problem(problems)]
         .into_iter()
         .flatten()
         .chain([
@@ -142,7 +142,7 @@ pub fn year(runs: &[&TestRun], starts: &[String], problems: bool) -> View {
         "Of {} runs whose tests were collected, since {first}. The bars are how many times, by week, and share a scale, up to {max:.0}.",
         super::with_tests(runs)
     );
-    [Some(Node::Heading { text: "Failed tests".into(), tone: Tone::Failed }), problem(problems)]
+    [Some(Node::Heading { text: "Failed tests".into(), tone: Tone::Failed, state: None, why: None, href: None }), problem(problems)]
         .into_iter()
         .flatten()
         .chain([
@@ -197,9 +197,9 @@ pub fn page(target: &str, runs: &[&TestRun], year: i32, starts: &[String], probl
         .into_iter()
         .chain([
             Node::Table(Table { look: TableLook::Plain, head: vec![Head::text(""), Head::number("Failed")], rows: by_branch, ..Table::default() }),
-            Node::Heading { text: format!("By week, in {year}"), tone: Tone::Plain },
+            Node::Heading { text: format!("By week, in {year}"), tone: Tone::Plain, state: None, why: None, href: None },
             Node::Columns { name: "How many times it failed, by week".into(), points, labels },
-            Node::Heading { text: "Each time".into(), tone: Tone::Plain },
+            Node::Heading { text: "Each time".into(), tone: Tone::Plain, state: None, why: None, href: None },
             Node::Table(Table { look: TableLook::Events, head, rows, ..Table::default() }),
         ])
         .collect()
@@ -272,7 +272,7 @@ mod tests {
         let runs = runs();
         let all: Vec<&TestRun> = runs.iter().collect();
         let view = summary(&all, true);
-        assert_eq!(view[0], Node::Heading { text: "Failed tests".into(), tone: Tone::Failed });
+        assert_eq!(view[0], Node::Heading { text: "Failed tests".into(), tone: Tone::Failed, state: None, why: None, href: None });
         assert_eq!(view[1], Node::problem("Some of the test results could not be fetched or read."));
         assert_eq!(view[2], Node::note("Of 3 runs whose tests were collected."));
         let Node::Table(table) = &view[3] else { panic!("not a table") };
@@ -312,7 +312,7 @@ mod tests {
         let view = page("//test:a", &all, 2026, &starts, false);
         let Node::Table(by_branch) = &view[0] else { panic!("not a table") };
         assert_eq!(by_branch.rows, vec![vec![Cell::Name("main".into()), Cell::Count { text: "2".into(), shade: None, value: 0.0, most: 0.0 }]]);
-        assert_eq!(view[1], Node::Heading { text: "By week, in 2026".into(), tone: Tone::Plain });
+        assert_eq!(view[1], Node::Heading { text: "By week, in 2026".into(), tone: Tone::Plain, state: None, why: None, href: None });
         let Node::Table(each) = view.last().unwrap() else { panic!("not a table") };
         assert_eq!((each.look, each.rows.len(), each.head.len()), (TableLook::Events, 2, 6));
         // The cases, then the message under them.

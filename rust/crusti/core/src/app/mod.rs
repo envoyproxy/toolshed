@@ -1,6 +1,8 @@
 //! The site, in the browser: its header, and which page is shown, from the URL.
 
+mod controls;
 mod days;
+mod dialog;
 mod download;
 mod failures;
 pub mod fetch;
@@ -9,8 +11,10 @@ pub mod flash;
 pub mod load;
 mod live;
 mod month;
+mod pager;
 pub mod pages;
 pub mod plugin;
+mod press;
 pub mod render;
 mod sifted;
 pub mod store;
@@ -275,37 +279,58 @@ fn app() -> impl IntoView {
     // fragment the tables read are set before anything is drawn for them. The page left is let
     // go of first, and its tables, which are sifted only for their own page, are not sifted
     // again for the next as they go (`sifted::table`).
-    let go = move |navigated: bool| {
-        let hash = window().location().hash().unwrap_or_default();
-        let was = ui::hash().get_untracked();
+    let go = move |navigated: bool, was: String| {
+        let hash = ui::location_hash();
         let now = current_route();
-        let leaving = now != route.get_untracked() || crate::sift::page(&was) != crate::sift::page(&hash);
+        let moved = now != route.get_untracked();
+        let leaving = moved || crate::sift::page(&was) != crate::sift::page(&hash);
+        // A section's page that is only shown otherwise, by its own controls and dialogs, stays:
+        // it is asked for again (`pages::page`), and what changed of it is drawn.
+        let stays = !moved && matches!(now, Route::Section { .. }) && ui::same_item_as(&was)(&hash);
         if leaving {
-            flash::left_page();
-            render::left_page();
+            if !stays {
+                flash::left_page();
+                render::left_page();
+            }
+            if moved {
+                ui::left_path();
+            }
             fetch::forget_listed();
             stores.forget_failed();
-            route.set(now);
+            if !stays {
+                route.set(now);
+            }
         }
         if navigated {
             sifted::navigated(&hash);
         }
         ui::set_hash(&hash);
-        if !leaving {
+        if !leaving || stays {
             flash::quiet();
         }
     };
-    let on_change = Closure::<dyn Fn()>::new(move || go(true));
+    let on_change = Closure::<dyn Fn()>::new(move || {
+        // One the core went to is drawn by now.
+        let was = ui::hash().get_untracked();
+        if was != ui::location_hash() {
+            go(true, was);
+        }
+    });
+    // A fragment the core goes to is drawn at once, before its `hashchange`, if it has one.
+    ui::on_gone_to(move |was| go(true, was));
     // A page of `this-week`, `last-30-days`, `this-month` or `this-year` is of the next as the
     // day is, as though gone to.
     Effect::new(move |_| {
         day();
         if current_route() != route.get_untracked() {
-            go(false);
+            go(false, ui::hash().get_untracked());
         }
     });
     window().set_onhashchange(Some(on_change.as_ref().unchecked_ref()));
     on_change.forget();
+    press::listen();
+    let hash = ui::hash();
+    let own = Memo::new(move |_| crate::sift::page(&hash.get()));
     let search = ui::search(route);
     view! {
         <header>
@@ -313,7 +338,12 @@ fn app() -> impl IntoView {
                 {(!logo.is_empty()).then(|| view! { <img class="logo" src=logo.clone() alt="" height="24" on:error=no_logo/> })}
                 {title}
             </a>
-            <nav class="crumbs">{move || ui::crumbs(&route.get())}</nav>
+            <nav class="crumbs">{move || {
+                // A plugin's steps may be of how its page is filtered.
+                // Read, as a memo that is only tracked is never worked out, and tells nothing.
+                own.with(|_| ());
+                ui::crumbs(&route.get())
+            }}</nav>
             {move || ui::badges(in_view.get())}
             <div class="tools">
                 {pages::header()}

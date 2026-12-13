@@ -69,7 +69,15 @@ pub fn page(name: &str, rest: &str) -> AnyView {
     }
     // The section is found each time, because what draws this must not hold on to it.
     let (name, rest) = (name.to_string(), rest.to_string());
-    super::render::live(move || section(&name).map(|section| (section.page)(&rest)).unwrap_or_default()).into_any()
+    // It is asked for again as its own query changes, and not once it is left.
+    let hash = super::sifted::page_hash();
+    let own = Memo::new(move |_| hash.with(|hash| crate::sift::page(hash)));
+    super::render::live(move || {
+        // Read, as a memo that is only tracked is never worked out, and tells nothing.
+        own.with(|_| ());
+        section(&name).map(|section| (section.page)(&rest)).unwrap_or_default()
+    })
+    .into_any()
 }
 
 /// The steps to a page of a section.

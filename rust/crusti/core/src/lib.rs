@@ -12,5 +12,6 @@ pub mod app;
 pub mod ask;
 pub mod config;
 pub mod favicon;
+pub mod rules;
 pub mod saving;
 pub use crusti_sdk::{abi, chart, core, file, forge, labels, model, route, sift, slot, view};
