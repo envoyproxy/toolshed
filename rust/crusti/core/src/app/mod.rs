@@ -1,6 +1,7 @@
 //! The site, in the browser: its header, and which page is shown, from the URL.
 
 mod days;
+mod download;
 mod failures;
 pub mod fetch;
 pub mod files;
@@ -53,6 +54,17 @@ pub fn start() {
 thread_local! {
     /// Where the page is, once the app has started.
     static ROUTE: std::cell::Cell<Option<RwSignal<Route>>> = const { std::cell::Cell::new(None) };
+    /// What the app's own state is under, once it has started.
+    static ROOT: std::cell::RefCell<Option<Owner>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs something under the app, which has what is fetched and the time: for what runs after
+/// the reader did something, outside of any page that is being drawn.
+fn within<T>(run: impl FnOnce() -> T) -> T {
+    match ROOT.with_borrow(Clone::clone) {
+        Some(root) => root.with(run),
+        None => run(),
+    }
 }
 
 /// Reads where the page is again. `load` calls this when a plugin's section arrives or goes,
@@ -201,6 +213,7 @@ pub fn this_year() -> i32 {
 fn app() -> impl IntoView {
     let stores = fetch::Stores::provide();
     Day::provide();
+    ROOT.set(Owner::current());
     store::listen();
     let route = RwSignal::new(current_route());
     ROUTE.set(Some(route));

@@ -11,7 +11,8 @@
 //!
 //! The core sends a plugin messages: when the reader uses what carries an `Action` (a link, a
 //! row that can be picked, a control, or a paging line), and when another tab changes what
-//! the plugin keeps (`store`).
+//! the plugin keeps (`store`). When the reader presses a download, the core asks the plugin
+//! for the file (`save`).
 //!
 //! A plugin can ask other plugins for things, and answer what they ask: see `ask`.
 
@@ -44,6 +45,17 @@ pub type Ask = Rc<dyn Fn(&str, &Value) -> Option<Value>>;
 /// Sends a plugin a message, by its name and arguments.
 pub type Tell = Rc<dyn Fn(&str, &Value)>;
 
+/// The file a plugin builds for a download, or why there is none.
+pub type Saving = std::pin::Pin<Box<dyn std::future::Future<Output = Result<crate::file::Ready, String>>>>;
+
+/// Whether a download is still wanted. Once it is not, as the page was left, the plugin is not
+/// asked for it again.
+pub type Wanted = Rc<dyn Fn() -> bool>;
+
+/// Asks a plugin for the file of a download, by the request's name and arguments, for as long
+/// as it is wanted.
+pub type Save = Rc<dyn Fn(&str, &Value, Wanted) -> Saving>;
+
 /// A plugin that was loaded.
 pub struct Loaded {
     pub name: &'static str,
@@ -51,8 +63,11 @@ pub struct Loaded {
     pub answers: Vec<String>,
     /// The heading of its column of the table of commits, and the class of its cells.
     pub column: Option<(&'static str, &'static str)>,
+    /// The messages it takes, which a download's request is one of.
+    pub takes: Vec<String>,
     pub ask: Ask,
     pub tell: Tell,
+    pub save: Save,
 }
 
 thread_local! {
@@ -105,6 +120,27 @@ pub fn send_to(plugin: &str, name: &str, args: &Value) {
     let tell = LOADED.with_borrow(|loaded| loaded.iter().find(|loaded| loaded.name == plugin).map(|loaded| loaded.tell.clone()));
     if let Some(tell) = tell {
         tell(if name == store::CHANGED { slot::CHANGED } else { name }, args);
+    }
+}
+
+/// Whether the plugin a download's request is named for is there, and takes it. Whatever is
+/// being drawn when it asks this is drawn again when a plugin arrives or stops.
+pub fn takes(name: &str) -> bool {
+    super::load::asked();
+    let Some((plugin, _)) = name.split_once('/') else { return false };
+    LOADED.with_borrow(|loaded| loaded.iter().any(|loaded| loaded.name == plugin && crate::file::taken(plugin, &loaded.takes, name)))
+}
+
+/// The file the plugin a download's request is named for builds, or why there is none. The
+/// plugin is not asked again once the download is not `wanted`.
+pub async fn save(name: &str, args: &Value, wanted: Wanted) -> Result<crate::file::Ready, String> {
+    let plugin = name.split_once('/').map_or("", |(plugin, _)| plugin);
+    // Called after the borrow ends, because the plugin is asked more than once, and may ask
+    // about plugins as it answers.
+    let save = LOADED.with_borrow(|loaded| loaded.iter().find(|loaded| loaded.name == plugin).map(|loaded| loaded.save.clone()));
+    match save {
+        Some(save) => save(name, args, wanted).await,
+        None => Err("The plugin that builds this file is not there.".into()),
     }
 }
 

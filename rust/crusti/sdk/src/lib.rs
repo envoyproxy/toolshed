@@ -9,6 +9,7 @@
 //! - `sift`: how the core sorts, filters and searches a table, and the query of the URL it
 //!   keeps that in.
 //! - `store`: what a plugin keeps in the browser.
+//! - `file`: a file a plugin builds for the reader to save.
 //! - `ask`: how a plugin asks other plugins for things.
 //! - `abi`: the interface between the core and a plugin that is built on its own, as a wasm
 //!   module the core loads when the site starts.
@@ -21,6 +22,7 @@ pub mod ask;
 pub mod chart;
 pub mod core;
 pub mod data;
+pub mod file;
 pub mod forge;
 pub mod labels;
 pub mod model;

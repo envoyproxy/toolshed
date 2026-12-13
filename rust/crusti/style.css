@@ -465,6 +465,12 @@ table.list.tasks.failing:has(th.notes) { --notes: 33em; }
 a.action:hover, a.action:focus-visible { border-color: var(--link); color: var(--link); text-decoration: none; }
 /* Until the code has been looked at, it does nothing, and looks as if it does not. */
 .action.locked { color: var(--muted); cursor: not-allowed; }
+/* A button that saves a file, drawn as an action is, and why there is no file beside it. */
+button.action { font: inherit; background: none; cursor: pointer; }
+button.action:hover:enabled:not([aria-disabled="true"]), button.action:focus-visible { border-color: var(--link); color: var(--link); }
+button.action:disabled, button.action[aria-disabled="true"] { color: var(--muted); cursor: not-allowed; }
+button.action[aria-busy="true"] { cursor: progress; }
+.download-error { margin-left: 0.5em; color: var(--bad-text); font-size: 0.9em; }
 /* Of what failed, the commit, then what failed of it, which has the rest, as its tests are long:
    each on a line of its own, cut short if it must be, rather than broken at its slashes. */
 .tasks .list.failing .title { width: 40%; }

@@ -23,11 +23,13 @@ thread_local! {
     static SHOWN: RefCell<HashMap<String, ArcRwSignal<usize>>> = RefCell::new(HashMap::new());
 }
 
-/// Forgets which folds were open and how many rows were shown. Called when the page is left.
+/// Forgets which folds were open, how many rows were shown, and why a download had no file.
+/// Called when the page is left.
 pub fn left_page() {
     OPEN.with_borrow_mut(BTreeSet::clear);
     SHOWN.with_borrow_mut(HashMap::clear);
     super::sifted::left_page();
+    super::download::left_page();
 }
 
 /// How many rows are shown of what is paged under a key, while the page is shown.
@@ -795,5 +797,6 @@ fn node(node: Node) -> AnyView {
             ui::title_bar(title, safe(before), safe(after)).into_any()
         }
         Node::Calendar(weeks) => calendar(weeks),
+        Node::Download { text, title, act } => super::download::button(text, title, act),
     }
 }
