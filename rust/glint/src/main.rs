@@ -3,19 +3,77 @@ mod check;
 mod files;
 mod fix;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::io::Read;
+use std::path::PathBuf;
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
-use crate::args::Args;
+use crate::args::{Args, Format};
 use crate::files::{FileIssues, find_files, process_file, should_exclude};
 use crate::fix::fix_file;
+
+/// Build the list of input paths: those on the command line, plus any from
+/// --files-from (a file, or stdin with `-`), split by newline or, with --null,
+/// by NUL, so `git ls-files -z | glint -0 --files-from -` works.
+fn input_paths(args: &Args) -> Result<Vec<PathBuf>> {
+    let mut paths = args.paths.clone();
+    if let Some(from) = &args.files_from {
+        let data = if from.as_os_str() == "-" {
+            let mut s = String::new();
+            std::io::stdin()
+                .read_to_string(&mut s)
+                .context("Failed to read the file list from stdin")?;
+            s
+        } else {
+            std::fs::read_to_string(from)
+                .with_context(|| format!("Failed to read the file list: {}", from.display()))?
+        };
+        if args.null {
+            paths.extend(data.split('\0').filter(|s| !s.is_empty()).map(PathBuf::from));
+        } else {
+            paths.extend(
+                data.lines()
+                    .map(|l| l.trim_end_matches('\r'))
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from),
+            );
+        }
+    }
+    Ok(paths)
+}
+
+/// One line per issue, for `./lint` scripts. Files are listed in a stable order.
+fn print_issues_text(result: &LintResult) {
+    let mut paths: Vec<&String> = result.files.keys().collect();
+    paths.sort();
+    for path in paths {
+        let issues = &result.files[path];
+        for line in &issues.trailing_whitespace {
+            println!("{path}:{line}: trailing whitespace");
+        }
+        if issues.mixed_indentation {
+            println!("{path}: mixed tabs and spaces");
+        }
+        if issues.no_final_newline {
+            println!("{path}: no final newline");
+        }
+        if issues.trailing_blank_lines > 0 {
+            let n = issues.trailing_blank_lines;
+            let s = if n == 1 { "" } else { "s" };
+            println!("{path}: {n} blank line{s} at end of file");
+        }
+    }
+    if result.summary.skipped > 0 {
+        eprintln!("{} binary file(s) skipped", result.summary.skipped);
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 struct LintResult {
@@ -62,8 +120,14 @@ struct FixSummary {
 fn main() -> Result<()> {
     let args = Args::parse();
 
+    let paths = input_paths(&args)?;
+    if paths.is_empty() {
+        eprintln!("No paths given: pass paths, or --files-from <FILE>");
+        std::process::exit(2);
+    }
+
     let mut all_files = Vec::new();
-    for path in &args.paths {
+    for path in &paths {
         if !path.exists() {
             eprintln!("Warning: Path does not exist: {}", path.display());
             continue;
@@ -149,7 +213,19 @@ fn main() -> Result<()> {
                 },
             };
 
-            println!("{}", serde_json::to_string_pretty(&result)?);
+            match args.format {
+                Format::Json => println!("{}", serde_json::to_string_pretty(&result)?),
+                Format::Text => {
+                    let mut paths: Vec<&String> = result.files.keys().collect();
+                    paths.sort();
+                    for path in paths {
+                        println!("{path}: fixed");
+                    }
+                    if skipped > 0 {
+                        eprintln!("{skipped} binary file(s) skipped");
+                    }
+                }
+            }
         }
 
         if error_count > 0 || read_error {
@@ -191,7 +267,10 @@ fn main() -> Result<()> {
         },
     };
 
-    println!("{}", serde_json::to_string_pretty(&result)?);
+    match args.format {
+        Format::Json => println!("{}", serde_json::to_string_pretty(&result)?),
+        Format::Text => print_issues_text(&result),
+    }
     if files_with_issues > 0 || had_error.load(Ordering::Relaxed) || read_error {
         std::process::exit(1);
     }

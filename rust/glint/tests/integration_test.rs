@@ -258,6 +258,60 @@ fn test_walk_skips_dot_git() {
     assert_eq!(json["summary"]["total_files"], 1, "only clean.txt is walked");
 }
 
+// `--format text` prints one line per issue, not JSON.
+#[test]
+fn test_format_text() {
+    let dir = TempDir::new().expect("temp dir");
+    let f = dir.path().join("x.txt");
+    fs::write(&f, "bad \n\n\n").unwrap();
+
+    let output = Command::new("cargo")
+        .args(["run", "--quiet", "--", "--format", "text", f.to_str().unwrap()])
+        .output()
+        .expect("run glint");
+
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(text.contains("x.txt:1: trailing whitespace"), "got: {text}");
+    assert!(text.contains("2 blank lines at end of file"), "got: {text}");
+    assert!(!text.trim_start().starts_with('{'), "text mode must not be JSON");
+}
+
+// --files-from - reads the file list from stdin, for `git ls-files | glint`.
+#[test]
+fn test_files_from_stdin() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let dir = TempDir::new().expect("temp dir");
+    let good = dir.path().join("a.txt");
+    fs::write(&good, "ok\n").unwrap();
+    let bad = dir.path().join("b.txt");
+    fs::write(&bad, "oops \n").unwrap();
+    let list = format!("{}\n{}\n", good.display(), bad.display());
+
+    let mut child = Command::new("cargo")
+        .args(["run", "--quiet", "--", "--files-from", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn glint");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(list.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().expect("wait glint");
+
+    assert_eq!(output.status.code(), Some(1), "b.txt has trailing whitespace");
+    let json: Value = serde_json::from_str(&String::from_utf8_lossy(&output.stdout))
+        .expect("json output");
+    assert_eq!(json["summary"]["total_files"], 2);
+    assert_eq!(json["summary"]["files_with_issues"], 1);
+}
+
 // A file that cannot be read fails the run, rather than only warning.
 #[test]
 fn test_unreadable_file_fails() {
