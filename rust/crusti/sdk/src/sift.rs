@@ -3,7 +3,10 @@
 //!
 //! What the reader chose is in the query of the fragment, under the table's key:
 //! `<key>.sort=-name` sorts by the column `name` the other way, `<key>.<facet>=a,b` chooses the
-//! options `a` and `b` of a facet, and `<key>.q=text` is what was searched for. A facet that
+//! options `a` and `b` of a facet, and `<key>.q=text` is what was searched for. A paged table
+//! keeps the page it is on as `<key>.page=2`, under its paging key (`view::Table::paged`). Every
+//! link that sorts, filters, searches or clears a paged table leaves its page out, so it goes to
+//! the first page, and going back goes to the page it was on. A facet that
 //! the query does not name has its default. `<key>.<facet>=*` chooses all of a facet's
 //! options, whatever its default. A facet with `many` and a default is written as what is
 //! added to its default and taken from it, `+a,-b`. What the query says that the table does
@@ -77,9 +80,138 @@ pub fn own_query(query: Vec<(String, String)>) -> Vec<(String, String)> {
     query.into_iter().filter(|(name, _)| !name.contains('.')).collect()
 }
 
-/// The fragment with what a table with `key` searched for set to `q`.
-pub fn search_href(hash: &str, key: &str, q: &str) -> String {
-    route::with_params(hash, &[(&param(key, "q"), q.trim().to_string())])
+/// The fragment with what a table with `key` searched for set to `q`, and the tables paged under
+/// `paged` on their first page, if that changes what is searched for. If it does not, the
+/// fragment as it is, so their pages stay.
+pub fn searched_href(hash: &str, key: &str, q: &str, paged: &[String]) -> String {
+    let q = q.trim();
+    if !named(key) || state(hash, key, &[]).q == q {
+        return hash.to_string();
+    }
+    let names: Vec<String> = std::iter::once(param(key, "q")).chain(paged.iter().filter(|paged| named(paged)).map(|paged| param(paged, "page"))).collect();
+    let pairs: Vec<(&str, String)> = names.iter().enumerate().map(|(at, name)| (name.as_str(), if at == 0 { q.to_string() } else { String::new() })).collect();
+    route::with_params(hash, &pairs)
+}
+
+/// The fragment with the page's own query name `name` set to `value`, or taken out if it is
+/// empty, and every paged table on its first page: what they show may change with it.
+pub fn param_href(hash: &str, name: &str, value: &str) -> String {
+    let pages: Vec<String> = route::query(hash).into_iter().map(|(at, _)| at).filter(|at| at.ends_with(".page")).collect();
+    let pairs: Vec<(&str, String)> = std::iter::once((name, value.to_string())).chain(pages.iter().map(|page| (page.as_str(), String::new()))).collect();
+    route::with_params(hash, &pairs)
+}
+
+/// A link of the page's own, `href`, as made from what the plugin is given (`own_query`), with
+/// what the tables keep in the query of the fragment `hash` added back, unless `href` says it.
+/// A link to another page, or not to a fragment, is as it is.
+pub fn with_tables(href: &str, hash: &str) -> String {
+    let path = |of: &str| {
+        let path = of.split_once('?').map_or(of, |(path, _)| path);
+        if path.is_empty() || path == "#" { "#/".to_string() } else { path.to_string() }
+    };
+    if !href.starts_with('#') || path(href) != path(hash) {
+        return href.to_string();
+    }
+    let named: Vec<String> = route::query(href).into_iter().map(|(name, _)| name).collect();
+    let kept: Vec<(String, String)> = route::query(hash).into_iter().filter(|(name, _)| name.contains('.') && !named.contains(name)).collect();
+    let pairs: Vec<(&str, String)> = kept.iter().map(|(name, value)| (name.as_str(), value.clone())).collect();
+    route::with_params(href, &pairs)
+}
+
+/// A page as it is written, in the query or typed in: digits only, counted from 1. One too
+/// large to be held is past the last page, so it is the last. Anything else is not a page.
+pub fn parse_page(text: &str) -> Option<usize> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some(text.parse::<usize>().unwrap_or(usize::MAX)).filter(|page| *page > 0)
+}
+
+/// The page a paged table with `key` is on, as the URL's fragment `hash` says, counted from 1
+/// (`parse_page`). The first page when it says nothing, or nothing that is a page, or the key
+/// cannot be used.
+pub fn page_number(hash: &str, key: &str) -> usize {
+    if !named(key) {
+        return 1;
+    }
+    let name = param(key, "page");
+    route::query(hash).iter().find(|(at, _)| *at == name).and_then(|(_, value)| parse_page(value)).unwrap_or(1)
+}
+
+/// The fragment with a paged table with `key` on `page`. The first page is not written.
+pub fn page_href(hash: &str, key: &str, page: usize) -> String {
+    if !named(key) {
+        return hash.to_string();
+    }
+    let page = if page > 1 { page.to_string() } else { String::new() };
+    route::with_params(hash, &[(&param(key, "page"), page)])
+}
+
+/// The page sizes a reader can choose of a paged table, besides all of its rows.
+pub const PAGE_SIZES: [usize; 4] = [10, 20, 50, 100];
+/// The page size of a paged table that says none, or one that cannot be chosen.
+pub const PAGE_SIZE: usize = 20;
+/// A page size that is all the rows.
+pub const ALL_ROWS: usize = usize::MAX;
+
+/// The page size a table says (`view::Table::per_page`), if it can be chosen, else 20.
+pub fn page_size(said: Option<usize>) -> usize {
+    said.filter(|size| PAGE_SIZES.contains(size)).unwrap_or(PAGE_SIZE)
+}
+
+/// What the page size the reader chose of the tables paged under `key` is kept under in the
+/// browser: under the site's storage prefix, as what plugins keep is (`<prefix>.<plugin>.…`),
+/// in `crusti`, which no plugin can be named, so it is apart from all of theirs.
+pub fn size_key(prefix: &str, key: &str) -> String {
+    format!("{prefix}.crusti.rows.{key}")
+}
+
+/// A page size as it is kept in the browser: one that can be chosen, as digits. All the rows
+/// is not kept from one visit to the next, so it is not one.
+pub fn kept_size(kept: &str) -> Option<usize> {
+    kept.parse().ok().filter(|size| PAGE_SIZES.contains(size))
+}
+
+/// Where a paged table is: how many rows it has, how many a page has, and the page it is on
+/// of how many.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Paging {
+    pub count: usize,
+    /// How many rows a page has, or `ALL_ROWS`.
+    pub size: usize,
+    /// The page it is on, from 1, and how many there are, at least one.
+    pub page: usize,
+    pub pages: usize,
+}
+
+impl Paging {
+    /// A table of `count` rows, `size` a page, on the page asked for, or the nearest there is.
+    pub fn of(count: usize, size: usize, asked: usize) -> Paging {
+        let size = size.max(1);
+        let pages = if size == ALL_ROWS { 1 } else { count.div_ceil(size).max(1) };
+        Paging { count, size, page: asked.clamp(1, pages), pages }
+    }
+
+    /// The place of its page's first row.
+    pub fn start(&self) -> usize {
+        (self.page - 1).saturating_mul(self.size).min(self.count)
+    }
+
+    /// How many rows its page has.
+    pub fn shown(&self) -> usize {
+        self.size.min(self.count - self.start())
+    }
+
+    /// Whether it has bars: while there is more than one page, or fewer rows a page could be
+    /// chosen.
+    pub fn barred(&self) -> bool {
+        self.pages > 1 || self.count > PAGE_SIZES[0]
+    }
+
+    /// The page with its first row on it, with `size` rows a page.
+    pub fn resized(&self, size: usize) -> usize {
+        if size == ALL_ROWS { 1 } else { self.start() / size.max(1) + 1 }
+    }
 }
 
 /// The name in the query of what a table with `key` keeps.
@@ -88,8 +220,9 @@ fn param(key: &str, name: &str) -> String {
 }
 
 /// Whether a key or a name can be in the query: it is not empty, and has no `.`, which is
-/// what is between them, and nothing that cannot be seen.
-fn named(name: &str) -> bool {
+/// what is between them, and nothing that cannot be seen. A control's `param` is checked the
+/// same way (`view::Control`).
+pub fn named(name: &str) -> bool {
     !name.is_empty() && !name.contains(|c: char| c == '.' || c.is_control())
 }
 
@@ -102,12 +235,12 @@ fn valued(value: &str) -> bool {
 }
 
 /// The facets that can be used, with the options of each that can. A facet must be named
-/// (`named`), not `sort` or `q`, which the query has for other things, and not named as one
-/// before it. An option must have a value (`valued`) that no option before it has.
+/// (`named`), not `sort`, `q` or `page`, which the query has for other things, and not named
+/// as one before it. An option must have a value (`valued`) that no option before it has.
 fn usable(facets: &[Facet]) -> Vec<Facet> {
     let mut used: Vec<Facet> = Vec::new();
     for facet in facets {
-        if !named(&facet.name) || facet.name == "sort" || facet.name == "q" || used.iter().any(|other| other.name == facet.name) {
+        if !named(&facet.name) || facet.name == "sort" || facet.name == "q" || facet.name == "page" || used.iter().any(|other| other.name == facet.name) {
             continue;
         }
         let mut options: Vec<Opt> = Vec::new();
@@ -225,6 +358,9 @@ struct Row {
 #[derive(Clone, Debug, Default)]
 pub struct Sieve {
     key: String,
+    /// The table's paging key, if it is paged and the key can be used. Its links leave out
+    /// its page.
+    paged: Option<String>,
     /// The name of each column, whether it can be sorted by, and whether it holds numbers.
     columns: Vec<(String, bool, bool)>,
     rows: Vec<Row>,
@@ -239,7 +375,8 @@ impl Sieve {
     pub fn new(table: &Table) -> Option<Sieve> {
         let key = table.sift.clone().filter(|key| named(key))?;
         let sorts = |name: &str| named(name) && !name.starts_with('-');
-        let columns: Vec<(String, bool, bool)> = table.head.iter().map(|head| (head.name.clone(), head.sort && sorts(&head.name), head.number)).collect();
+        // A heading with a link keeps it, and is not sorted by.
+        let columns: Vec<(String, bool, bool)> = table.head.iter().map(|head| (head.name.clone(), head.sort && head.href.is_none() && sorts(&head.name), head.number)).collect();
         let rows = (0..table.rows.len())
             .map(|at| {
                 let about = table.about.get(at).cloned().unwrap_or_default();
@@ -250,11 +387,24 @@ impl Sieve {
             let (name, down) = order.strip_prefix('-').map_or((order, false), |name| (name, true));
             columns.iter().position(|(at, ..)| sorts(at) && at == name).map(|at| (at, down))
         });
-        Some(Sieve { key, columns, rows, facets: usable(&table.facets), order, searches: table.search.is_some() })
+        let paged = table.paged.clone().filter(|paged| named(paged));
+        Some(Sieve { key, paged, columns, rows, facets: usable(&table.facets), order, searches: table.search.is_some() })
     }
 
     pub fn key(&self) -> &str {
         &self.key
+    }
+
+    /// The table's paging key, if it is paged.
+    pub fn paged(&self) -> Option<&str> {
+        self.paged.as_deref()
+    }
+
+    /// The fragment with these names set, and the table on its first page.
+    fn first_page(&self, hash: &str, pairs: &[(&str, String)]) -> String {
+        let page = self.paged.as_deref().map(|paged| param(paged, "page"));
+        let pairs: Vec<(&str, String)> = pairs.iter().cloned().chain(page.as_deref().map(|page| (page, String::new()))).collect();
+        route::with_params(hash, &pairs)
     }
 
     /// The facets that are drawn, with the options that are (`usable`).
@@ -341,7 +491,7 @@ impl Sieve {
         } else {
             name.clone()
         };
-        Some(route::with_params(hash, &[(&param(&self.key, "sort"), value)]))
+        Some(self.first_page(hash, &[(&param(&self.key, "sort"), value)]))
     }
 
     /// The link that chooses these values of a facet. It says nothing of the facet if they
@@ -360,7 +510,7 @@ impl Sieve {
         } else {
             values.join(",")
         };
-        route::with_params(hash, &[(&param(&self.key, &facet.name), value)])
+        self.first_page(hash, &[(&param(&self.key, &facet.name), value)])
     }
 
     /// The tabs of each facet, with its label. A tab is `current` if what it chooses is chosen.
@@ -409,17 +559,12 @@ impl Sieve {
             .collect()
     }
 
-    /// The fragment with what was searched for set to `q`.
-    pub fn search_href(&self, hash: &str, q: &str) -> String {
-        search_href(hash, &self.key, q)
-    }
-
     /// The link that takes out what the table chose of its facets and searched for, which goes
     /// back to their defaults. How it is sorted stays. None if they are at their defaults.
     pub fn clear_href(&self, hash: &str) -> Option<String> {
         let names: Vec<String> = self.facets.iter().map(|facet| param(&self.key, &facet.name)).chain([param(&self.key, "q")]).collect();
         let pairs: Vec<(&str, String)> = names.iter().map(|name| (name.as_str(), String::new())).collect();
-        let clear = route::with_params(hash, &pairs);
+        let clear = self.first_page(hash, &pairs);
         let (now, then) = (self.state(hash), self.state(&clear));
         (now.facets != then.facets || now.q != then.q).then_some(clear)
     }
@@ -521,6 +666,114 @@ mod tests {
     fn sifted(table: &Table, hash: &str) -> Sifted {
         let sieve = Sieve::new(table).unwrap();
         sieve.sift(&sieve.state(hash))
+    }
+
+    #[test]
+    fn a_paged_table_is_on_a_page_of_its_rows() {
+        let paging = Paging::of(73, 20, 2);
+        assert_eq!((paging.pages, paging.start(), paging.shown(), paging.barred()), (4, 20, 20, true));
+        // A page past the last is the last, which has what is left.
+        let last = Paging::of(73, 20, 9);
+        assert_eq!((last.page, last.start(), last.shown()), (4, 60, 13));
+        // All the rows are one page. With no rows there is still a page, empty.
+        assert_eq!(Paging::of(73, ALL_ROWS, 3), Paging { count: 73, size: ALL_ROWS, page: 1, pages: 1 });
+        assert_eq!((Paging::of(0, 20, 1).pages, Paging::of(0, 20, 1).shown(), Paging::of(5, 20, 1).barred()), (1, 0, false));
+        // Choosing another size keeps the first row of the page in view.
+        assert_eq!((paging.resized(10), paging.resized(50), paging.resized(ALL_ROWS)), (3, 1, 1));
+        assert_eq!((page_size(Some(50)), page_size(Some(7)), page_size(None)), (50, 20, 20));
+    }
+
+    #[test]
+    fn a_paged_table_keeps_its_page_in_the_query() {
+        assert_eq!(page_number("#/p?t/x.page=3", "t/x"), 3);
+        for said in ["#/p", "#/p?t/x.page=0", "#/p?t/x.page=two", "#/p?other.page=3"] {
+            assert_eq!(page_number(said, "t/x"), 1, "{said}");
+        }
+        assert_eq!(page_href("#/p?a=1", "t/x", 2), "#/p?a=1&t/x.page=2");
+        assert_eq!(page_href("#/p?a=1&t/x.page=2", "t/x", 1), "#/p?a=1");
+        assert_eq!((page_number("#/p?a.b.page=2", "a.b"), page_href("#/p", "a.b", 2)), (1, "#/p".to_string()));
+        // A facet cannot be called page.
+        assert!(usable(&[Facet { name: "page".into(), ..Facet::default() }]).is_empty());
+    }
+
+    #[test]
+    fn a_page_is_digits_and_one_too_large_is_the_last() {
+        assert_eq!((page_number("#/p?t/x.page=007", "t/x"), page_number("#/p?t/x.page=99999999999999999999999", "t/x")), (7, usize::MAX));
+        // Past the last page is the last.
+        assert_eq!(Paging::of(73, 20, page_number("#/p?t/x.page=99999999999999999999999", "t/x")).page, 4);
+        for said in ["+3", "1e2", "3%20", "3+", "-1", "0x3", "%EF%BC%93", "3.0"] {
+            assert_eq!(page_number(&format!("#/p?t/x.page={said}"), "t/x"), 1, "{said}");
+        }
+        assert_eq!((parse_page("12"), parse_page(" 12"), parse_page(""), parse_page("0"), parse_page("00")), (Some(12), None, None, None, None));
+    }
+
+    #[test]
+    fn sorting_filtering_searching_and_clearing_go_to_the_first_page() {
+        let table = Table { paged: Some("fruit/pages".into()), ..fruit() };
+        let sieve = Sieve::new(&table).unwrap();
+        let hash = "#/f?x=1&fruit/pages.page=3&other/list.page=2";
+        let now = sieve.sift(&sieve.state(hash));
+        assert_eq!(sieve.sort_href(hash, 0, &now).unwrap(), "#/f?x=1&other/list.page=2&fruit/list.sort=name");
+        let tabs = sieve.tabs(hash, &now);
+        assert!(tabs.iter().flat_map(|(_, tabs)| tabs).all(|tab| !tab.href.contains("fruit/pages.page") && tab.href.contains("other/list.page=2")), "{tabs:?}");
+        assert_eq!(searched_href(hash, "fruit/list", "fig", &["fruit/pages".into()]), "#/f?x=1&other/list.page=2&fruit/list.q=fig");
+        let searched = "#/f?fruit/list.q=fig&fruit/pages.page=3";
+        assert_eq!(sieve.clear_href(searched).as_deref(), Some("#/f"));
+        // Searching for what is searched for already is not a change: the page stays.
+        assert_eq!(searched_href(searched, "fruit/list", " fig ", &["fruit/pages".into()]), searched);
+        assert_eq!(searched_href(searched, "fruit/list", "kiwi", &["fruit/pages".into(), "a.b".into()]), "#/f?fruit/list.q=kiwi");
+        // Without a paging key, or with one that cannot be used, nothing else is taken out.
+        for paged in [None, Some("fruit.pages".to_string())] {
+            let sieve = Sieve::new(&Table { paged, ..fruit() }).unwrap();
+            assert_eq!(sieve.sort_href("#/f?fruit/pages.page=3", 0, &now).unwrap(), "#/f?fruit/pages.page=3&fruit/list.sort=name");
+        }
+    }
+
+    #[test]
+    fn a_page_param_goes_to_the_first_page_of_every_table() {
+        let hash = "#/f?a/x.page=3&flaky=1&b/y.page=2&b/y.q=z";
+        assert_eq!(param_href(hash, "flaky", ""), "#/f?b/y.q=z");
+        assert_eq!(param_href(hash, "level", "high"), "#/f?flaky=1&b/y.q=z&level=high");
+        assert_eq!(param_href("#/f", "level", "high"), "#/f?level=high");
+    }
+
+    #[test]
+    fn a_link_of_the_page_keeps_what_its_tables_keep() {
+        let hash = "#/notes?view=all&fruit/list.sort=name&fruit/pages.page=2";
+        assert_eq!(with_tables("#/notes?view=all&note=new", hash), "#/notes?view=all&note=new&fruit/list.sort=name&fruit/pages.page=2");
+        // What the link leaves out of the page's own query is left out.
+        assert_eq!(with_tables("#/notes", hash), "#/notes?fruit/list.sort=name&fruit/pages.page=2");
+        // What the link says of a table is as it says.
+        assert_eq!(with_tables("#/notes?fruit/list.sort=-name", hash), "#/notes?fruit/list.sort=-name&fruit/pages.page=2");
+        // Another page, or not a fragment, is as it is.
+        assert_eq!(with_tables("#/other?a=1", hash), "#/other?a=1");
+        assert_eq!(with_tables("https://example.com/#/notes", hash), "https://example.com/#/notes");
+        assert_eq!(with_tables("#?a=1", "#/?t/x.page=2"), "#/?a=1&t/x.page=2");
+    }
+
+    #[test]
+    fn a_page_size_is_kept_apart_from_what_plugins_keep() {
+        assert_eq!(size_key("ci", "junit/tests"), "ci.crusti.rows.junit/tests");
+        assert_eq!((kept_size("50"), kept_size("all"), kept_size("7"), kept_size(" 20"), kept_size("")), (Some(50), None, None, None, None));
+    }
+
+    #[test]
+    fn a_param_is_a_name_that_can_be_in_the_query() {
+        for good in ["flaky", "list", "a-b_c", "ü"] {
+            assert!(named(good), "{good}");
+        }
+        for bad in ["", "a.b", ".", "a\nb", "a\u{7f}"] {
+            assert!(!named(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_heading_with_a_link_is_not_sorted_by() {
+        let mut table = fruit();
+        table.head[0].href = Some("#/names".into());
+        let sieve = Sieve::new(&table).unwrap();
+        assert!(!sieve.sorts(0) && sieve.sorts(1));
+        assert_eq!(sieve.state("#/f?fruit/list.sort=name").sort, None);
     }
 
     #[test]
@@ -642,9 +895,8 @@ mod tests {
         let table = fruit();
         assert_eq!(sifted(&table, "#/f?fruit/list.q=FROM+spain").rows, [0, 2]);
         assert_eq!(sifted(&table, "#/f?fruit/list.q=nothing").rows, Vec::<usize>::new());
-        let sieve = Sieve::new(&table).unwrap();
-        assert_eq!(sieve.search_href("#/f?x=1", "from Spain"), "#/f?x=1&fruit/list.q=from+Spain");
-        assert_eq!(sieve.search_href("#/f?fruit/list.q=a&x=1", ""), "#/f?x=1");
+        assert_eq!(searched_href("#/f?x=1", "fruit/list", "from Spain", &[]), "#/f?x=1&fruit/list.q=from+Spain");
+        assert_eq!(searched_href("#/f?fruit/list.q=a&x=1", "fruit/list", "", &[]), "#/f?x=1");
     }
 
     #[test]
@@ -780,8 +1032,8 @@ mod tests {
         let now = sieve.sift(&sieve.state(""));
         assert_eq!(sieve.sort_href("", 0, &now).unwrap(), "#/?fruit/list.sort=name");
         assert_eq!(sieve.tabs("", &now)[0].1[1].href, "#/?fruit/list.from=spain");
-        assert_eq!(sieve.search_href("", "fig"), "#/?fruit/list.q=fig");
-        assert_eq!(sieve.search_href("", ""), "");
+        assert_eq!(searched_href("", "fruit/list", "fig", &[]), "#/?fruit/list.q=fig");
+        assert_eq!(searched_href("", "fruit/list", "", &[]), "");
         assert_eq!(sieve.clear_href("#?fruit/list.q=fig").as_deref(), Some("#/"));
     }
 
@@ -791,9 +1043,8 @@ mod tests {
         assert_eq!(sifted(&table, "#/f?fruit/list.q=++lime+").rows, [4]);
         assert_eq!(sifted(&table, "#/f?fruit/list.q=++lime+").state.q, "lime");
         assert_eq!(sifted(&table, "#/f?fruit/list.q=+++").rows.len(), 5);
-        let sieve = Sieve::new(&table).unwrap();
-        assert_eq!(sieve.search_href("#/f", " fig "), "#/f?fruit/list.q=fig");
-        assert_eq!(sieve.search_href("#/f?fruit/list.q=fig", "  "), "#/f");
+        assert_eq!(searched_href("#/f", "fruit/list", " fig ", &[]), "#/f?fruit/list.q=fig");
+        assert_eq!(searched_href("#/f?fruit/list.q=fig", "fruit/list", "  ", &[]), "#/f");
         // A search with spaces in it keeps them.
         assert_eq!(sifted(&table, "#/f?fruit/list.q=from+chile").rows, [3, 4]);
         assert_eq!(sifted(&table, "#/f?fruit/list.q=fromchile").rows, Vec::<usize>::new());
@@ -945,7 +1196,7 @@ mod tests {
         let typed = typing.typed();
         let replaced = route::with_params("#/2026-12/main", &[("workflow", "Lint".into())]);
         assert!(typing.take(Some(typed)));
-        assert_eq!(search_href(&replaced, "fruit/list", "fig "), "#/2026-12/main?workflow=Lint&fruit/list.q=fig");
+        assert_eq!(searched_href(&replaced, "fruit/list", "fig ", &[]), "#/2026-12/main?workflow=Lint&fruit/list.q=fig");
         // Going back drops it, whether it is due or taken before a link is followed.
         let typed = typing.typed();
         typing.navigated();

@@ -76,7 +76,7 @@ pub fn year_page(year: i32) -> AnyView {
         page.push(ui::year_tabs(year, &rows, None));
         page.extend(problems);
         page.extend(ui::by_week(&weeks, "", year, rows.iter().fold(model::Tally::default(), |all, row| all + row.total).rate()));
-        page.push(Node::Heading { text: "By branch and month".into(), tone: Tone::Plain });
+        page.push(Node::Heading { text: "By branch and month".into(), tone: Tone::Plain, state: None, why: None, href: None });
         page.push(Node::note("How many of the commits that CI ran on fully passed, by branch and month. A branch links to how it went over the year, and a month to the branch in it."));
         page.push(Node::Grid(grid));
         page
@@ -181,10 +181,10 @@ pub fn branch_year_page(year: i32, branch: String) -> AnyView {
         page.push(ui::headline(row.total, false));
         page.push(month_strip(&keys, row));
         page.extend(ui::by_week(&weeks, &branch, year, row.total.rate()));
-        page.push(Node::Heading { text: "Workflows".into(), tone: Tone::Plain });
+        page.push(Node::Heading { text: "Workflows".into(), tone: Tone::Plain, state: None, why: None, href: None });
         page.push(Node::note(format!("How many runs of each workflow failed or were cancelled, over the year and by week. {}", scale(workflow_max))));
         page.push(Node::Table(workflows));
-        page.push(Node::Heading { text: "Failed jobs".into(), tone: Tone::Failed });
+        page.push(Node::Heading { text: "Failed jobs".into(), tone: Tone::Failed, state: None, why: None, href: None });
         page.push(Node::note(format!("How many runs of its workflow each job failed in, as the reports have the runs of workflows and not of jobs. {}", scale(job_max))));
         page.push(Node::Table(jobs));
         page

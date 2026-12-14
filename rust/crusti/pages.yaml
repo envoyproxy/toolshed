@@ -13,7 +13,7 @@ month:
   has: 'class="tab rate-[a-z0-9][a-z0-9]* current"'
 paged:
   route: '2026-11/main'
-  has: '<span class="muted">25 of [0-9][0-9]*</span>'
+  has: 'Showing <span class="pager-jump">page <input type="number" [^>]*aria-label="Page"[^>]*> of [0-9][0-9]*</span>'
 filtered:
   route: '2026-11/main'
   has: '<option value="only">Only those allowed to fail</option>'

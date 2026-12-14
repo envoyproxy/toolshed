@@ -13,8 +13,13 @@ use crate::model::{day_of, is_day};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-/// What the file says it is, which changes when what is in it does.
-pub const SCHEMA: u32 = 1;
+/// What the file says it is, which changes when what is in it does. Schema 2 added a label's
+/// `color`. A file with no colours is written as schema 1, so a reader that knows only that
+/// still reads it (`Labels::schema_for`).
+pub const SCHEMA: u32 = 2;
+
+/// The schemas this reads: a file written for schema 1 is one with no colours.
+pub const READS: [u32; 2] = [1, 2];
 
 /// The labels of a site, and what has which.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +45,38 @@ pub struct Label {
     pub about: String,
     /// The kinds of thing it can be put on, as `tasks/task`.
     pub on: Vec<String>,
+    /// Its colour, as six hex digits such as `2da44e`, as a forge writes a label's colour.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// Whether a text is a colour as six hex digits, with no `#`.
+pub fn is_color(color: &str) -> bool {
+    color.len() == 6 && color.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The dark text that is written on a light colour.
+pub const DARK_INK: &str = "#1d2125";
+/// The light text that is written on a dark colour.
+pub const LIGHT_INK: &str = "#ffffff";
+
+/// The text to write on a colour of six hex digits (`is_color`), so it can be read: dark or
+/// light, whichever is further from it in contrast, as WCAG works it out. None if it is not a
+/// colour.
+pub fn ink(color: &str) -> Option<&'static str> {
+    if !is_color(color) {
+        return None;
+    }
+    let luminance = |hex: &str| {
+        let channel = |at: usize| {
+            let value = f64::from(u8::from_str_radix(hex.get(at..at + 2).unwrap_or("00"), 16).unwrap_or(0)) / 255.0;
+            if value <= 0.04045 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
+    };
+    let (of, dark, light) = (luminance(color), luminance(&DARK_INK[1..]), luminance(&LIGHT_INK[1..]));
+    let contrast = |a: f64, b: f64| (a.max(b) + 0.05) / (a.min(b) + 0.05);
+    Some(if contrast(of, dark) >= contrast(of, light) { DARK_INK } else { LIGHT_INK })
 }
 
 /// A label put on something.
@@ -73,8 +110,8 @@ impl Labels {
     /// The labels written, checked: each label once, put only on what it can be, and once on
     /// each. Anything that is not what it should be fails, with where it is.
     pub fn checked(written: Labels, now: &str) -> Result<Labels, String> {
-        if written.schema != 0 && written.schema != SCHEMA {
-            return Err(format!("the labels are written for schema {}, and this is schema {SCHEMA}", written.schema));
+        if written.schema != 0 && !READS.contains(&written.schema) {
+            return Err(format!("the labels are written for schema {}, and this reads schemas 1 and {SCHEMA}", written.schema));
         }
         let Some(today) = day_of(now) else {
             return Err(format!("the time now, {now:?}, is not a time"));
@@ -89,6 +126,9 @@ impl Labels {
             }
             if label.on.is_empty() {
                 return Err(format!("the label {} is not on any kind of thing", label.name));
+            }
+            if let Some(color) = label.color.as_deref().filter(|color| !is_color(color)) {
+                return Err(format!("the label {} has the colour {color:?}, which is not six hex digits", label.name));
             }
             if let Some(kind) = label.on.iter().find(|kind| !is_kind(kind)) {
                 return Err(format!("the label {} is on {kind:?}, which is not a kind as <plugin>/<kind>", label.name));
@@ -127,7 +167,12 @@ impl Labels {
                 return Err(format!("{what} has the label {} twice", given.label));
             }
         }
-        Ok(Labels { schema: SCHEMA, generated: now.to_string(), ..written })
+        Ok(Labels { schema: Labels::schema_for(&written.labels), generated: now.to_string(), ..written })
+    }
+
+    /// The schema labels are written as: 1 if none has a colour, else this one.
+    pub fn schema_for(labels: &[Label]) -> u32 {
+        if labels.iter().any(|label| label.color.is_some()) { SCHEMA } else { 1 }
     }
 
     /// The labels of something.
@@ -150,7 +195,7 @@ impl Labels {
 /// or if the site has none.
 pub fn site() -> Option<std::rc::Rc<Labels>> {
     match data::fetched::<Labels>(crate::core::LABELS, "") {
-        Fetched::Loaded(labels) if labels.schema == SCHEMA => Some(labels),
+        Fetched::Loaded(labels) if READS.contains(&labels.schema) => Some(labels),
         _ => None,
     }
 }
@@ -164,8 +209,8 @@ mod tests {
     fn written() -> Labels {
         Labels {
             labels: vec![
-                Label { name: "review:ok".into(), about: "Looked at and fine".into(), on: vec!["tasks/task".into()] },
-                Label { name: "later".into(), about: "Not now".into(), on: vec!["tasks/task".into(), "notes/note".into()] },
+                Label { name: "review:ok".into(), about: "Looked at and fine".into(), on: vec!["tasks/task".into()], color: Some("2da44e".into()) },
+                Label { name: "later".into(), about: "Not now".into(), on: vec!["tasks/task".into(), "notes/note".into()], color: None },
             ],
             given: vec![
                 Given { kind: "tasks/task".into(), id: "T-1".into(), label: "review:ok".into(), by: Some("someone".into()), at: Some("2026-06-15".into()) },
@@ -185,7 +230,7 @@ mod tests {
     #[test]
     fn what_has_which_label() {
         let labels = Labels::checked(written(), NOW).unwrap();
-        assert_eq!((labels.schema, labels.generated.as_str()), (SCHEMA, NOW));
+        assert_eq!((labels.schema, labels.generated.as_str()), (2, NOW));
         assert!(labels.has("tasks/task", "T-1", "review:ok"));
         assert!(!labels.has("tasks/task", "T-2", "review:ok") && !labels.has("notes/note", "T-1", "review:ok"));
         assert_eq!((labels.of("tasks/task", "T-1").len(), labels.of("tasks/task", "T-2").len()), (1, 0));
@@ -193,10 +238,41 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_is_this_one_or_none() {
+    fn a_colour_is_six_hex_digits() {
+        assert!(is_color("2da44e") && is_color("ABCDEF"));
+        assert!(!is_color("#2da44e") && !is_color("2da44") && !is_color("red;x:y") && !is_color("gggggg"));
+        fails(|bad| bad.labels[0].color = Some("red".into()), "not six hex digits");
+    }
+
+    #[test]
+    fn text_on_a_colour_is_dark_or_light_as_it_can_be_read() {
+        // White and pale colours have dark text, and black and deep colours light text.
+        for light in ["ffffff", "FFFFFF", "fef2c0", "2da44e", "a2eeef", "e4e669"] {
+            assert_eq!(ink(light), Some(DARK_INK), "{light}");
+        }
+        for dark in ["000000", "16191c", "0e8a16", "d73a4a", "5319e7", "0052cc"] {
+            assert_eq!(ink(dark), Some(LIGHT_INK), "{dark}");
+        }
+        assert_eq!((ink("#ffffff"), ink("fff"), ink("red;x:y")), (None, None, None));
+    }
+
+    #[test]
+    fn the_schema_is_this_one_an_older_one_or_none() {
         let mut this = written();
         this.schema = SCHEMA;
         assert!(Labels::checked(this, NOW).is_ok());
+        // A file written for schema 1 is read. Labels with no colour are written as schema 1,
+        // and with one as schema 2, whatever the file said.
+        let mut older = written();
+        older.schema = 1;
+        older.labels.iter_mut().for_each(|label| label.color = None);
+        assert_eq!(Labels::checked(older.clone(), NOW).unwrap().schema, 1);
+        older.schema = SCHEMA;
+        assert_eq!(serde_json::to_value(Labels::checked(older, NOW).unwrap()).unwrap()["schema"], 1);
+        assert_eq!(serde_json::to_value(Labels::checked(written(), NOW).unwrap()).unwrap()["schema"], 2);
+        let mut coloured = written();
+        coloured.schema = 1;
+        assert_eq!(Labels::checked(coloured, NOW).unwrap().schema, 2);
         fails(|bad| bad.schema = SCHEMA + 1, "schema");
         let problem = Labels::checked(written(), "now").unwrap_err();
         assert!(problem.contains("is not a time"), "{problem}");

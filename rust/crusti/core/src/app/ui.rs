@@ -1,6 +1,7 @@
 //! What the pages have in common: the header, the steps between periods, tabs, the days of a
 //! month, charts, links to the forge, and how many of a list are shown.
 
+use crate::rules::{self, Go};
 use super::fetch::{self, Fetched, has_report};
 use super::flash::{self, flash};
 use super::{this_year, today, window};
@@ -29,8 +30,6 @@ pub fn shaded(shade: Shade, text: String, value: f64, max: f64) -> impl IntoView
     view! { <td class=class style=style>{text}</td> }
 }
 
-/// How many of a list are shown at first, and how many more each time more are asked for.
-pub const PAGE: usize = 25;
 
 /// A chart, put in the page as it is.
 pub fn svg(class: &'static str, svg: String) -> impl IntoView {
@@ -246,7 +245,7 @@ pub fn by_day(month: &str, branch: &str, link: Link, tally_of: &dyn Fn(&str) -> 
     let name = "Commits which fully passed, by day";
     let marks = [mark("month", today.get(..7) == Some(month), rate, "compare-own"), mark("year", today.get(..4) == month.get(..4), year, "compare-year")];
     let marks = marks.into_iter().flatten().collect();
-    vec![Node::Heading { text: name.into(), tone: view::Tone::Plain }, Node::Trend { name: name.into(), points: points.collect(), labels, marks }]
+    vec![Node::Heading { text: name.into(), tone: view::Tone::Plain, state: None, why: None, href: None }, Node::Trend { name: name.into(), points: points.collect(), labels, marks }]
 }
 
 /// How each week of a year went, as a line chart under its heading. A week links to the month
@@ -267,7 +266,7 @@ pub fn by_week(weeks: &[model::Week], branch: &str, year: i32, rate: Option<f64>
     });
     let name = "Commits which fully passed, by week";
     let marks = mark("year", now, rate, "compare-own").into_iter().collect();
-    vec![Node::Heading { text: name.into(), tone: view::Tone::Plain }, Node::Trend { name: name.into(), points: points.collect(), labels, marks }]
+    vec![Node::Heading { text: name.into(), tone: view::Tone::Plain, state: None, why: None, href: None }, Node::Trend { name: name.into(), points: points.collect(), labels, marks }]
 }
 
 /// That something is being fetched.
@@ -275,9 +274,19 @@ pub fn fetching(what: String) -> AnyView {
     view! { <p class="note">{format!("Fetching {what}…")}</p> }.into_any()
 }
 
+/// The fragment of the URL, as it is now.
+pub fn location_hash() -> String {
+    window().location().hash().unwrap_or_default()
+}
+
+/// Whether a click follows a link here, and not elsewhere, as in a new tab.
+pub fn plain(event: &web_sys::MouseEvent) -> bool {
+    event.button() == 0 && !(event.ctrl_key() || event.meta_key() || event.shift_key() || event.alt_key())
+}
+
 /// What is after the `?` of the URL, which is how a page is filtered.
 pub fn query() -> Vec<(String, String)> {
-    route::query(&window().location().hash().unwrap_or_default())
+    route::query(&location_hash())
 }
 
 thread_local! {
@@ -289,7 +298,7 @@ thread_local! {
 /// (`set_hash`), and when it is replaced (`replace_hash`), so a link made from it keeps what
 /// was put in it, and what it was before a `hashchange` is known.
 pub fn hash() -> ArcRwSignal<String> {
-    HASH.with_borrow_mut(|hash| hash.get_or_insert_with(|| ArcRwSignal::new(window().location().hash().unwrap_or_default())).clone())
+    HASH.with_borrow_mut(|hash| hash.get_or_insert_with(|| ArcRwSignal::new(location_hash())).clone())
 }
 
 /// Notes that the reader went to another fragment.
@@ -304,8 +313,7 @@ pub fn set_hash(now: &str) {
 /// nothing to go back through. Everything that replaces it does so here, so that `hash` is
 /// as it is.
 pub fn replace_hash(wanted: &str) {
-    let now = window().location().hash().unwrap_or_default();
-    if wanted != now
+    if wanted != location_hash()
         && let Ok(history) = window().history()
     {
         let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(wanted));
@@ -313,13 +321,106 @@ pub fn replace_hash(wanted: &str) {
     set_hash(wanted);
 }
 
+/// What draws the page for the fragment it is on now, given the one it was.
+type Draw = Box<dyn Fn(String)>;
+
+thread_local! {
+    /// What draws the page for a fragment the core went to (`gone_to`).
+    static ON_GONE_TO: std::cell::RefCell<Option<Draw>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Says what draws the page for a fragment the core went to, given the one it was.
+pub fn on_gone_to(draw: impl Fn(String) + 'static) {
+    ON_GONE_TO.set(Some(Box::new(draw)));
+}
+
+/// Draws the page for the fragment the core just went to from `was`, so that a click that a
+/// field's change waited for (`press`) is told of the page as it is after the change.
+fn gone_to(was: String) {
+    ON_GONE_TO.with_borrow(|draw| {
+        if let Some(draw) = draw {
+            draw(was);
+        }
+    });
+}
+
+/// Replaces the fragment of the URL, as `replace_hash` does, and draws the page for it as
+/// though it were gone to, without a place in history of its own.
+pub fn replace_to(wanted: &str) {
+    let was = hash().get_untracked();
+    replace_hash(wanted);
+    gone_to(was);
+}
+
+/// Whether an element is in a dialog that is open.
+pub fn in_open_dialog(element: &web_sys::Element) -> bool {
+    element.closest("dialog[open]").ok().flatten().is_some()
+}
+
+/// Whether an element was in a dialog that is closed, or is off the page: what the reader did
+/// in it and did not send is dropped, as closing a dialog is giving up what is in it.
+pub fn in_closed_dialog(element: &web_sys::Element) -> bool {
+    !element.is_connected() || element.closest("dialog").ok().flatten().is_some_and(|dialog| !dialog.has_attribute("open"))
+}
+
+thread_local! {
+    /// What changes how the page in view is shown, and not what it is of.
+    static WITHIN: std::cell::RefCell<rules::Within> = std::cell::RefCell::default();
+}
+
+/// Notes the query names that the page's controls keep their values in.
+pub fn filters_by(params: impl Iterator<Item = String>) {
+    WITHIN.with_borrow_mut(|within| within.params.extend(params));
+}
+
+/// Notes the query names that one of the page's dialogs is open by.
+pub fn opens_by(names: impl IntoIterator<Item = String>) {
+    WITHIN.with_borrow_mut(|within| within.dialogs.extend(names));
+}
+
+/// Forgets what changes how the page is shown, as another path is gone to.
+pub fn left_path() {
+    WITHIN.take();
+}
+
+/// Whether a page is of the same thing as `page` (`rules::same_item`).
+pub fn same_item_as(page: &str) -> impl Fn(&str) -> bool + '_ {
+    move |other| WITHIN.with_borrow(|within| rules::same_item(page, other, within))
+}
+
+/// Goes to a place on the site, as the core does for what the reader uses: a link, a control
+/// with a `param`, a step or page of a bar. For a dialog's button, or something in an open
+/// dialog (`in_open_dialog`), it goes in place of the entry in history, on the same path
+/// (`rules::going`).
+pub fn go_to(to: &str, dialog: bool) {
+    match rules::going(&location_hash(), to, dialog) {
+        Some(Go::Push) => {
+            // What is typed in a search stays in the entry left.
+            super::sifted::flush_all();
+            let was = hash().get_untracked();
+            let _ = window().location().set_hash(to.trim_start_matches('#'));
+            gone_to(was);
+        }
+        Some(Go::Replace) => replace_to(to),
+        None => {}
+    }
+}
+
 /// Keeps the URL as a filter is, so that it can be linked to. Only the filter's own names are
-/// set: the rest of the query, such as what a table keeps (`sift`), stays.
-pub fn keep_in_url(pairs: impl Fn() -> Vec<(&'static str, String)> + 'static) {
-    Effect::new(move |_| {
-        let pairs = pairs();
-        let hash = window().location().hash().unwrap_or_default();
+/// set: the rest of the query, such as what a table keeps (`sift`), stays. When the filter
+/// changes, the list paged under `paged` goes to its first page in the same URL, as what it
+/// shows changes. As the page is drawn, its page stays as the URL says.
+pub fn keep_in_url(paged: &'static str, pairs: impl Fn() -> Vec<(&'static str, String)> + 'static) {
+    let page = format!("{paged}.page");
+    Effect::new(move |was: Option<Vec<(&'static str, String)>>| {
+        let now = pairs();
+        let mut pairs: Vec<(&str, String)> = now.clone();
+        if was.is_some_and(|was| was != now) {
+            pairs.push((page.as_str(), String::new()));
+        }
+        let hash = location_hash();
         replace_hash(&route::with_params(&hash, &pairs));
+        now
     });
 }
 

@@ -1,15 +1,16 @@
 //! Renders what plugins ask to be shown: a `View`, with the site's own components.
 
+use super::controls::{self, send_with};
 use super::ui;
 use crate::chart::{self, Point};
 use super::flash::{self, flash};
 use super::plugin;
-use crate::sift::{self, Sieve};
-use crate::view::Head;
-use crate::view::{Action, Cell, Control, Dot, Fold, Grid, GridCell, Icon, Link, LinkLook, Marked, Node, Rate, State, Status, Tab, Table, TableLook, Tone, View, Week, Went, When, data_href, safe_href};
+use crate::sift::{self, Paging, Sieve};
+use crate::view::{Bars, Head};
+use crate::view::{Cell, Dot, Fold, Grid, GridCell, Icon, Link, LinkLook, Marked, Node, Rate, State, Status, Tab, Table, TableLook, Tone, View, Week, Went, When, data_href, safe_href};
 use leptos::prelude::*;
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 
 thread_local! {
@@ -19,22 +20,14 @@ thread_local! {
     static SYNCING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Counts the folds drawn without a key, to give each a key of its own.
     static UNKEYED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    /// How many rows of each paged table are shown on this page, by its key.
-    static SHOWN: RefCell<HashMap<String, ArcRwSignal<usize>>> = RefCell::new(HashMap::new());
 }
 
-/// Forgets which folds were open, how many rows were shown, and why a download had no file.
+/// Forgets which folds were open, and why a download had no file.
 /// Called when the page is left.
 pub fn left_page() {
     OPEN.with_borrow_mut(BTreeSet::clear);
-    SHOWN.with_borrow_mut(HashMap::clear);
     super::sifted::left_page();
     super::download::left_page();
-}
-
-/// How many rows are shown of what is paged under a key, while the page is shown.
-pub fn shown(key: &str) -> ArcRwSignal<usize> {
-    SHOWN.with_borrow_mut(|shown| shown.entry(key.to_string()).or_insert_with(|| ArcRwSignal::new(ui::PAGE)).clone())
 }
 
 /// A value worked out from fetched data, for the parts of a page to read. It counts as
@@ -67,19 +60,34 @@ fn live_of(of: Box<dyn Fn() -> View + Send + Sync>) -> AnyView {
 }
 
 /// Renders a view that changes. Each place in the view is drawn on its own, and is kept when
-/// places are added or removed after it.
+/// places are added or removed after it. A row of controls is kept by its place among the rows
+/// of controls, and stays as what it says changes, so that what the reader is typing in it stays
+/// when a line is added before it. One in a section, or in anything else, is drawn with it.
 pub fn each(all: Memo<View>) -> impl IntoView {
-    let count = Memo::new(move |_| all.with(Vec::len));
+    let places = Memo::new(move |_| {
+        let (mut rows, mut others) = (0.., 0..);
+        all.with(|all| all.iter().filter_map(|node| if filters(node) { rows.next().map(|at| (true, at)) } else { others.next().map(|at| (false, at)) }).collect::<Vec<(bool, usize)>>())
+    });
     view! {
         <For
-            each=move || 0..count.get()
-            key=|at| *at
-            children=move |at| {
-                let one = Memo::new(move |_| all.with(|all| all.get(at).cloned()));
-                move || one.get().map(node)
+            each=move || places.get()
+            key=|place| *place
+            children=move |(row, at)| {
+                let one = Memo::new(move |_| all.with(|all| all.iter().filter(|node| filters(node) == row).nth(at).cloned()));
+                if !row {
+                    return (move || one.get().map(node)).into_any();
+                }
+                controls::row(Memo::new(move |_| one.with(|one| match one {
+                    Some(Node::Filters { controls, query }) => (controls.clone(), query.clone()),
+                    _ => Default::default(),
+                })))
             }
         />
     }
+}
+
+fn filters(node: &Node) -> bool {
+    matches!(node, Node::Filters { .. })
 }
 
 /// Opens and closes the folds on the page to match what is remembered of them. Leptos does
@@ -112,7 +120,7 @@ fn dot(dot: Dot) -> AnyView {
     }
 }
 
-fn icon(icon: Icon) -> impl IntoView {
+pub(super) fn icon(icon: Icon) -> impl IntoView {
     let paths = icon.paths.into_iter().map(|d| view! { <path fill="currentColor" d=d></path> }).collect_view();
     view! {
         <span class="icon">
@@ -125,6 +133,36 @@ fn icon(icon: Icon) -> impl IntoView {
 /// the site's configuration may put at another address.
 fn linked(href: &str) -> bool {
     safe_href(href) || data_href(href, &super::files::data(""))
+}
+
+/// The CSS class that colours a column heading by the column's state.
+pub(super) fn hued(state: Option<State>) -> &'static str {
+    match state {
+        Some(State::Good) => "passed",
+        Some(State::Bad) => "failed",
+        Some(State::Warn) => "cancelled",
+        Some(State::Quiet) | None => "",
+    }
+}
+
+/// The heading's text, as a link if the heading has an href.
+pub(super) fn head_text(head: &Head) -> AnyView {
+    let Some(drawn) = &head.icon else {
+        return match &head.href {
+            Some(href) => link(Link { href: Some(href.clone()), text: head.text.clone(), ..Link::default() }),
+            None => head.text.clone().into_any(),
+        };
+    };
+    let drawn = view! { {icon(drawn.clone())}<span class="visually-hidden">{head.text.clone()}</span> };
+    match head.href.as_deref().filter(|href| linked(href)) {
+        Some(href) => view! { <a href=href.to_string()>{drawn}</a> }.into_any(),
+        None => drawn.into_any(),
+    }
+}
+
+/// The heading's hover text: its title, or its text when an icon is drawn in its place.
+pub(super) fn head_title(head: &Head) -> Option<String> {
+    head.title.clone().or_else(|| head.icon.as_ref().map(|_| head.text.clone()))
 }
 
 fn link(link: Link) -> AnyView {
@@ -210,6 +248,7 @@ fn tone(base: &'static str, tone: Tone) -> String {
         Tone::Failed => format!("{base} failed").trim_start().to_string(),
         Tone::Problem => format!("{base} problem").trim_start().to_string(),
         Tone::Nothing => format!("{base} nothing").trim_start().to_string(),
+        Tone::Aside => format!("{base} aside").trim_start().to_string(),
     }
 }
 
@@ -246,10 +285,27 @@ fn table(table: Table) -> AnyView {
     if let Some(sieve) = Sieve::new(&table) {
         return super::sifted::table(table, sieve);
     }
-    let Some(key) = table.paged.clone() else { return rows(table, usize::MAX) };
-    let (count, shown) = (table.rows.len(), RwSignal::from(shown(&key)));
-    // The buttons are there while there are more rows to show.
-    (move || view! { {rows(table.clone(), shown.get())} {(count > shown.get()).then(|| more(shown.get(), count, ui::PAGE, move |to| shown.set(to.unwrap_or(usize::MAX))))} }).into_any()
+    // A key that cannot be in the query is not a paging key: the table is drawn whole.
+    let Some(key) = table.paged.clone().filter(|key| sift::named(key)) else { return rows(table, usize::MAX) };
+    let count = table.rows.len();
+    let size = super::pager::size(&key, table.per_page);
+    // Drawn again only as its page or its size changes, and not once the page is left.
+    let hash = super::sifted::page_hash();
+    let page = {
+        let key = key.clone();
+        Memo::new(move |_| sift::page_number(&hash.get(), &key))
+    };
+    let here = super::sifted::links(hash);
+    // A table without `sift` has its bar below it, unless it says.
+    let top = table.bars == Bars::Both;
+    let paging = {
+        let size = size.clone();
+        Memo::new(move |_| Some(Paging::of(count, size.get(), page.get())))
+    };
+    let name = if table.name.trim().is_empty() { key.clone() } else { table.name.clone() };
+    let bar = |bottom: bool| super::pager::bars(&key, &name, paging, Signal::stored(count), here.into(), bottom, size.clone());
+    let rows = move || paging.get().map(|paging| rows_from(table.clone(), paging.start(), paging.shown()));
+    view! { {top.then(|| bar(false))} {rows} {bar(true)} }.into_any()
 }
 
 /// How many of a list are shown, and buttons to show more of them. `show` takes how many to
@@ -270,54 +326,6 @@ pub(super) fn more(shown: usize, count: usize, step: usize, show: impl Fn(Option
         </p>
     }
     .into_any()
-}
-
-/// Sends an action with what was chosen added to its arguments, as `value`.
-fn send_with(act: &Action, value: serde_json::Value) {
-    let mut args = act.args.clone();
-    if args.is_null() {
-        args = serde_json::json!({});
-    }
-    if let Some(args) = args.as_object_mut() {
-        args.insert("value".into(), value);
-    }
-    plugin::send(&act.name, &args);
-}
-
-fn filters(controls: Vec<Control>, query: String) -> AnyView {
-    let controls = controls
-        .into_iter()
-        .map(|control| match control {
-            Control::Choice { label, options, chosen, act } => {
-                let listed = options.into_iter().map(|(value, label)| view! { <option selected=value == chosen value=value>{label}</option> }).collect_view();
-                // A list that sends nothing cannot be used.
-                let unused = act.is_none();
-                let was = chosen.clone();
-                let choose = move |ev: leptos::ev::Targeted<leptos::ev::Event, web_sys::HtmlSelectElement>| {
-                    let value = ev.target().value();
-                    // The list goes back to what is chosen. If the message changes that, the
-                    // view comes again with the new choice. If it changes nothing, the list
-                    // does not show a choice that was not taken.
-                    ev.target().set_value(&was);
-                    if let Some(act) = &act {
-                        send_with(act, value.into());
-                    }
-                };
-                view! { <select aria-label=label disabled=unused prop:value=chosen.clone() on:change:target=choose>{listed}</select> }.into_any()
-            }
-            Control::Button { text, title, act, chosen, hidden } => {
-                let class = classes(&[if chosen { "chosen" } else { "" }, if hidden { "hidden" } else { "" }]);
-                let act_less = act.is_none();
-                let press = move |_| {
-                    if let Some(act) = act.as_ref().filter(|_| !hidden) {
-                        plugin::send(&act.name, &act.args);
-                    }
-                };
-                view! { <button class=class title=Some(title).filter(|title| !title.is_empty()) disabled=act_less on:click=press>{text}</button> }.into_any()
-            }
-        })
-        .collect_view();
-    view! { <div class="filters" data-filtered=query>{controls}</div> }.into_any()
 }
 
 pub(super) fn looked(look: TableLook) -> &'static str {
@@ -350,12 +358,7 @@ pub fn live_rows(
         keys().into_iter().filter(|key| seen.insert(key.clone())).collect::<Vec<_>>()
     };
     let columns: std::sync::Arc<Vec<String>> = std::sync::Arc::new(shell.head.iter().map(|head| names(&head.name)).collect());
-    let head = shell
-        .head
-        .into_iter()
-        .zip(columns.iter())
-        .map(|(head, name)| view! { <th scope="col" class=classes(&[name, if head.number { "num" } else { "" }]) title=head.title>{head.text}</th> })
-        .collect_view();
+    let head = shell.head.iter().zip(columns.iter()).map(|(head, name)| heading(head, name)).collect_view();
     view! {
         <table class=classes(&[looked(shell.look), &names(&shell.name)])>
             <thead><tr>{head}</tr></thead>
@@ -387,15 +390,27 @@ pub fn live_rows(
 
 /// A table, of its first rows.
 pub(super) fn rows(table: Table, shown: usize) -> AnyView {
+    rows_from(table, 0, shown)
+}
+
+/// A table, of `shown` of its rows from the one at `start`.
+fn rows_from(table: Table, start: usize, shown: usize) -> AnyView {
     let look = looked(table.look);
-    // The rows are noted even when there are none, so that the first to come flashes.
-    let changed = table.flash.as_ref().map(|key| flash::rows(&flash::on_page(key), table.keys.iter().cloned())).unwrap_or_default();
+    // The rows are noted even when there are none, so that the first to come flashes. A row
+    // is noted only as it is shown, so that one on another page that changes is told from how
+    // it was when it was last shown.
+    let end = start.saturating_add(shown);
+    let changed = table
+        .flash
+        .as_ref()
+        .map(|key| flash::rows_shown(&flash::on_page(key), table.keys.iter().enumerate().map(|(at, (key, print))| (key.clone(), *print, (start..end).contains(&at)))))
+        .unwrap_or_default();
     if let (true, Some(empty)) = (table.rows.is_empty(), &table.empty) {
         return view! { <p class="note">{empty.clone()}</p> }.into_any();
     }
     let columns: Vec<String> = table.head.iter().map(|head| names(&head.name)).collect();
     let head = table.head.iter().zip(&columns).map(|(head, name)| heading(head, name)).collect_view();
-    let order: Vec<usize> = (0..table.rows.len()).collect();
+    let order: Vec<usize> = (start.min(table.rows.len())..table.rows.len()).collect();
     let headed = !columns.is_empty();
     let drawn = view! {
         <table class=classes(&[look, &names(&table.name)])>
@@ -406,9 +421,9 @@ pub(super) fn rows(table: Table, shown: usize) -> AnyView {
     if table.look == TableLook::Wide { view! { <div class="scroll">{drawn}</div> }.into_any() } else { drawn.into_any() }
 }
 
-/// The heading of a column with this name.
+/// The heading cell of a column, coloured by the column's state.
 pub(super) fn heading(head: &Head, name: &str) -> AnyView {
-    view! { <th scope="col" class=classes(&[name, if head.number { "num" } else { "" }]) title=head.title.clone()>{head.text.clone()}</th> }.into_any()
+    view! { <th scope="col" class=classes(&[name, if head.number { "num" } else { "" }, hued(head.state)]) title=head_title(head)>{head_text(head)}</th> }.into_any()
 }
 
 /// The first `shown` rows of a table, by their places in `order`. `changed` are the keys of
@@ -755,7 +770,13 @@ fn node(node: Node) -> AnyView {
     match node {
         Node::Text(text) => text.into_any(),
         Node::Muted(text) => view! { <span class="muted">{text}</span> }.into_any(),
-        Node::Tag { text, title } => view! { <span class="tag" title=title>{text}</span> }.into_any(),
+        // A colour is used only if it is six hex digits, so it cannot be anything else in the
+        // style. It is written on in dark or light, whichever can be read on it.
+        Node::Tag { text, title, color } => {
+            let style = color.and_then(|color| Some(format!("--tag: #{color}; --tag-ink: {}", crate::labels::ink(&color)?)));
+            let hued = style.is_some();
+            view! { <span class="tag" class:hued=hued style=style title=title>{text}</span> }.into_any()
+        }
         Node::Message(message) => view! { <div class="message">{message}</div> }.into_any(),
         Node::Link(of) => link(of),
         Node::Commit { href, sha } if !href.is_empty() && safe_href(&href) => ui::sha_link(href, &sha).into_any(),
@@ -780,13 +801,15 @@ fn node(node: Node) -> AnyView {
             view! { <span class=format!("badge {}", rated(rate)) use:flash=changed>{text}</span> }.into_any()
         }
         Node::Dots(dots) => dots.into_iter().map(dot).collect_view().into_any(),
-        Node::Filters { controls, query } => filters(controls, query),
+        Node::Filters { controls, query } => controls::row(Memo::new(move |_| (controls.clone(), query.clone()))),
         // Without an action the buttons would do nothing, so all is said to be shown.
         Node::More { shown, of, step, act } => more(if act.is_none() { of } else { shown }, of, step, move |to| {
             if let Some(act) = &act {
                 send_with(act, to.map_or(serde_json::Value::Null, Into::into));
             }
         }),
+        // A line of tags alone, such as labels, is set out as one (`tags`).
+        Node::Line(of) if !of.is_empty() && of.iter().all(|node| matches!(node, Node::Tag { .. })) => view! { <div class="tags">{view(of)}</div> }.into_any(),
         Node::Line(of) => view! { <div>{view(of)}</div> }.into_any(),
         Node::Fit(of) => view! { <span class="fit">{view(of)}</span> }.into_any(),
         Node::Section { name, of } => view! { <section class=names(&name)>{view(of)}</section> }.into_any(),
@@ -804,9 +827,19 @@ fn node(node: Node) -> AnyView {
                 view! { <h1>{text}{literal}</h1> }.into_any()
             }
         }
-        Node::Heading { text, tone: of } => {
+        Node::Heading { text, tone: of, state, why, href } => {
             let class = tone("", of);
-            view! { <h2 class=(!class.is_empty()).then_some(class)>{text}</h2> }.into_any()
+            // A square before the heading, coloured by how what it heads is going, and said, as
+            // why or as what the state is.
+            let square = state.map(|state| {
+                let said = why.filter(|why| !why.trim().is_empty()).unwrap_or_else(|| state.words().to_string());
+                view! { <span class=classes(&["status", hued(Some(state))]) title=said.clone()></span><span class="visually-hidden">{format!("{said}: ")}</span> }
+            });
+            let text = match href.filter(|href| safe_href(href)) {
+                Some(href) => view! { <a href=href>{text}</a> }.into_any(),
+                None => text.into_any(),
+            };
+            view! { <h2 class=(!class.is_empty()).then_some(class)>{square}{text}</h2> }.into_any()
         }
         Node::Note { text, tone: of } => view! { <p class=tone("note", of)>{text}</p> }.into_any(),
         Node::Fetching(what) => ui::fetching(what),
@@ -821,5 +854,9 @@ fn node(node: Node) -> AnyView {
         }
         Node::Calendar(weeks) => calendar(weeks),
         Node::Download { text, title, act } => super::download::button(text, title, act),
+        Node::Dialog { text, title, href, open, close, body, icon } => {
+            let linked = |href: Option<String>| href.filter(|href| linked(href));
+            super::dialog::dialog(super::dialog::Dialog { text, title, href: linked(href), open, close: linked(close), body, icon })
+        }
     }
 }
