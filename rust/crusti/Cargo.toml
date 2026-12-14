@@ -18,8 +18,8 @@ doc = false
 # `default-members` is every member, so that commands without `--workspace` cover them all. Add
 # a new crate to both.
 [workspace]
-members = [".", "core", "plugins/engflow", "plugins/junit", "plugins/junit/plugin", "plugins/oncall", "plugins/oncall/plugin", "sdk"]
-default-members = [".", "core", "plugins/engflow", "plugins/junit", "plugins/junit/plugin", "plugins/oncall", "plugins/oncall/plugin", "sdk"]
+members = [".", "core", "plugins/engflow", "plugins/junit", "plugins/junit/plugin", "plugins/oncall", "plugins/oncall/plugin", "plugins/security", "plugins/security/plugin", "sdk"]
+default-members = [".", "core", "plugins/engflow", "plugins/junit", "plugins/junit/plugin", "plugins/oncall", "plugins/oncall/plugin", "plugins/security", "plugins/security/plugin", "sdk"]
 
 [workspace.package]
 version = "0.4.0"
@@ -29,6 +29,7 @@ edition = "2024"
 crusti = { path = "core" }
 crusti-junit = { path = "plugins/junit" }
 crusti-oncall = { path = "plugins/oncall" }
+crusti-security = { path = "plugins/security" }
 crusti-sdk = { path = "sdk" }
 leptos = { version = "0.8", features = ["csr"] }
 serde = { version = "1.0", features = ["derive", "rc"] }
@@ -45,6 +46,7 @@ crusti.workspace = true
 crusti.workspace = true
 crusti-junit.workspace = true
 crusti-oncall.workspace = true
+crusti-security.workspace = true
 
 [profile.release]
 codegen-units = 1
@@ -54,6 +56,9 @@ panic = "abort"
 
 # The plugins that are built on their own are served as cargo builds them, so the names of
 # their functions are left out. The site's own wasm is stripped by Trunk.
+[profile.release.package.crusti-security-plugin]
+strip = true
+
 [profile.release.package.crusti-junit-plugin]
 strip = true
 

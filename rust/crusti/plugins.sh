@@ -14,10 +14,10 @@ set -euo pipefail
 
 OUT="${1:?Usage: plugins.sh <directory>}"
 # Each plugin, and the package that builds it if that is not crusti-<plugin>.
-PLUGINS=(junit engflow oncall)
+PLUGINS=(junit engflow oncall security)
 package() {
     case "$1" in
-        junit | oncall) echo "crusti-$1-plugin" ;;
+        junit | oncall | security) echo "crusti-$1-plugin" ;;
         *) echo "crusti-$1" ;;
     esac
 }

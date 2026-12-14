@@ -1,0 +1,15 @@
+# The security plugin as a standalone wasm file for the site (built by `plugins.sh`). This crate
+# only exports the plugin; the plugin itself is the library in the parent directory.
+[package]
+name = "crusti-security-plugin"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[lib]
+# Only a `cdylib`, so that the release profile's LTO applies.
+crate-type = ["cdylib"]
+
+[dependencies]
+crusti-security.workspace = true
+crusti-sdk.workspace = true

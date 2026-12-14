@@ -108,63 +108,66 @@ pub fn is_kind(kind: &str) -> bool {
 
 impl Labels {
     /// The labels written, checked: each label once, put only on what it can be, and once on
-    /// each. Anything that is not what it should be fails, with where it is.
+    /// each. Anything that is not what it should be fails, with where it is: its place in
+    /// `labels` or `given`, counted from 1. What is written there is not said, as an error can
+    /// go to a log that more can read than the labels.
     pub fn checked(written: Labels, now: &str) -> Result<Labels, String> {
         if written.schema != 0 && !READS.contains(&written.schema) {
-            return Err(format!("the labels are written for schema {}, and this reads schemas 1 and {SCHEMA}", written.schema));
+            return Err(format!("the labels are written for a schema that this does not read: it reads schemas 1 and {SCHEMA}"));
         }
         let Some(today) = day_of(now) else {
             return Err(format!("the time now, {now:?}, is not a time"));
         };
         let mut names = BTreeSet::new();
-        for label in &written.labels {
+        for (at, label) in written.labels.iter().enumerate() {
+            let fails = |why: &str| Err(format!("entry {} of `labels` {why}", at + 1));
             if !is_name(&label.name) {
-                return Err(format!("a label is named {:?}, which is not lower case letters, digits, - and :", label.name));
+                return fails("has a name that is not lower case letters, digits, - and :");
             }
             if !names.insert(label.name.as_str()) {
-                return Err(format!("the label {} is written twice", label.name));
+                return fails("has the name of one before it");
             }
             if label.on.is_empty() {
-                return Err(format!("the label {} is not on any kind of thing", label.name));
+                return fails("is not on any kind of thing");
             }
-            if let Some(color) = label.color.as_deref().filter(|color| !is_color(color)) {
-                return Err(format!("the label {} has the colour {color:?}, which is not six hex digits", label.name));
+            if label.color.as_deref().is_some_and(|color| !is_color(color)) {
+                return fails("has a colour that is not six hex digits");
             }
-            if let Some(kind) = label.on.iter().find(|kind| !is_kind(kind)) {
-                return Err(format!("the label {} is on {kind:?}, which is not a kind as <plugin>/<kind>", label.name));
+            if !label.on.iter().all(|kind| is_kind(kind)) {
+                return fails("is on what is not a kind as <plugin>/<kind>");
             }
-            if let Some((_, kind)) = label.on.iter().enumerate().find(|(at, kind)| label.on[..*at].contains(kind)) {
-                return Err(format!("the label {} is on {kind} twice", label.name));
+            if label.on.iter().collect::<BTreeSet<_>>().len() != label.on.len() {
+                return fails("is on a kind twice");
             }
         }
         let mut seen = BTreeSet::new();
-        for given in &written.given {
-            let what = format!("{} {}", given.kind, given.id);
+        for (at, given) in written.given.iter().enumerate() {
+            let fails = |why: &str| Err(format!("entry {} of `given` {why}", at + 1));
             if !is_kind(&given.kind) {
-                return Err(format!("{what} has the label {}, but {:?} is not a kind as <plugin>/<kind>", given.label, given.kind));
+                return fails("has a kind that is not one as <plugin>/<kind>");
             }
             let Some(label) = written.labels.iter().find(|label| label.name == given.label) else {
-                return Err(format!("{what} has the label {}, which the site does not have", given.label));
+                return fails("has a label that the site does not have");
             };
             if !label.on.contains(&given.kind) {
-                return Err(format!("{what} has the label {}, which is not put on {}", given.label, given.kind));
+                return fails("has a label that is not put on its kind");
             }
             if given.id.is_empty() || given.id.len() > 100 || given.id.chars().any(char::is_control) {
-                return Err(format!("{} has an id that cannot be one: {:?}", given.kind, given.id));
+                return fails("has an id that cannot be one");
             }
             if given.by.as_deref().is_some_and(|by| by.trim().is_empty()) {
-                return Err(format!("{what} has the label {} by no one: leave `by` out if it is not known", given.label));
+                return fails("is by no one: leave `by` out if it is not known");
             }
-            if let Some(at) = &given.at {
-                if !is_day(at) {
-                    return Err(format!("{what} has the label {} at {at:?}, which is not a day as YYYY-MM-DD", given.label));
+            if let Some(day) = &given.at {
+                if !is_day(day) {
+                    return fails("has an `at` that is not a day as YYYY-MM-DD");
                 }
-                if at.as_str() > today {
-                    return Err(format!("{what} has the label {} at {at}, which is after today, {today}", given.label));
+                if day.as_str() > today {
+                    return fails(&format!("has an `at` that is after today, {today}"));
                 }
             }
             if !seen.insert((&given.kind, &given.id, &given.label)) {
-                return Err(format!("{what} has the label {} twice", given.label));
+                return fails("gives what one before it gives");
             }
         }
         Ok(Labels { schema: Labels::schema_for(&written.labels), generated: now.to_string(), ..written })
@@ -241,7 +244,7 @@ mod tests {
     fn a_colour_is_six_hex_digits() {
         assert!(is_color("2da44e") && is_color("ABCDEF"));
         assert!(!is_color("#2da44e") && !is_color("2da44") && !is_color("red;x:y") && !is_color("gggggg"));
-        fails(|bad| bad.labels[0].color = Some("red".into()), "not six hex digits");
+        fails(|bad| bad.labels[0].color = Some("red".into()), "entry 1 of `labels` has a colour that is not six hex digits");
     }
 
     #[test]
@@ -288,24 +291,24 @@ mod tests {
         }
         fails(|bad| bad.labels[0].name = "Not OK".into(), "lower case");
         fails(|bad| bad.labels[0].name = "review::ok".into(), "lower case");
-        fails(|bad| bad.labels.push(bad.labels[0].clone()), "written twice");
+        fails(|bad| bad.labels.push(bad.labels[0].clone()), "entry 3 of `labels` has the name of one before it");
     }
 
     #[test]
     fn a_label_is_on_kinds_of_thing() {
         assert!(is_kind("tasks/task") && !is_kind("tasks") && !is_kind("tasks/a:b") && !is_kind("/task") && !is_kind("tasks/a/b"));
         fails(|bad| bad.labels[0].on = vec![], "not on any kind");
-        fails(|bad| bad.labels[0].on = vec!["task".into()], "not a kind");
-        fails(|bad| bad.labels[0].on = vec!["tasks/task".into(), "tasks/task".into()], "on tasks/task twice");
+        fails(|bad| bad.labels[0].on = vec!["task".into()], "is not a kind as");
+        fails(|bad| bad.labels[0].on = vec!["tasks/task".into(), "tasks/task".into()], "on a kind twice");
     }
 
     #[test]
     fn a_label_is_given_only_where_it_can_be() {
-        fails(|bad| bad.given[0].label = "nope".into(), "does not have");
-        fails(|bad| bad.given[0].kind = "other/thing".into(), "is not put on");
-        fails(|bad| bad.given[0].kind = "other".into(), "is not a kind");
+        fails(|bad| bad.given[0].label = "nope".into(), "entry 1 of `given` has a label that the site does not have");
+        fails(|bad| bad.given[0].kind = "other/thing".into(), "has a label that is not put on its kind");
+        fails(|bad| bad.given[0].kind = "other".into(), "has a kind that is not one");
         fails(|bad| bad.given[0].id = String::new(), "cannot be one");
-        fails(|bad| bad.given.push(bad.given[0].clone()), "twice");
+        fails(|bad| bad.given.push(bad.given[0].clone()), "entry 3 of `given` gives what one before it gives");
     }
 
     #[test]
@@ -314,6 +317,34 @@ mod tests {
         fails(|bad| bad.given[0].at = Some("2026-02-30".into()), "not a day");
         fails(|bad| bad.given[0].at = Some("15/06/2026".into()), "not a day");
         fails(|bad| bad.given[0].at = Some("2026-06-16".into()), "after today");
+    }
+
+    #[test]
+    fn a_problem_says_where_it_is_and_not_what() {
+        // Each change writes something wrong that has a SECRET in it, or on the second thing
+        // that has a label, whose id is one.
+        let changes: [fn(&mut Labels); 11] = [
+            |bad| bad.labels[1].name = "SECRET".into(),
+            |bad| bad.labels[1].color = Some("SECRET".into()),
+            |bad| bad.labels[1].on = vec!["SECRET".into()],
+            |bad| bad.labels[1].on = vec![],
+            |bad| bad.given[1].kind = "SECRET".into(),
+            |bad| bad.given[1].label = "SECRET".into(),
+            |bad| bad.given[1].label = "review:ok".into(),
+            |bad| bad.given[1].id = "SECRET\n".into(),
+            |bad| bad.given[1].by = Some(String::new()),
+            |bad| bad.given[1].at = Some("SECRET".into()),
+            |bad| bad.given[1].at = Some("9999-01-01".into()),
+        ];
+        for (at, change) in changes.into_iter().enumerate() {
+            let mut bad = written();
+            bad.given[1].id = "SECRET".into();
+            change(&mut bad);
+            let problem = Labels::checked(bad, NOW).unwrap_err();
+            let list = if at < 4 { "labels" } else { "given" };
+            assert!(problem.starts_with(&format!("entry 2 of `{list}` ")), "{at}: {problem}");
+            assert!(!["SECRET", "review:ok", "notes/note", "9999"].iter().any(|said| problem.contains(said)), "{at}: {problem}");
+        }
     }
 
     #[test]

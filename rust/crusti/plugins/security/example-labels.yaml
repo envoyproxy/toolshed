@@ -1,0 +1,26 @@
+# Made-up labels in the format a site writes: the label definitions, and which things have which
+# label. `labels` checks this file and writes labels.json, which the core gives to plugins.
+labels:
+- name: review:ok
+  about: Someone has read it through.
+  on: [security/advisory]
+  color: 2da44e
+- name: score:ok
+  about: Its score, and so its severity, is agreed.
+  on: [security/advisory]
+  color: 0969da
+- name: needs:info
+  about: The reporter has been asked for more.
+  on: [security/advisory]
+  color: 9a6700
+given:
+- kind: security/advisory
+  id: GHSA-3333-3333-3333
+  label: review:ok
+  by: reviewer1
+  at: 2026-01-05
+- kind: security/advisory
+  id: GHSA-2222-2222-2222
+  label: score:ok
+  by: reviewer2
+  at: 2026-01-06

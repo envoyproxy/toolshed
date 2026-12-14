@@ -13,11 +13,12 @@ set -uo pipefail
 site="$1" pages="$2" list="$3"
 port=8000
 mkdir -p "$pages"
-python3 -m http.server -d "$site" "$port" > /dev/null 2>&1 &
+python3 -m http.server --bind 127.0.0.1 -d "$site" "$port" > /dev/null 2>&1 &
 server=$!
-trap 'kill "$server"' EXIT
+profiles=$(mktemp -d)
+trap 'kill "$server"; rm -rf "$profiles"' EXIT
 for _ in $(seq 30); do
-    curl -sSf -o /dev/null "http://localhost:${port}/ci/index.html" && break
+    curl -sSf -o /dev/null "http://127.0.0.1:${port}/ci/index.html" && break
     sleep 1
 done
 
@@ -34,11 +35,16 @@ fi
 
 browser=(google-chrome --headless=new --no-sandbox --disable-gpu "--window-size=1300,1600"
          --virtual-time-budget=15000)
+# Each look has a profile of its own, so that nothing kept by one page is seen by the next. Chrome
+# leaves behind those it makes itself, and temporary files.
+look() {
+    TMPDIR="$profiles" "${browser[@]}" --user-data-dir="$(mktemp -d -p "$profiles")" "$@" 2> /dev/null
+}
 failed=()
 while IFS=$'\x1f' read -r name route expect; do
-    url="http://localhost:${port}/ci/index.html#/${route}"
-    "${browser[@]}" --screenshot="${pages}/${name}.png" "$url" 2> /dev/null
-    "${browser[@]}" --dump-dom "$url" 2> /dev/null > "${pages}/${name}.html"
+    url="http://127.0.0.1:${port}/ci/index.html#/${route}"
+    look --screenshot="${pages}/${name}.png" "$url"
+    look --dump-dom "$url" > "${pages}/${name}.html"
     # Leptos marks places in the page with empty comments. Where it puts them depends on how
     # the site was built, so they are taken out before the page is checked.
     if ! grep -q -- "$expect" <(sed 's/<!---->//g' "${pages}/${name}.html"); then

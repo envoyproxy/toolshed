@@ -646,3 +646,36 @@ h2 > .status { display: inline-block; width: 0.6em; height: 0.6em; border-radius
 h2 > .status.passed { background: var(--ok); }
 h2 > .status.failed { background: light-dark(#b3443c, #d0473f); }
 h2 > .status.cancelled { background: var(--cancelled); }
+
+/* The security plugin. */
+/* What scrolls the list is what its contents are placed against, or the text that is hidden in
+   its headings would widen the page. */
+.scroll:has(> table.advisories) { position: relative; }
+/* Short values in the advisories table stay on one line. */
+table.advisories :is(.state, .severity, .versions, .linked, .comments, .age, .updated) { white-space: nowrap; }
+/* The squares of a draft's resolution stay on one line; what is said in their place can wrap. */
+table.advisories td.resolution:has(> .run) { white-space: nowrap; }
+/* An advisory in the list: the end of its id, then its title on one line, cut with an ellipsis
+   where it does not fit. */
+table.advisories tbody th.advisory { max-width: 24em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The row under the pointer, lightly lit over whatever shading its cells have. */
+table.advisories tbody tr:hover > :is(th, td) {
+  background-image: linear-gradient(light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 6%)), light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 6%)));
+}
+/* An advisory's labels, small, on the line under its title, wrapping as they need. */
+table.advisories th.advisory > div { white-space: normal; margin-top: 0.2em; }
+table.advisories th.advisory .tag { font-size: 0.75em; margin: 0 0.3em 0.2em 0; }
+/* What there is to do, above the list: as narrow as what is in it. */
+table.facts { width: auto; margin-bottom: 1.4em; }
+table.facts th { padding-right: 2em; }
+/* A name that says more on hover looks as the others do. */
+table.facts th .said { color: inherit; }
+/* The page subject under its title: larger, with space below it. */
+.subtitle .headline { font-size: 1.35em; font-weight: 600; margin: 1.4em 0 1em; overflow-wrap: anywhere; }
+table.linked { margin-bottom: 1.6em; }
+/* What is searched for wraps as well, however long. */
+.matching { overflow-wrap: anywhere; margin-bottom: 0.8em; }
+/* Long values and titles wrap, rather than widen the page. The number and state beside a title
+   do not. */
+table.advisory td, table.linked td:nth-child(2) { overflow-wrap: anywhere; }
+table.linked td:not(:nth-child(2)) { white-space: nowrap; }

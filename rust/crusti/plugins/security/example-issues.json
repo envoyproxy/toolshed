@@ -1,0 +1,37 @@
+[
+  {
+    "number": 200,
+    "html_url": "https://forge.example/acme/widget/issues/200",
+    "title": "Report: an example of a report",
+    "state": "closed",
+    "body": "Tracking https://forge.example/acme/widget/security/advisories/GHSA-3333-3333-3333"
+  },
+  {
+    "number": 101,
+    "html_url": "https://forge.example/acme/widget/pull/101",
+    "title": "An example of a fix",
+    "state": "closed",
+    "body": "Fixes https://forge.example/acme/widget/security/advisories/GHSA-3333-3333-3333",
+    "pull_request": {
+      "merged_at": "2099-01-02T00:00:00Z"
+    }
+  },
+  {
+    "number": 104,
+    "html_url": "https://forge.example/acme/widget/pull/104",
+    "title": "An example of a fix being worked on",
+    "state": "open",
+    "draft": true,
+    "body": "Fixes https://forge.example/acme/widget/security/advisories/GHSA-2222-2222-2222",
+    "pull_request": {
+      "merged_at": null
+    }
+  },
+  {
+    "number": 300,
+    "html_url": "https://forge.example/acme/widget/issues/300",
+    "title": "Not linked to any advisory",
+    "state": "open",
+    "body": "Nothing here"
+  }
+]

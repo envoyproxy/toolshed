@@ -18,6 +18,7 @@ Routes are in the URL fragment (`core/src/route.rs`), as the site is served as f
 | `#/this-year/main`, `#/this-month/main`, `#/runs/this-month/main`, `#/this-week/main`, `#/last-30-days/main` | As those of the year, the month, or the 7 or 30 days it is today, which they stay as the date changes: to link to from where the date cannot be written. Also without the branch, but for `this-week` and `last-30-days`. |
 | `#/test/<package>:<target>` | A test target: when it failed, by week. One of another repository is `#/test/@<repo>//<package>:<target>`. What in its name is not a letter, a digit or one of `-_.~/():@` is percent-encoded. |
 | `#/search?q=<sha or words>` | Commits by the start of their sha, or words of their title. |
+| `#/security` | Security work: a repository's security advisories, filtered by `?state=`, `severity=`, `resolution=` and `q=`, and a page for each (`?advisory=<id>`). |
 | `#/oncall` | Who is on-call, and what is to be done (`?list=<list>`); the rotation as a calendar (`?view=calendar`, or `?month=2027-01`), or the shifts (`?view=shifts`). |
 
 A branch's badges link to what they are of: CI to `#/runs/this-month/<branch>`, last week to
@@ -112,7 +113,7 @@ configuration can be left out, and so can the file (`core/src/config.rs`):
   digits, `-` and `_`. Two sites on one origin share plugin state unless their prefixes
   differ. The light or dark choice is always shared by all sites on an origin.
 - `plugins`: the plugins to load, in order. Each entry is the name of a plugin shipped with
-  the site (`junit`, `engflow`, `oncall`), or a URL or relative path to a wasm file. The
+  the site (`junit`, `engflow`, `oncall`, `security`), or a URL or relative path to a wasm file. The
   default is every shipped plugin. A list replaces the default: a shipped plugin that is
   not listed is not loaded.
 - `branches`: the order of the branches wherever they are listed, as names and globs (`*` is
@@ -139,6 +140,8 @@ Under the data:
 - `<short sha>/`: what is kept of a commit.
 - `stats/checked.json`: when the reports were last checked, if whatever makes them says.
 - `oncall/rotation.json`, `oncall/rotation.ics`, `oncall/tasks.json`: written by `oncall`.
+- `security/advisories.json`: a repository's security advisories, written by `security advisories`. Those not yet published are under embargo: a file that has them must only be served where nobody else can read it.
+- `security/linked.json`: the issues and pull requests that name an advisory, written by `security linked`. It is under embargo too.
 - `manifest.json`: what keeps an open page up to date (`core/src/model/manifest.rs`):
 
 ```json
@@ -231,16 +234,18 @@ cargo build --release --locked -p crusti-sdk --features cli --bin labels
 target/release/labels < labels.yaml > "$DATA/labels.json"
 ```
 
-It fails, saying where, if a field is not one it knows, a label is written twice or is on no
-kind, a kind is not `<plugin>/<kind>`, something has a label the site does not have, or one
-that is not put on its kind, or has the same label twice, if `by` is empty, or if `at` is not a
-day or is after today. Run it each time `labels.yaml` changes, before the manifest is written. It is released
-with the other bins. A plugin can preload the labels (`crusti/labels` in its `preload`), but
-then a site without them gets a failed fetch as each page loads.
+It fails, saying where but not what is written there, if a field is not one it knows, a label is
+written twice or is on no kind, a kind is not `<plugin>/<kind>`, something has a label the site
+does not have, or one that is not put on its kind, or has the same label twice, if `by` is
+empty, or if `at` is not a day or is after today. It also fails if a thing of a `security/` kind
+has a label, such as an advisory, unless it is given `--unpublished` (see `security`). Run it
+each time `labels.yaml` changes, before the manifest is written. It is released with the other
+bins. A plugin can preload the labels (`crusti/labels` in its `preload`), but then a site
+without them gets a failed fetch as each page loads.
 
 ## Layout
 
-A cargo workspace of eight crates:
+A cargo workspace of ten crates:
 
 | Crate | Path | What it is |
 |---|---|---|
@@ -250,6 +255,8 @@ A cargo workspace of eight crates:
 | `crusti-engflow` | `plugins/engflow/` | Marks links to logs on EngFlow. Built on its own and loaded by the site. Does nothing without JUnit. |
 | `crusti-oncall` | `plugins/oncall/` | The on-call rotation and task lists, and the `oncall` command. Built on its own and loaded by the site. This crate is its library. It asks JUnit for test results if JUnit is loaded. |
 | `crusti-oncall-plugin` | `plugins/oncall/plugin/` | On-call as the wasm file the site loads. It only exports the library's plugin. |
+| `crusti-security` | `plugins/security/` | The security plugin library, for a repository's security advisories, and the `security` command. |
+| `crusti-security-plugin` | `plugins/security/plugin/` | The security plugin as the wasm file the site loads. It only exports the library's plugin. |
 | `crusti-sdk` | `sdk/` | What a plugin is built against: the reports and routes (`model`, `route`, `chart`, `forge`), the views (`view`), the slots (`slot`), a plugin's data (`data`), what the core has (`core`), what a plugin keeps in the browser (`store`), a file a plugin builds for the reader to save (`file`), how the core sorts, filters and searches a table (`sift`), asking other plugins (`ask`) and the ABI (`abi`). It does not depend on the core. |
 | `crusti-site` | `.` | The site: `src/main.rs` starts the core, and trunk builds it from `index.html`. |
 
@@ -259,7 +266,7 @@ A plugin does not draw. It returns a `crusti::view::View`, which is plain data n
 
 ### Plugins built on their own
 
-A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.13): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow and on-call are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`), ordered so each comes after the plugins it needs or wants. Trunk runs that after it builds the site.
+A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.13): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow, on-call and security are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`), ordered so each comes after the plugins it needs or wants. Trunk runs that after it builds the site.
 
 Such a plugin can:
 
@@ -352,6 +359,222 @@ When the plugin's data changes, the table is drawn again, and the chip, heading 
 
 A table with `paged` shows a page of its rows at a time. Its bar has first and previous page at the left, next and last at the right, and between them "Showing page [2] of 4  [20] items per page": the page it is on, which can be typed in and is gone to on Enter, or as the focus leaves it for anything but a link or a control that goes somewhere, which is where the reader goes instead, of how many pages, and how many rows a page shows, which the reader can choose of 10, 20, 50, 100 or all. On one page, or with all of them, it says how many it shows, as "Showing 15", or "Showing 15 of 40" when filters leave fewer. The page is in the query under the table's paging key, `<key>.page=2`, so going to another is a link that can be gone back through, and the first page is not written. A page past the last shows the last. The key has no `.` in it: a table whose key has one is drawn whole. How many rows a page shows is kept in the browser by the key, under the site's storage prefix as `<prefix>.crusti.rows.<key>`, apart from what plugins keep; all of them is kept only while the tab is open. Choosing another size keeps the first row of the page in view. Until the reader chooses, a page has `per_page` rows, which is one of 10, 20, 50 or 100, else 20. The bar is below the rows, and above them too for a table with `sift`; `bars` can say `bottom` or `both` instead. A bar is drawn only while there is more than one page, or more rows than 10, the smallest page, so that a smaller page can be chosen. Going to another page from the bar below scrolls the start of the table, with its filters and the bar above, into view. On a narrow screen the middle of the bar wraps. What is typed in the page box stays as the data is drawn again. Each bar is named for screen readers by its table, as "Pages of commits, above the table", from the table's `name`, or else its paging key. The lists of commits and of failed runs on the core's own pages page the same way, with bars above and below, under `commits` and `failures`, and go to their first page as their filters change. Their filters are kept in the URL in place of the page in history, page and all, so Back after a filter change goes to the page before the list, and not to the page of the list that was left.
 
+## security
+
+The security plugin, at `#/security`, lists a repository's security advisories, and shows which
+details each still needs before it can be published. When there is an advisories file, a shield
+in the header of every page shows how many advisories are in triage or draft, and links to them.
+It has a `+` or a `?` if some could not be read, as those may be too. If the file is to have
+unpublished advisories and has none of any kind, it has a `?`, as they may not have been seen.
+If the file has only published advisories, the shield shows no number and says why. On hover it
+also warns of old advisories, whenever the list does.
+
+### Serving it
+
+What the plugin shows is mostly under embargo, and the site does nothing to keep it: whoever can
+fetch a file can read it. So a site with anything unpublished must be served only to those who
+may read all of it, and the server has to see to that for every path, the data files included.
+
+`security linked` writes only what is under embargo. It fails without `--unpublished`, and its
+file says `"unpublished": true`. `security advisories` writes a file that can be public unless
+it is given `--unpublished`, and the file says which it is. `labels` needs `--unpublished` if
+anything of a `security/` kind has a label, as a label names the advisory. Its file has no mark,
+as the reader refuses fields it does not know.
+
+`security check-public <dir>` is for a public site: run it on what is to be uploaded, before it
+is. It looks at every file in the directory and all under it, and follows links. Everything
+under a directory named `security`, at any depth and in any case, is taken to be the plugin's,
+so a site cannot have another directory of that name. Of that, only an `advisories.json` passes,
+and only if it is byte for byte what `security advisories` writes without `--unpublished`. Any
+other file fails, whatever it is called, if it is marked as unpublished or labels a thing of a
+`security/` kind. So does one that cannot be read, or a link that leads nowhere. It says which
+files fail and why, and not what is in them. With no `security` directory and no `labels.json`
+there is nothing to check, which fails too, as the directory is most likely the wrong one;
+`--allow-none` says that there is to be none.
+
+A file that is JSON is read, and only its keys and values count, at any depth and if given
+twice, also in a string that is itself a JSON object or list. So a report can have a commit
+whose title quotes the mark. Anything else is searched as text.
+
+It is a guard against mistakes, and does not show that a site has nothing private. It cannot see
+into archives or compressed files, such as a `.tar.gz` or `.json.gz`, or text in another
+encoding, such as UTF-16. It does not judge what is written in a field that can be public, such
+as a summary, or anything that has neither the mark nor a label. And it knows nothing of what is
+uploaded from elsewhere, or is changed after it has looked. It also fails some that are
+harmless: text that is not JSON and quotes the mark or the kind, such as this README, and any
+directory that is called `security` for another reason. Each file is read whole into memory, so
+a very large one needs as much.
+
+Errors go to the logs of whatever runs the commands. They say where a problem is and not what is
+written there: a line and column, or the place of an entry. But with `--unpublished` `security
+advisories` names an advisory it cannot read by its id, and `security linked` can name an issue
+by its number, so run those where nobody else reads the logs.
+
+A private site also needs:
+
+- an origin of its own. A page of any other site on the origin can fetch the data as the reader;
+- `Cache-Control: no-store, private` on every response, so no cache keeps a copy;
+- a `config.json` whose `data`, `logo` and `plugins` are on the site's own origin, and which has
+  no `bucket`, so nothing is asked of another host, and no code comes from one;
+- `Referrer-Policy: no-referrer`, or a link to the forge can tell it the site's origin;
+- a `Content-Security-Policy` that allows only what the site uses, here on lines of its own:
+
+```
+default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';
+style-src 'self' 'unsafe-inline'; connect-src 'self';
+img-src 'self' data: blob: https://github.com https://avatars.githubusercontent.com;
+base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+```
+
+`script-src` can have the hashes of the page's inline scripts in place of `'unsafe-inline'`.
+They change with each build.
+
+The page of an advisory shows who is credited, and loads each person's picture from
+`https://github.com/<login>.png`, whichever forge the advisories are on. So GitHub gets those
+logins, from unpublished advisories too, with the reader's address, and sometimes the site's
+origin as the referrer. The last two hosts of `img-src` above are for the pictures.
+
+The page's address has, after the `#`, the id of the advisory shown, what is searched for, and
+the filters. Browsers do not send that part to a server, but it is in the browser's history, in
+what the browser syncs, and in any link that is copied.
+
+### Advisories
+
+The list shows the repository's security advisories: reported and waiting for triage, in draft,
+published, closed or withdrawn. By default it shows those still open, in triage or draft, or,
+from a file that has only published advisories, all of them. Above the list are dropdowns for
+state, severity and resolution, and a search box. Each option but a menu's default counts what
+it would list with the other filters as they are. They keep their values in the page address:
+`state` (`all`, `triage`, `draft`, `published`, `closed` or `withdrawn`), `severity`,
+`resolution` (`unaccepted`, `accepted`, `complete` or `resolved`; with no state asked it lists
+whatever state has it), and `q` for the search of ids, CVEs and summaries. If a search finds
+nothing in the state that is listed, but does in another, the page says so and links to it.
+
+The resolution is what the advisory itself says: not yet accepted, accepted, details complete (a
+draft that passes all the checks below), or resolved (published or closed). Details complete
+does not say that the advisory can be published: the page does not know whether there is a fix,
+whether it is merged, or where it is released. The list says so on hover, on its count of those,
+and an advisory's page does on its linked pull requests. The issues and pull requests that name
+an advisory are shown as they are, merged, open, in draft or closed, and change nothing else.
+One that is merged may only mention the advisory, or may take a fix out again. Pull requests in
+the private fork of an advisory are not in the repository's list, so they are not shown.
+
+Each row shows the end of the advisory's id, linked to it on the forge, and its summary, linked
+to its page, then its state, severity and CVSS scores, the versions affected and the version
+with the fix for each package, the issues and pull requests that name it, its resolution, its
+comment count, when it was last updated and its age. The severity, comments, update and age
+sort, and one with no date goes last. Its labels are under its title. The resolution of a draft
+is a row of squares, one for each check, each linking to the advisory on the forge and saying on
+hover what it is for and what the advisory has for it. A report in triage says it is not yet
+accepted, as it is accepted before work starts, and a published or closed one says it is
+resolved. A draft needs a severity, a CVE, a description, a weakness, a CVSS score that is of
+its severity (or one of two that is), and the ecosystem, affected versions and patched version
+of each package. It also waits until everyone credited has accepted or declined; the forge
+itself does not wait for this. A decline does not block it. What is missing in a row for the
+severity, score or versions is a red "?".
+
+The age is coloured by whether it is too long for the state: a report in triage is amber after a
+week and red after two, and a draft is amber after three months and red after six. Ages count to
+when the advisories were collected.
+
+All three files, the advisories, the issues and pull requests (`security/linked.json`), and the
+labels, are treated alike: each is loaded, or the page says that what it has is not known, and
+whether it is still being fetched, is missing, could not be read, or, for the issues and pull
+requests, is of another repository. Nothing is said to be none, or counted as 0, unless the file
+was loaded and can have it. So from a file of only published advisories the number in draft is
+not known: the list has no counts then, and one note says that, and which of the other files
+there are none of. Nor is it known from one that has no advisories at all, though it is to have
+those unpublished: the token may not have seen them (see below). If some advisories could not be
+read, the page says how many above the counts, with the ids it has if the file is marked as
+unpublished, and a count that may be short of them is followed by `+`, or is `?` for none.
+
+The table above the list, and each advisory's page, say when each file was collected. Collect
+the advisories, and the issues and pull requests, at least daily: the pages warn if either is
+more than two days old, has no date, or has one more than five minutes ahead of the reader's
+clock. The labels have no limit, as they are written only when they change. A site without
+labels can have a `labels.json` with none, which `labels` writes from empty lists. With no such
+file the page says that they are not known, as it may be one that was not uploaded.
+
+Credits are shown with each person's picture from GitHub, which tells GitHub who is credited
+(see Serving it).
+
+Each advisory has its own page, at `#/security?advisory=<id>`, with its labels, its fields, how
+many pull requests name it in each state, and the issues and pull requests that name it. The
+name of each field that is checked is coloured by whether it is as it should be, and says what
+is wrong on hover.
+
+The labels are the site's (see Labels), put on the kind `security/advisory` by an advisory's id.
+They are only shown: they do not change what an advisory needs.
+
+`security advisories --repo <owner>/<name>` reads the forge API output on stdin and writes the
+file the plugin reads. The forge is `https://github.com` unless `--forge https://<host>` is
+given. Write the file only after the whole fetch has succeeded:
+
+```sh
+set -euo pipefail
+gh api --paginate "repos/<owner>/<name>/security-advisories?per_page=100" \
+    --jq 'map(.description |= ((. // "") | test("\\S")))' \
+  | security advisories --repo <owner>/<name> > advisories.json.new
+mv advisories.json.new <data>/security/advisories.json
+```
+
+All of an advisory that was never published is under embargo, not only its description. That
+covers reported, draft and closed advisories. For a published advisory, everything the forge
+does not show publicly is also under embargo: when it was reported, and credits that were not
+accepted. The number of comments is left out too. By default the command keeps only published or
+withdrawn advisories that have a publication date, and only their public fields. `--unpublished`
+keeps them all, and then the file must only be served where nobody else can read it, never from
+a public bucket.
+
+For `--unpublished` the token has to be one that can see all the repository's advisories. The
+forge gives one that cannot only those that are published, and does not say so, but leaves out
+when they were reported. So the command fails with `--unpublished` if any published advisory has
+no `created_at`. One is enough, even if others have it or there are drafts: the token may then
+see only the advisories its owner was let in to, and nothing would show that the rest are
+missing. Keep `created_at` if the fetch is cut down. Without `--unpublished` it is not needed.
+
+That cannot be told if no published advisory is in the list. An empty list is what a repository
+with no advisories gives, and also one whose advisories the token cannot see. The command writes
+the file, and the pages and the shield say that there may be none or that they may not have been
+seen. Likewise a list of only drafts may not be all of them. Check the token's access when
+setting up a new repository.
+
+The description is never kept. Replace it in the fetch with whether there is one, as above, so
+the text is never written anywhere; given the text, the command keeps only whether there is any.
+An advisory needs a description to be published, and the page checks it. A fetch that drops the
+description altogether makes every advisory fail that check. The private fork, the author, the
+publisher, the collaborators and teams, the vulnerable functions, and when it was closed or
+withdrawn are not kept either, as no page shows them. Every other field is checked:
+
+- Text is made plain and truncated. Control, format, tag and other invisible characters are
+  dropped.
+- Ids, CVEs, CWEs and logins are kept only if they have the right form, and CVSS vectors only if
+  they look like one.
+- The advisory link is built from the forge and the repository, not copied from the input.
+- An advisory without a valid id or state is skipped. The command reports it, with its id only
+  under `--unpublished`, and the file and the page show how many were skipped.
+- The command fails on input that is not advisories (such as a failed fetch), on an advisory
+  that links to another repository, on input where nothing can be read, and on empty input. A
+  repository with no advisories gives an empty list.
+
+### Linked issues and pull requests
+
+`security linked --repo <owner>/<name> --unpublished` reads a repository's issues and pull
+requests from the forge's API output on stdin, and writes `security/linked.json`. One is about
+an advisory when its description names the advisory's GHSA id, or its CVE id once it has one,
+alone or in a link; nothing else ties them. The file has the number, title and state of each,
+and only the ids from its description. `--forge` is as for `security advisories`. It fails if
+one of them has an `html_url` or `url` of another repository or forge, so leave those in if the
+fetch is cut down. Empty input, as a failed fetch gives, fails: a repository with none gives an
+empty list.
+
+```sh
+set -euo pipefail
+gh api --paginate "repos/<owner>/<name>/issues?state=all&per_page=100" \
+  | security linked --repo <owner>/<name> --unpublished > linked.json.new
+mv linked.json.new <data>/security/linked.json
+```
+
 ## oncall
 
 `oncall` (`plugins/oncall/src/bin/oncall.rs`) is the rotation from the command line, and what whoever is
@@ -419,7 +642,7 @@ cargo build --release --locked --bin oncall --bin yearindex
 target/release/yearindex "$SITE"                # the indexes of the years, beside the reports
 cargo build --release --locked -p crusti-sdk --features cli --bin labels
 target/release/labels < labels.yaml > "$SITE/labels.json"   # the site's labels, if it has any
-python3 -m http.server -d "$SITE" 8000          # then http://localhost:8000/ci/index.html
+python3 -m http.server --bind 127.0.0.1 -d "$SITE" 8000   # then http://127.0.0.1:8000/ci/index.html
 ./look.sh "$SITE" "$PAGES" pages.yaml           # screenshot and check each page in pages.yaml
 ```
 
@@ -438,7 +661,7 @@ needs `node` (18 or later): `plugins.sh` uses it to read the plugins' manifests.
 
 The `site` job in `.github/workflows/rust.yml` does the above when `rust/` changes, in pull
 requests and on `main`. It uploads `crusti-preview`, the site with the reports there are now
-beside it (serve it with `python3 -m http.server` and open `/ci/index.html`), and
+beside it (serve it with `python3 -m http.server --bind 127.0.0.1` and open `/ci/index.html`), and
 `crusti-pages`, a screenshot and the DOM of each page in `pages.yaml`.
 
 It also packages `crusti-<version>.tar.gz`, the site alone under `ci/`,

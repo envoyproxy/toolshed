@@ -139,6 +139,50 @@ tasks:
 oncalled:
   route: '2026'
   has: '<a class="badge rate-none" href="#/oncall"[^>]*><span class="state[a-z ]*"[^>]*>on-call</span>'
+# The made-up advisories: the default list of those needing work, what there is to do,
+# and a filter link.
+security:
+  route: 'security'
+  has: '<h1>Security / Advisories</h1>.*Waiting for triage.*href="#/security?state=triage"[^>]*>1</a>'
+# The one draft that has all its details.
+securitycomplete:
+  route: 'security?resolution=complete'
+  has: '<option value="complete">Details complete (1)</option>.*href="#/security?advisory=GHSA-3333-3333-3333"'
+# Its count says on hover that whether there is a fix is not known.
+securityfix:
+  route: 'security'
+  has: 'title="[^"]*Whether a fix has landed is not known here."[^>]*>Draft, details complete<'
+# When each file was collected.
+securitycollected:
+  route: 'security'
+  has: 'Collected.*advisories [0-9-]* [0-9:]* UTC, issues and pull requests [0-9-]* [0-9:]* UTC, labels [0-9-]* [0-9:]* UTC'
+# A search that finds only what the default state hides says so, with a link to it.
+securityhidden:
+  route: 'security?q=4444'
+  has: 'None is in the state that is listed.*href="#/security?state=all&amp;q=4444"[^>]*>Show 1 in other states'
+# The list starts on the advisories still open, in triage or draft.
+securityopen:
+  route: 'security'
+  has: '<option value="">Open</option>.*class="state">draft<.*class="state">triage<'
+# The header shield links to the advisories and shows how many are in triage or draft.
+securitybadge:
+  route: ''
+  has: 'class="badges security"><a[^>]*href="#/security"[^>]*><span class="icon"><svg[^>]*><path[^>]*></path></svg></span>3</a>'
+# An advisory page: its title and its fields, and the issues and pull requests that name it.
+securityadvisory:
+  route: 'security?advisory=GHSA-3333-3333-3333'
+  has: '<h1>Security / Advisory / GHSA-3333-3333-3333</h1>.*<table class="list advisory">.*CVE-2099-10003'
+securityadvisorylinked:
+  route: 'security?advisory=GHSA-3333-3333-3333'
+  has: 'href="https://forge.example/acme/widget/issues/200"'
+# Its page says what state the pull requests that name it are in.
+securityadvisorypulls:
+  route: 'security?advisory=GHSA-3333-3333-3333'
+  has: 'title="Whether a fix has landed is not known here."[^>]*>Linked pull requests<.*1 merged'
+# The list of the drafts, which the menu says are asked for.
+securitydrafts:
+  route: 'security?state=draft'
+  has: '<option value="draft">Draft (2)</option>.*class="state">draft<.*class="state">draft<'
 # A branch which has no badges, whose tools are still at the right.
 legacy:
   route: '2026/release/v1.36'

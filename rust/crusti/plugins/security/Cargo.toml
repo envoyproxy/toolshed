@@ -1,0 +1,12 @@
+# The security plugin (a repository's security advisories) and the `security`
+# command, which writes the files the plugin reads.
+[package]
+name = "crusti-security"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+crusti-sdk.workspace = true
+serde.workspace = true
+serde_json.workspace = true
