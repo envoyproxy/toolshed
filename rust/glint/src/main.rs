@@ -23,11 +23,17 @@ struct LintResult {
     summary: Summary,
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct Summary {
     total_files: usize,
     files_with_issues: usize,
     total_issues: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    skipped: usize,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -49,6 +55,8 @@ struct FixSummary {
     total_files: usize,
     files_fixed: usize,
     total_fixes: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    skipped: usize,
 }
 
 fn main() -> Result<()> {
@@ -67,6 +75,23 @@ fn main() -> Result<()> {
         eprintln!("No files to process");
         return Ok(());
     }
+
+    // Binary files are skipped quietly; a file that cannot be read is a real
+    // error and fails the run.
+    let mut files = Vec::new();
+    let mut skipped = 0;
+    let mut read_error = false;
+    for file in all_files {
+        match files::is_binary(&file) {
+            Ok(true) => skipped += 1,
+            Ok(false) => files.push(file),
+            Err(e) => {
+                eprintln!("Error reading {}: {}", file.display(), e);
+                read_error = true;
+            }
+        }
+    }
+    let all_files = files;
 
     if args.fix {
         let mut fixed_files = HashMap::new();
@@ -102,11 +127,7 @@ fn main() -> Result<()> {
             }
         }
 
-        if error_count > 0 {
-            std::process::exit(1);
-        }
-
-        if !fixed_files.is_empty() {
+        if !fixed_files.is_empty() || skipped > 0 {
             let files_fixed = fixed_files.len();
             let total_fixes: usize = fixed_files
                 .values()
@@ -124,10 +145,15 @@ fn main() -> Result<()> {
                     total_files: total_files_checked,
                     files_fixed,
                     total_fixes,
+                    skipped,
                 },
             };
 
             println!("{}", serde_json::to_string_pretty(&result)?);
+        }
+
+        if error_count > 0 || read_error {
+            std::process::exit(1);
         }
 
         return Ok(());
@@ -161,11 +187,12 @@ fn main() -> Result<()> {
             total_files,
             files_with_issues,
             total_issues,
+            skipped,
         },
     };
 
     println!("{}", serde_json::to_string_pretty(&result)?);
-    if files_with_issues > 0 || had_error.load(Ordering::Relaxed) {
+    if files_with_issues > 0 || had_error.load(Ordering::Relaxed) || read_error {
         std::process::exit(1);
     }
     Ok(())

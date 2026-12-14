@@ -3,7 +3,21 @@ use crate::check;
 use anyhow::{Context, Result};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::path::{Path, PathBuf};
+
+/// Whether a file looks binary, by a NUL byte in its first chunk, as git does.
+/// A binary file is skipped rather than lint as text. An error here (the file
+/// cannot be read) is a real error, and is returned.
+pub fn is_binary(path: &Path) -> Result<bool> {
+    let mut file = std::fs::File::open(path)
+        .with_context(|| format!("Failed to open file: {}", path.display()))?;
+    let mut buf = [0u8; 8192];
+    let read = file
+        .read(&mut buf)
+        .with_context(|| format!("Failed to read file: {}", path.display()))?;
+    Ok(buf[..read].contains(&0))
+}
 
 fn is_zero(n: &usize) -> bool {
     *n == 0

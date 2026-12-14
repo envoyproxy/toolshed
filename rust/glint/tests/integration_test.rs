@@ -208,6 +208,60 @@ fn test_bad5_txt() {
     run_glint_test("bad5.txt", false);
 }
 
+// A binary file is skipped quietly and counted, not linted as text.
+#[test]
+fn test_binary_bin() {
+    run_glint_test("binary.bin", true);
+}
+
+// A binary file alongside a text file with issues: the binary is skipped and
+// the text file is still reported, and the run fails for the text file.
+#[test]
+fn test_binary_skipped_beside_text() {
+    let dir = TempDir::new().expect("temp dir");
+    fs::write(dir.path().join("image.bin"), b"\x89PNG\x00\x00bytes\x00").unwrap();
+    fs::write(dir.path().join("code.txt"), "trailing \nok\n").unwrap();
+
+    let output = Command::new("cargo")
+        .args(["run", "--quiet", "--", dir.path().to_str().unwrap()])
+        .output()
+        .expect("run glint");
+
+    assert_eq!(output.status.code(), Some(1), "expected failure for the text file");
+    let json: Value = serde_json::from_str(&String::from_utf8_lossy(&output.stdout))
+        .expect("json output");
+    assert_eq!(json["summary"]["skipped"], 1, "the binary file is skipped");
+    assert_eq!(json["summary"]["total_files"], 1, "only the text file is checked");
+    assert_eq!(json["summary"]["files_with_issues"], 1);
+    let files = json["files"].as_object().unwrap();
+    assert_eq!(files.len(), 1);
+    assert!(files.keys().next().unwrap().ends_with("code.txt"));
+    assert!(String::from_utf8_lossy(&output.stderr).is_empty(), "skipping is quiet");
+}
+
+// A file that cannot be read fails the run, rather than only warning.
+#[test]
+fn test_unreadable_file_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new().expect("temp dir");
+    let path = dir.path().join("secret.txt");
+    fs::write(&path, "data\n").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+
+    // Readable by root regardless of mode; skip the assertion when running as root.
+    let readable = fs::File::open(&path).is_ok();
+    let output = Command::new("cargo")
+        .args(["run", "--quiet", "--", path.to_str().unwrap()])
+        .output()
+        .expect("run glint");
+    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o644));
+
+    if !readable {
+        assert_eq!(output.status.code(), Some(1), "an unreadable file fails the run");
+        assert!(!String::from_utf8_lossy(&output.stderr).is_empty(), "it says why");
+    }
+}
+
 // Fix tests
 #[test]
 fn test_fix_bad_txt() {
