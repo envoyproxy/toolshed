@@ -397,9 +397,17 @@ jobs:
     - name: Build yearindex
       run: cargo build --release --locked -p crusti-sdk --bin yearindex
       working-directory: rust/crusti
-    # The site's labels, written from the YAML a site keeps them in.
+    # The site's labels, written from the YAML a site keeps them in. The command needs a feature
+    # that is off by default, so the tests of the workspace leave it out.
+    - name: Test labels
+      run: cargo test --locked -p crusti-sdk --features cli --bin labels
+      working-directory: rust/crusti
     - name: Build labels
       run: cargo build --release --locked -p crusti-sdk --features cli --bin labels
+      working-directory: rust/crusti
+    # The security command, which writes the plugin's files from forge data. Not built for the web.
+    - name: Build security
+      run: cargo build --release --locked -p crusti-security --bin security
       working-directory: rust/crusti
     - name: Install trunk
       run: |
@@ -474,6 +482,18 @@ jobs:
     # Only to be looked at: it is not in what is released.
     - name: Add an example rotation, if there is none
       run: ./example.sh "${RUNNER_TEMP}/site" target/release/oncall
+      working-directory: rust/crusti
+    # Preview only: made-up advisories, issues and labels, written by `security` and `labels`.
+    - name: Add example advisories
+      run: |
+        mkdir -p "${RUNNER_TEMP}/site/security"
+        target/release/security advisories --repo acme/widget --forge https://forge.example --unpublished \
+            < plugins/security/example.json \
+            > "${RUNNER_TEMP}/site/security/advisories.json"
+        target/release/security linked --repo acme/widget --forge https://forge.example --unpublished \
+            < plugins/security/example-issues.json \
+            > "${RUNNER_TEMP}/site/security/linked.json"
+        target/release/labels --unpublished < plugins/security/example-labels.yaml > "${RUNNER_TEMP}/site/labels.json"
       working-directory: rust/crusti
     # Each kind of page, as a browser shows it, from the reports there are now. As those change,
     # what is looked for in them may not be there any more, which fails pull requests, to be
@@ -588,6 +608,23 @@ jobs:
       with:
         name: rust-artifacts-labels-${{ steps.crusti-version.outputs.version }}-amd64
         path: labels-${{ steps.crusti-version.outputs.version }}-amd64
+        retention-days: 30
+    # Released with the other bins, to write the files the security plugin reads.
+    - name: Package security
+      run: |
+        strip target/release/security
+        cp target/release/security "${GITHUB_WORKSPACE}/security-${VERSION}-amd64"
+      env:
+        VERSION: ${{ steps.crusti-version.outputs.version }}
+      working-directory: rust/crusti
+    # With the labels command beside it, as a site with the security plugin can have
+    # labels on its advisories.
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: rust-artifacts-security-${{ steps.crusti-version.outputs.version }}-amd64
+        path: |
+          security-${{ steps.crusti-version.outputs.version }}-amd64
+          labels-${{ steps.crusti-version.outputs.version }}-amd64
         retention-days: 30
 
   status:
