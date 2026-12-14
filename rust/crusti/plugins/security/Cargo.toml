@@ -1,5 +1,5 @@
-# The security plugin (a repository's security advisories) and the `security`
-# command, which writes the files the plugin reads.
+# The security plugin (a repository's security advisories and security releases) and the
+# `security` command, which writes the files the plugin reads.
 [package]
 name = "crusti-security"
 version.workspace = true
@@ -10,3 +10,9 @@ publish = false
 crusti-sdk.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+# Dependencies of the `security` command only. They are not built for the web.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+serde_yaml = "0.9"
+# Finds a branch's patch commits. The patch text comes from `git format-patch`.
+gix = { version = "0.91", default-features = false, features = ["sha1", "revision"] }

@@ -1,0 +1,81 @@
+# Made-up security releases for the made-up advisories in example.json.
+pulls: acme/widget-fixes
+# Patch branches on top of upstream branches.
+sets:
+- {name: fixes, branch: "fixes/{line}", upstream: "base/{line}"}
+- {name: later, branch: "later/{line}", upstream: "later-base/{line}"}
+- {name: more, branch: "more/{line}", upstream: "more-base/{line}"}
+# The checks for each advisory in a release, in grid column order. `signed` lists the labels
+# (from example-labels.yaml) that sign off a hand-written field.
+checks:
+- {check: score, signed: ["advisory:score-ok", "advisory:ok"]}
+- {check: description, signed: ["advisory:description-ok", "advisory:ok"]}
+- {check: weakness, title: CWE, signed: ["advisory:ok"]}
+- {check: versions, signed: ["advisory:ok"]}
+- {check: credits, signed: ["advisory:ok"]}
+- cve
+- ghsa
+- fix
+- review
+- lines
+# Labels that pass every check of an accepted advisory, whatever it still lacks.
+override: [advisory:override]
+# Labels that say a review found issues in a fix, even one that has landed.
+review_issues: [review:issues]
+# The embargo starts this many days before a release, unless the release sets its own.
+embargo_days: 21
+releases:
+- name: 2099 January
+  slug: 2099-01
+  target: 2099-01-20
+  fix_lead: lead1
+  release_manager: manager1
+  branches: ["release/v1.2", "release/v1.1"]
+  patches: {main: 100, release/v1.2: 110, release/v1.1: 111}
+  note: An example of a note on a release.
+  # Other dates for the calendar.
+  dates:
+  - {name: Distributors told, from: 2099-01-13}
+  - {name: Patches frozen, from: 2099-01-16, to: 2099-01-19}
+  advisories:
+  - ghsa: GHSA-3333-3333-3333
+    fix: 101
+    reviewed: true
+    landed: 2099-01-05
+    backports: {release/v1.2: 102, release/v1.1: 103}
+    backported: 2099-01-08
+    impact: An example of who is impacted.
+  - ghsa: GHSA-2222-2222-2222
+    fix: 104
+    reviewed: true
+    landed: 2099-01-06
+    backports: {release/v1.2: 105}
+  - ghsa: GHSA-4444-4444-4444
+    fix: 106
+    backports: {release/v1.2: 107, release/v1.1: 108}
+    note: An example of a note.
+  dropped:
+  - ghsa: GHSA-1111-1111-1111
+    fix: 109
+    why: "An example of why an advisory was dropped, with #109 in it."
+# One whose branch has its fixes and nothing else.
+- name: 2099 March
+  slug: 2099-03
+  set: later
+  target: 2099-03-17
+  advisories:
+  - ghsa: GHSA-1111-1111-1111
+    fix: 120
+# One whose branch also has a patch for an advisory of no release, so it cannot.
+- name: 2099 June
+  slug: 2099-06
+  set: more
+  target: 2099-06-16
+  advisories:
+  - ghsa: GHSA-6666-6666-6666
+    fix: 130
+- name: 2024 October
+  slug: 2024-10
+  target: 2024-10-14
+  released: 2024-10-15
+  branches: ["release/v1.1"]
