@@ -11,8 +11,11 @@
 //! If there is none of the plugin's data and no `labels.json`, it fails, as it was most likely
 //! given the wrong directory, unless it is given `--allow-none`.
 //!
-//! What is JSON is read, and only its keys and values count, so a text in it can quote the mark.
-//! Anything else is searched as text, and fails if it so much as quotes it.
+//! What is JSON is read for its keys and values, so a text in it can mention the mark, as a title
+//! that says `unpublished: true` does. But each text and key in it, once decoded, fails if it has
+//! exactly what the commands write, `"unpublished":true` or `"kind":"security/` with no spaces:
+//! then it has some of a file of theirs, as a log that is in a report can. Anything else is
+//! searched as text, and fails if it so much as quotes the mark.
 //!
 //! It says which files fail and why, and never what is in them. It cannot see into archives or
 //! compressed files, or text in another encoding, such as UTF-16, and what is written in a field
@@ -148,6 +151,18 @@ impl Says {
         Says { unpublished: keyed(&bare, "unpublished", "true"), labelled: named || keyed(&bare, "kind", KIND), just: String::new() }
     }
 
+    /// What a string in some JSON says, a key or a value: that it has the marks just as the
+    /// commands write them, and, if it is itself a JSON object or list, what that says.
+    fn of_string(text: &str) -> Says {
+        let mut says = Says { unpublished: text.contains(WRITTEN.0), labelled: text.contains(WRITTEN.1), just: text.to_ascii_lowercase() };
+        if text.trim_start().starts_with(['{', '['])
+            && let Ok(within) = serde_json::from_str::<Says>(text)
+        {
+            says.add(&within);
+        }
+        says
+    }
+
     /// Adds what a part of it says.
     fn add(&mut self, part: &Says) {
         self.unpublished |= part.unpublished;
@@ -157,6 +172,9 @@ impl Says {
 
 /// What the kinds of the plugin start with.
 const KIND: &str = "security/";
+
+/// The marks just as the commands write them (`cli::written`).
+const WRITTEN: (&str, &str) = ("\"unpublished\":true", "\"kind\":\"security/");
 
 /// Read from the whole of some JSON, each key as it comes, so that one that is given twice is
 /// seen both times. A string that is itself a JSON object or list is read as well.
@@ -196,8 +214,7 @@ impl<'de> Visitor<'de> for Reader {
     }
 
     fn visit_str<E>(self, text: &str) -> Result<Says, E> {
-        let within = if text.trim_start().starts_with(['{', '[']) { serde_json::from_str(text).unwrap_or_default() } else { Says::default() };
-        Ok(Says { just: text.to_ascii_lowercase(), ..within })
+        Ok(Says::of_string(text))
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<Says, A::Error> {
@@ -212,6 +229,7 @@ impl<'de> Visitor<'de> for Reader {
         let mut says = Says::default();
         while let Some((key, value)) = object.next_entry::<String, Says>()? {
             says.add(&value);
+            says.add(&Says::of_string(&key));
             says.unpublished |= key.eq_ignore_ascii_case("unpublished") && value.just == "true";
             says.labelled |= key.eq_ignore_ascii_case("kind") && value.just.starts_with(KIND);
         }
@@ -332,7 +350,7 @@ mod tests {
     fn everything_under_the_plugins_directory_is_its_own() {
         let dir = Dir::new("own");
         dir.put("labels.json", LABELS);
-        for name in ["security/linked.json", "security/other.json", "security/advisories.json.new", "security/a/b/other.json", "Security/other.json", "x/SECURITY/y/index.html"] {
+        for name in ["security/linked.json", "security/releases.json", "security/branches.json", "security/patches.json", "security/other.json", "security/advisories.json.new", "security/a/b/other.json", "Security/other.json", "x/SECURITY/y/index.html"] {
             dir.fails(name, r#"{"unpublished": false}"#, "is not one that can be public");
         }
         dir.put("a/Security/b/advisories.json", advisories(&[]));
@@ -410,6 +428,28 @@ mod tests {
         }
         let deep = format!("{}{{\"unpublished\": true}}{}", "[".repeat(500), "]".repeat(500));
         dir.fails("report.json", deep, "is marked as unpublished");
+    }
+
+    #[test]
+    fn what_the_commands_write_is_found_in_a_text_in_json() {
+        let dir = Dir::new("within");
+        dir.put("labels.json", LABELS);
+        // A report with a log of what a command wrote, whole, cut short, or in JSON in that.
+        let made = advisories(&["--unpublished"]);
+        let log = format!("2099-01-01T00:00:00Z + cat advisories.json\n{made}done\n");
+        let cut = format!("...{}", &made[made.find("\"unpublished\"").unwrap()..][..30]);
+        for log in [log.clone(), cut, json!({"log": log}).to_string()] {
+            dir.fails("report.json", json!({"jobs": [{"name": "data", "log": log}]}).to_string(), "is marked as unpublished");
+            dir.fails("report.json", json!({"jobs": {&log: 1}}).to_string(), "is marked as unpublished");
+        }
+        let given = format!("wrote {LABELLED}").replace("\": ", "\":");
+        dir.fails("report.json", json!({"log": &given}).to_string(), "has labels of advisories");
+        dir.fails("report.json", json!({&given: null}).to_string(), "has labels of advisories");
+        // A text that only speaks of it passes.
+        for text in ["Set unpublished: true in the config", "Write \"unpublished\": true to the file", "\"unpublished\":false", "\"kind\": \"security/advisory\""] {
+            dir.put("report.json", json!({"commits": [{"title": text, text: 1}]}).to_string());
+            assert!(dir.check().is_ok(), "{text}: {:?}", dir.check());
+        }
     }
 
     #[test]

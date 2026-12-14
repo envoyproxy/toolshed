@@ -3,6 +3,8 @@
   color-scheme: light dark;
   --text: light-dark(#1d2125, #e4e6e8);
   --muted: light-dark(#6b737b, #9aa1a8);
+  /* The same on a shade, where it needs more to be read. */
+  --muted-shaded: color-mix(in oklab, var(--muted) 78%, var(--text));
   --line: light-dark(#e3e6e8, #33393f);
   --stripe: light-dark(rgba(0, 0, 0, 0.025), rgba(255, 255, 255, 0.03));
   --page: light-dark(#ffffff, #16191c);
@@ -90,7 +92,7 @@ h2 { font-size: 1.1em; margin: 1.4em 0 0.4em; }
 .rate-90 { background: var(--rate-90); }
 .rate-80 { background: var(--rate-80); }
 .rate-0 { background: var(--rate-0); }
-.rate-none { background: var(--rate-none); color: var(--muted); }
+.rate-none { background: var(--rate-none); color: var(--muted-shaded); }
 
 table { border-collapse: separate; border-spacing: 2px; }
 th { text-align: left; font-weight: 600; }
@@ -376,7 +378,7 @@ th.cancelled { color: var(--cancelled-text); }
 th.passed a, th.failed a, th.cancelled a { color: inherit; }
 /* A heading that links somewhere: a pointer over the link, not the help mark, and an underline
    to tell it from a plain heading. */
-th:is(.passed, .failed, .cancelled) a:not(.sort) { cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; text-decoration-color: color-mix(in srgb, currentColor 55%, transparent); }
+th:is(.passed, .failed, .cancelled, .health) a:not(.sort) { cursor: pointer; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; text-decoration-color: color-mix(in srgb, currentColor 55%, transparent); }
 .found td:first-child, .found td:nth-child(2) { white-space: nowrap; }
 .commits td.not-green, .found td.not-green { min-width: 16em; }
 .commits td.tests, .found td.tests { min-width: 13em; }
@@ -430,6 +432,7 @@ a.to-run { white-space: nowrap; }
 .line .grid, .columns .grid { stroke-dasharray: 1 5; stroke-linecap: round; }
 .line .grid.base, .columns .grid.base { stroke-dasharray: none; }
 .list tr.quiet th, .list tr.quiet td { color: var(--muted); font-weight: normal; }
+.list tr.quiet td.rate-none { color: var(--muted-shaded); }
 
 /* Who is on-call: each shift a line, and the one it is now stands out. */
 .shifts td, .shifts th { border-bottom: 1px solid var(--line); }
@@ -448,10 +451,10 @@ img.avatar { width: 1.25em; height: 1.25em; border-radius: 50%; vertical-align: 
 .calendar { --shade: color-mix(in oklab, var(--muted) 7%, var(--page)); max-width: 60em; margin: 0 auto; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--page); }
 .calendar .week { display: grid; grid-template-columns: repeat(7, 1fr); align-content: start; gap: 2px; min-height: 4.6em; padding: 0.4em 0.4em 0.6em; border-bottom: 1px solid var(--line); background: linear-gradient(to right, var(--shade) calc(100% / 7), transparent 0, transparent calc(600% / 7), var(--shade) 0); }
 .calendar .week:last-child { border-bottom: 0; }
-.calendar .weekdays { min-height: 0; color: var(--muted); font-size: 0.9em; padding: 0.4em; background: color-mix(in oklab, var(--muted) 13%, var(--page)); }
+.calendar .weekdays { min-height: 0; color: var(--muted-shaded); font-size: 0.9em; padding: 0.4em; background: color-mix(in oklab, var(--muted) 13%, var(--page)); }
 .calendar .weekdays span, .calendar .date { padding: 0 0.5em; }
 .calendar .date { font-variant-numeric: tabular-nums; }
-.calendar .date.other { color: var(--muted); }
+.calendar .date.other { color: var(--muted-shaded); }
 .calendar .date.today { justify-self: start; margin-left: 0.2em; padding: 0 0.45em; border-radius: 1em; background: var(--text); color: var(--page); font-weight: 700; }
 /* A shift is a wash of its hue, with an edge of it, and its name is in the ink of the page. */
 .calendar .shift { --hue: var(--muted); --wash: 14%; padding: 0.3em 0.5em 0.3em 0.7em; border-radius: 4px; background: color-mix(in oklab, var(--hue) var(--wash), var(--page)); box-shadow: inset 4px 0 0 var(--hue); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -650,29 +653,98 @@ h2 > .status.cancelled { background: var(--cancelled); }
 /* The security plugin. */
 /* What scrolls the list is what its contents are placed against, or the text that is hidden in
    its headings would widen the page. */
-.scroll:has(> table.advisories) { position: relative; }
+.scroll:has(> :is(table.advisories, table.progress, table.releases, table.release-branches, table.branches, table.patches, table.dropped, table.candidates)) { position: relative; }
+/* Where a column does not apply to a row, as the release of a report in triage. */
+table.advisories td.release .said.quiet { opacity: 0.6; }
 /* Short values in the advisories table stay on one line. */
-table.advisories :is(.state, .severity, .versions, .linked, .comments, .age, .updated) { white-space: nowrap; }
+table.advisories :is(.state, .severity, .versions, .release, .linked, .comments, .age, .updated) { white-space: nowrap; }
 /* The squares of a draft's resolution stay on one line; what is said in their place can wrap. */
 table.advisories td.resolution:has(> .run) { white-space: nowrap; }
-/* An advisory in the list: the end of its id, then its title on one line, cut with an ellipsis
-   where it does not fit. */
-table.advisories tbody th.advisory { max-width: 24em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A grid of squares in column groups: a rule before each group, and banded branch columns. */
+table.progress th.advisory, table.progress th.fix, table.progress th.branch { font-size: 0.85em; text-align: center; padding-inline: 0.4em; }
+table.progress td.advisory, table.progress td.fix, table.progress td.branch { text-align: center; padding-inline: 0.4em; }
+table.progress :is(th, td):is(.advisory, .fix, .branch) { width: 3.7em; min-width: 3.7em; max-width: 3.7em; box-sizing: border-box; }
+table.progress :is(th, td):not(.advisory) + .advisory,
+table.progress :is(th, td):not(.fix) + .fix,
+table.progress :is(th, td):not(.branch) + .branch { border-left: 2px solid var(--line); }
+table.progress th.branch { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+table.progress th.branch a { overflow-wrap: anywhere; }
+/* An advisory in a release's branches table or the advisories list: the end of its id, then its
+   title on one line, cut with an ellipsis where it does not fit. */
+:is(table.release-branches, table.dropped, table.candidates) tbody th.title, table.advisories tbody th.advisory { max-width: 24em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A grid's square in a release's branches table: whether the advisory is complete. */
+table.release-branches :is(th, td).square { text-align: center; width: 3.7em; padding-inline: 0.4em; font-size: 0.85em; }
+table.release-branches th.square { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* Lists of advisories under a release: one band per row, with no gaps between its cells. */
+:is(table.dropped, table.candidates) { width: 100%; min-width: 48em; table-layout: fixed; }
+/* The same widths in each, so their columns line up. */
+:is(table.dropped, table.candidates) th.order { width: 2.1em; }
+:is(table.dropped, table.candidates) th.title { width: 40%; }
+:is(table.dropped, table.candidates) th.related { width: 10em; }
+:is(table.dropped, table.candidates) th.state { width: 8em; }
+:is(table.dropped, table.candidates) tbody th.title { max-width: none; }
+:is(table.release-branches, table.dropped, table.candidates) { border-spacing: 0; }
+:is(table.dropped, table.candidates) :is(th, td) { padding-block: 0.3em; }
+/* The branch tables, one per release, share their column widths so they line up. */
+/* On a narrow screen they keep room for what is in them, and scroll. */
+table.branches { table-layout: fixed; min-width: 78em; }
+table.branches th:nth-child(1) { width: 2.9em; }
+/* The pull request and CI marks sit close to each other and to the branch. */
+table.branches :is(th, td):is(:nth-child(1), :nth-child(2)) { padding-left: 0; padding-right: 0.35em; overflow-wrap: normal; white-space: nowrap; }
+table.branches th:nth-child(2) { width: 1.7em; }
+table.branches th:nth-child(3) { width: 18%; }
+table.branches th:nth-child(4) { width: 16%; }
+table.branches th:nth-child(5) { width: 20%; }
+table.branches th:nth-child(6) { width: 9%; }
+table.branches th:nth-child(7) { width: 6%; }
+table.branches th:nth-child(8) { width: 8%; }
+table.branches :is(th, td) { overflow-wrap: anywhere; }
+/* The counts, patches and fixes, are right-aligned, with room before the next column. */
+table.branches :is(th, td):is(:nth-child(7), :nth-child(8)) { text-align: right; padding-right: 1.2em; white-space: nowrap; }
+/* On a narrow screen a branch's patches scroll under what is said of each, which stays in view. */
+@media (max-width: 40em) {
+  table.patches :is(th, td):last-child { position: sticky; right: 0; max-width: 8.5em; padding-left: 0.6em; border-left: 1px solid var(--line); background: var(--page); overflow-wrap: break-word; }
+  table.patches tbody tr:nth-child(even) > :last-child { background: linear-gradient(var(--stripe), var(--stripe)), var(--page); }
+}
+/* The releases list: each cell on one line, apart from the note, which takes what is left. */
+table.releases :is(th, td):not(:last-child) { white-space: nowrap; }
+table.releases td:last-child { min-width: 12em; }
+/* A release's vulnerabilities on one line, and those dropped from it on the next. */
+table.releases td.vulnerabilities > * + * { line-height: 12px; margin-top: 2px; }
+table.releases td.vulnerabilities .run { vertical-align: top; }
+/* A branch's column heading: a square for its health before the line, which keeps its colour. */
+th.health { color: var(--muted); white-space: nowrap; }
+th.health a { color: var(--link); }
+th.health::before { content: ""; display: inline-block; width: 0.7em; height: 0.7em; border-radius: 2px; margin-right: 0.4em; vertical-align: -0.05em; background: var(--cancelled); }
+th.health.passed::before { background: var(--ok); }
+th.health.failed::before { background: light-dark(#b3443c, #d0473f); }
 /* The row under the pointer, lightly lit over whatever shading its cells have. */
-table.advisories tbody tr:hover > :is(th, td) {
+:is(table.progress, table.advisories) tbody tr:hover > :is(th, td) {
   background-image: linear-gradient(light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 6%)), light-dark(rgb(0 0 0 / 5%), rgb(255 255 255 / 6%)));
 }
+/* An advisory's labels, one under another. */
+table.progress td.labels .tag { display: table; margin: 0 0 0.25em 0; font-size: 0.75em; }
+table.progress th.labels, table.progress td.labels { padding-left: 0.8em; text-align: left; }
 /* An advisory's labels, small, on the line under its title, wrapping as they need. */
 table.advisories th.advisory > div { white-space: normal; margin-top: 0.2em; }
 table.advisories th.advisory .tag { font-size: 0.75em; margin: 0 0.3em 0.2em 0; }
-/* What there is to do, above the list: as narrow as what is in it. */
+:is(table.progress, table.release-branches, table.dropped, table.candidates) .order { width: 1.5em; padding-right: 0.6em; color: var(--muted); text-align: right; }
+/* The advisory's summary matters most. It may be long, so it wraps in a column of its own
+   width. Its short id after it is quieter. */
+table.progress th.title { min-width: 14em; max-width: 30em; text-align: left; overflow-wrap: anywhere; }
+table.progress th.title .muted { font-weight: normal; }
+table.progress td.cve { white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace, monospace; padding-inline: 0.6em; }
+table.progress .branch { background: color-mix(in srgb, var(--link) 8%, transparent); }
+/* What there is to do, above the list, and what a release or branch is: as narrow as what is in
+   it. */
 table.facts { width: auto; margin-bottom: 1.4em; }
 table.facts th { padding-right: 2em; }
+table.facts td { overflow-wrap: anywhere; }
 /* A name that says more on hover looks as the others do. */
 table.facts th .said { color: inherit; }
 /* The page subject under its title: larger, with space below it. */
 .subtitle .headline { font-size: 1.35em; font-weight: 600; margin: 1.4em 0 1em; overflow-wrap: anywhere; }
-table.linked { margin-bottom: 1.6em; }
+table.progress, table.linked { margin-bottom: 1.6em; }
 /* What is searched for wraps as well, however long. */
 .matching { overflow-wrap: anywhere; margin-bottom: 0.8em; }
 /* Long values and titles wrap, rather than widen the page. The number and state beside a title

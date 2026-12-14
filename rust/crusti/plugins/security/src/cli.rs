@@ -1,7 +1,7 @@
-//! The `security` command, which writes the files the plugin reads. `security linked` writes only
-//! what is under embargo, so it needs `--unpublished`, and its file says `"unpublished": true`.
-//! `security check-public <dir>` fails if a directory to be published has any such file
-//! (`public`).
+//! The `security` command, which writes the files the plugin reads. `security releases`,
+//! `branches`, `patches` and `linked` write only what is under embargo, so they need
+//! `--unpublished`, and their files say `"unpublished": true`. `security check-public <dir>` fails
+//! if a directory to be published has any such file (`public`).
 //!
 //! `security advisories --repo <owner>/<name> [--forge https://<host>] [--unpublished]` reads
 //! the repository's security advisories from the forge's API output on stdin, and writes the
@@ -40,12 +40,17 @@
 //! is what a failed fetch produces. So it never writes a file from the wrong data, or an empty
 //! file in place of real advisories.
 
+use super::releases::{Config, Releases};
 use super::{Advisories, Advisory, ELSEWHERE, SCHEMA, State, plain};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::Read;
 
 const USAGE: &str = "usage: security advisories --repo <owner>/<name> [--forge https://<host>] [--unpublished] < <advisories as JSON>
+       security releases --config <releases.yaml> [--forge https://<host>] --unpublished
+       security branches --config <releases.yaml> --wants [--health] --unpublished
+       security branches --config <releases.yaml> --unpublished < <fetched data as JSON>
+       security patches --config <releases.yaml> --clone <dir> --public <remote> --unpublished
        security linked --repo <owner>/<name> [--forge https://<host>] --unpublished < <issues and pull requests as JSON>
        security check-public <dir> [--allow-none]";
 
@@ -60,6 +65,9 @@ const UNPUBLISHED: &str = "--unpublished";
 pub fn run(args: &[String], input: impl Read, now: &str) -> Result<String, String> {
     match args.split_first().map(|(first, rest)| (first.as_str(), rest)) {
         Some(("advisories", rest)) => advisories_command(rest, input, now),
+        Some(("releases", rest)) => releases_command(rest, now),
+        Some(("branches", rest)) => branches_command(rest, input, now),
+        Some(("patches", rest)) => patches_command(rest, now),
         Some(("linked", rest)) => linked_command(rest, input, now),
         Some(("check-public", [dir])) => super::public::check(std::path::Path::new(dir), false),
         Some(("check-public", [dir, flag])) if flag == "--allow-none" => super::public::check(std::path::Path::new(dir), true),
@@ -106,6 +114,15 @@ impl<'a> Options<'a> {
         let forge = self.value("--forge").unwrap_or(GITHUB);
         if is_forge(forge) { Ok(forge) } else { Err(format!("not a forge: {forge}")) }
     }
+
+    /// Fails unless the caller said that the output may be embargoed. What these commands write
+    /// always is.
+    fn unpublished(&self, command: &str) -> Result<(), String> {
+        if self.has(UNPUBLISHED) {
+            return Ok(());
+        }
+        Err(format!("what `security {command}` writes is under embargo: give {UNPUBLISHED}, and keep it only where nobody else can read it"))
+    }
 }
 
 /// Whether this is a forge, `https://<host>`, where the host has only letters, digits, `-`
@@ -125,14 +142,62 @@ fn text_of(mut input: impl Read) -> Result<String, String> {
     Ok(text)
 }
 
+/// `security releases`: checks the hand-written releases and outputs them in the plugin's file
+/// format.
+fn releases_command(rest: &[String], now: &str) -> Result<String, String> {
+    let options = Options::read(rest, &[UNPUBLISHED], &["--config", "--forge"])?;
+    let (config, forge) = (options.value("--config")?, options.forge()?);
+    options.unpublished("releases")?;
+    written(&releases_of(config, forge, now)?)
+}
+
+/// Reads and checks the releases in a config file.
+fn releases_of(config: &str, forge: &str, now: &str) -> Result<Releases, String> {
+    let text = std::fs::read_to_string(config).map_err(|problem| format!("{config} cannot be read: {problem}"))?;
+    // The parser's message can quote the file, so only where the problem is is said.
+    let written: Config = serde_yaml::from_str(&text).map_err(|problem| {
+        let at = problem.location().map(|at| format!(": line {} column {}", at.line(), at.column())).unwrap_or_default();
+        format!("{config} is not a valid releases file{at}")
+    })?;
+    Releases::of_config(written, forge, now)
+}
+
+/// `security branches`: with `--wants`, outputs what to fetch for the branches the releases are
+/// cut from, and with `--health` also what to fetch for each branch's health, so a fetcher that
+/// does not know those requests keeps working. Otherwise reads the fetched data on stdin and
+/// outputs the branches in the plugin's file format. See `branches`.
+fn branches_command(rest: &[String], input: impl Read, now: &str) -> Result<String, String> {
+    let options = Options::read(rest, &[UNPUBLISHED, "--wants", "--health"], &["--config"])?;
+    let (config, wants, health) = (options.value("--config")?, options.has("--wants"), options.has("--health"));
+    if health && !wants {
+        return Err(USAGE.into());
+    }
+    options.unpublished("branches")?;
+    let releases = releases_of(config, GITHUB, now)?;
+    if wants {
+        return Ok(super::branches::wants(&releases, health));
+    }
+    let fetched: super::branches::Fetched = serde_json::from_str(&text_of(input)?).map_err(|problem| format!("the input is not valid fetched data: {}", super::place(&problem)))?;
+    written(&super::branches::Branches::of_forge(&releases, fetched, now)?)
+}
+
+/// `security patches`: outputs the patches on each branch that upcoming releases are cut from,
+/// as `git format-patch` writes them. Reads the branches from a clone. `--public` names the
+/// clone's remote whose branches are public; without it each line has a problem. See `patches`.
+fn patches_command(rest: &[String], now: &str) -> Result<String, String> {
+    let options = Options::read(rest, &[UNPUBLISHED], &["--config", "--clone", "--public"])?;
+    let (config, clone) = (options.value("--config")?, options.value("--clone")?);
+    options.unpublished("patches")?;
+    let releases = releases_of(config, GITHUB, now)?;
+    written(&super::patches::of_clone(&releases, std::path::Path::new(clone), options.value("--public").ok(), now)?)
+}
+
 /// `security linked`: outputs the repository's issues and pull requests that link to
 /// advisories.
 fn linked_command(rest: &[String], input: impl Read, now: &str) -> Result<String, String> {
     let options = Options::read(rest, &[UNPUBLISHED], &["--repo", "--forge"])?;
     let (repo, forge) = (options.value("--repo")?, options.forge()?);
-    if !options.has(UNPUBLISHED) {
-        return Err(format!("what `security linked` writes is under embargo: give {UNPUBLISHED}, and keep it only where nobody else can read it"));
-    }
+    options.unpublished("linked")?;
     written(&super::linked::Linked::of_forge(&text_of(input)?, forge, repo, now)?)
 }
 
@@ -299,14 +364,51 @@ mod tests {
     }
 
     #[test]
+    fn releases_written_make_the_file() {
+        let dir = std::env::temp_dir().join(format!("crusti-security-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("releases.yaml");
+        std::fs::write(&config, "pulls: acme/widget\nreleases:\n- name: Next\n  slug: next\n  advisories:\n  - ghsa: GHSA-cccc-cccc-cccc\n").unwrap();
+        let config = config.to_str().unwrap();
+        let said = run(&args(&["releases", "--config", config, "--forge", FORGE, "--unpublished"]), "".as_bytes(), "now").unwrap();
+        let made: Releases = serde_json::from_str(&said).unwrap();
+        assert_eq!((made.forge.as_str(), made.releases[0].advisories[0].ghsa.as_str()), (FORGE, "GHSA-cccc-cccc-cccc"));
+        std::fs::write(dir.join("releases.yaml"), "pulls: acme/widget\nrelease: []\n").unwrap();
+        assert!(run(&args(&["releases", "--config", config, "--unpublished"]), "".as_bytes(), "now").unwrap_err().contains("is not a valid releases file"));
+        assert!(run(&args(&["releases", "--config"]), "".as_bytes(), "now").unwrap_err().starts_with("usage"));
+        assert!(run(&args(&["releases", "--config", "/nowhere.yaml", "--unpublished"]), "".as_bytes(), "now").unwrap_err().contains("cannot be read"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_example_release_is_as_the_preview_is_checked_for() {
+        let examples = concat!(env!("CARGO_MANIFEST_DIR"), "/example-releases.yaml");
+        let advisories: Advisories = serde_json::from_str(&run(&args(&["advisories", "--repo", "acme/widget", "--forge", FORGE, "--unpublished"]), include_str!("../example.json").as_bytes(), "now").unwrap()).unwrap();
+        let releases: Releases = serde_json::from_str(&run(&args(&["releases", "--config", examples, "--forge", FORGE, "--unpublished"]), "".as_bytes(), "now").unwrap()).unwrap();
+        // Load the example labels, as the site has them.
+        let labels: crusti_sdk::labels::Labels = serde_yaml::from_str(include_str!("../example-labels.yaml")).unwrap();
+        let labels = crusti_sdk::labels::Labels::checked(labels, "2099-12-31T00:00:00Z").unwrap();
+        crusti_sdk::data::give(crusti_sdk::core::LABELS, "", crusti_sdk::data::Given::Loaded(serde_json::to_string(&labels).unwrap()));
+        // Load the example branches too, as the site has them.
+        let known: crate::branches::Branches = serde_json::from_str(&run(&args(&["branches", "--config", examples, "--unpublished"]), include_str!("../example-branches.json").as_bytes(), "now").unwrap()).unwrap();
+        let page = crate::releases::release(&releases, "2099-01", &crate::verdict::tests::fine("2099-01-10", Some(advisories), Some(known)), &Ok(std::rc::Rc::default()));
+        let pages = include_str!("../../../pages.yaml");
+        assert!(pages.contains("route: 'security?release=2099-01'"));
+        let crusti_sdk::view::Node::Table(facts) = &page[0] else { panic!("{:?}", page[0]) };
+        let crusti_sdk::view::Cell::Of(embargo) = &facts.rows[2][1] else { panic!() };
+        let crusti_sdk::view::Node::Text(said) = &embargo[0] else { panic!() };
+        assert!(pages.contains(&format!("Embargo.*{said}.*Release")), "{said}");
+    }
+
+    #[test]
     fn the_examples_make_the_pages_the_preview_is_checked_for() {
-        let read = |command: &str, input: &str| run(&args(&[command, "--repo", "acme/widget", "--forge", FORGE, "--unpublished"]), input.as_bytes(), "2099-02-02T00:00:00Z").unwrap();
-        let made: Advisories = serde_json::from_str(&read("advisories", include_str!("../example.json"))).unwrap();
-        let linked: crate::linked::Linked = serde_json::from_str(&read("linked", include_str!("../example-issues.json"))).unwrap();
+        let read = |command: &str, repo: &str, input: &str| run(&args(&[command, "--repo", repo, "--forge", FORGE, "--unpublished"]), input.as_bytes(), "2099-02-02T00:00:00Z").unwrap();
+        let made: Advisories = serde_json::from_str(&read("advisories", "acme/widget", include_str!("../example.json"))).unwrap();
+        let linked: crate::linked::Linked = serde_json::from_str(&read("linked", "acme/widget-fixes", include_str!("../example-issues.json"))).unwrap();
         // One of each kind is listed, and one draft has all its details, and a pull request.
         let listed = |query: &[(&str, &str)]| {
             let asked = crate::views::Asked::of(&query.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect::<Vec<_>>());
-            asked.listed(&made).into_iter().map(|advisory| advisory.id.as_str()).collect::<Vec<_>>()
+            asked.listed(&made, &crate::views::Standings::default()).into_iter().map(|advisory| advisory.id.as_str()).collect::<Vec<_>>()
         };
         assert_eq!((listed(&[("state", "triage")]).len(), listed(&[("state", "draft")]).len(), listed(&[("state", "all")]).len()), (1, 2, 6));
         assert_eq!(listed(&[("resolution", "complete")]), ["GHSA-3333-3333-3333"]);
@@ -316,9 +418,23 @@ mod tests {
 
     #[test]
     fn what_is_under_embargo_is_written_only_when_asked_and_says_so() {
-        let linked = |more: &[&str]| run(&args(&[&["linked", "--repo", "acme/widget"], more].concat()), "[]".as_bytes(), "now");
-        assert!(linked(&[]).unwrap_err().contains("under embargo: give --unpublished"));
-        assert!(linked(&["--unpublished"]).unwrap().contains("\"unpublished\":true"));
+        let dir = std::env::temp_dir().join(format!("crusti-security-flag-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("releases.yaml");
+        std::fs::write(&config, "pulls: acme/widget\n").unwrap();
+        let config = config.to_str().unwrap();
+        let branches = r#"{"branches": ["main"]}"#;
+        for (command, input) in [(vec!["releases", "--config", config], ""), (vec!["branches", "--config", config], branches), (vec!["branches", "--config", config, "--wants"], ""), (vec!["linked", "--repo", "acme/widget"], "[]"), (vec!["patches", "--config", config, "--clone", "."], "")] {
+            let problem = run(&args(&command), input.as_bytes(), "now").unwrap_err();
+            assert!(problem.contains("under embargo: give --unpublished"), "{command:?}: {problem}");
+            // There is no clone to read the patches of.
+            if command[0] == "patches" {
+                continue;
+            }
+            let said = run(&args(&[&command[..], &["--unpublished"]].concat()), input.as_bytes(), "now").unwrap();
+            assert!(command.contains(&"--wants") || said.contains("\"unpublished\":true"), "{command:?}: {said}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -328,6 +444,22 @@ mod tests {
             assert!(problem.contains("line ") && problem.contains(" column ") && !problem.contains("SECRET"), "{problem}");
         }
         assert_eq!(of("linked", r#"[{"number": 7, "state": "SECRET"}]"#), "#7 has an unknown state");
+        // What is wrong in the releases is said by where it is, and what was not fetched by its
+        // place in what is to be.
+        let dir = std::env::temp_dir().join(format!("crusti-security-errors-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("releases.yaml");
+        let path = config.to_str().unwrap();
+        let with = |command: &[&str], yaml: &str, input: &str| {
+            std::fs::write(&config, format!("pulls: acme/widget\n{yaml}")).unwrap();
+            run(&args(&[command, &["--config", path, "--unpublished"]].concat()), input.as_bytes(), "now").unwrap_err()
+        };
+        for problem in [with(&["releases"], "releases:\n- name: a\n  branches: SECRET\n", ""), with(&["branches"], "", r#"{"branches": "SECRET"}"#)] {
+            assert!(problem.contains("line ") && problem.contains(" column ") && !problem.contains("SECRET"), "{problem}");
+        }
+        assert_eq!(with(&["releases"], "releases:\n- name: SECRET\n  slug: SECRET\n", ""), "release 1: the slug must use only lower case letters, digits and -");
+        assert_eq!(with(&["branches"], "releases:\n- name: SECRET\n  slug: a\n  advisories: [{ghsa: GHSA-abcd-1234-wxyz, fix: 4321}]\n", r#"{"branches": ["SECRET"]}"#), "pull request 1 of the 1 that --wants lists was not fetched");
+        std::fs::remove_dir_all(&dir).unwrap();
         // Whatever an argument has, the error is one line, so no part of it is a line of its own.
         let problem = run(&args(&["advisories", "--repo", "a\n::warning::b\u{1b}[31m"]), "".as_bytes(), "now").unwrap_err();
         assert!(problem.contains("a ::warning::b") && !problem.chars().any(char::is_control), "{problem}");

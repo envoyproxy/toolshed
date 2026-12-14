@@ -98,7 +98,7 @@ struct FetchedPull {
 
 /// The GHSA and CVE ids a text names, alone or in a link, without duplicates. They are taken in
 /// any case, and kept as the forge writes them.
-fn ids_in(text: &str) -> Vec<String> {
+pub(crate) fn ids_in(text: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     let text = text.to_ascii_uppercase();
     let word = |at: usize| text[..at].chars().next_back().is_none_or(|c| !c.is_ascii_alphanumeric());
@@ -194,10 +194,10 @@ impl Linked {
         if counts.is_empty() { "none".into() } else { counts.join(", ") }
     }
 
-    /// The link to an issue or pull request.
+    /// The link to an issue or pull request. Which repository it is in is said on hover.
     pub fn link(&self, item: &Item) -> Link {
         let (path, mark) = if item.pull { ("pull", Marked::Pull) } else { ("issues", Marked::Issue) };
-        Link { href: Some(format!("{}/{}/{path}/{}", self.forge, self.repo, item.number)), text: format!("#{}", item.number), mark: Some(mark), ..Link::default() }
+        Link { href: Some(format!("{}/{}/{path}/{}", self.forge, self.repo, item.number)), text: format!("#{}", item.number), title: Some(format!("{}#{}", self.repo, item.number)), mark: Some(mark), ..Link::default() }
     }
 }
 
@@ -259,7 +259,9 @@ mod tests {
         assert!(!serde_json::to_string(&linked).unwrap().contains("See "));
         // Each row shows the item's state and links to the item on the forge.
         let table = format!("{:?}", of(&linked, "GHSA-bbbb-bbbb-bbbb", None).unwrap().rows);
-        assert!(table.contains("acme/widget/pull/7") && table.contains("acme/widget/issues/4") && table.contains("\"draft\""), "{table}");
+        assert!(table.contains("acme/widget/pull/7") && table.contains("acme/widget/issues/4") && table.contains("\"draft\"") && table.contains("text: \"#7\""), "{table}");
+        // Which repository they are in is said on hover only.
+        assert!(table.contains("title: Some(\"acme/widget#7\")") && !table.contains("text: \"acme"), "{table}");
         assert!(of(&linked, "GHSA-cccc-cccc-cccc", None).is_none());
         assert!(Linked::of_forge("{}", "https://forge.example", "acme/widget", "now").is_err());
         assert!(Linked::of_forge("[]", "https://forge.example", "nope", "now").is_err());

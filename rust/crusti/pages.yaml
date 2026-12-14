@@ -148,14 +148,18 @@ security:
 securitycomplete:
   route: 'security?resolution=complete'
   has: '<option value="complete">Details complete (1)</option>.*href="#/security?advisory=GHSA-3333-3333-3333"'
-# Its count says on hover that whether there is a fix is not known.
+# Its count says on hover that its fix may not have landed.
 securityfix:
   route: 'security'
-  has: 'title="[^"]*Whether a fix has landed is not known here."[^>]*>Draft, details complete<'
+  has: 'title="[^"]*Its fix may not have landed"[^>]*>Draft, details complete<'
+# One is ready for its release, and each other that is in one says why it is not.
+securityready:
+  route: 'security'
+  has: 'Ready for its release<.*resolution=ready">1</a>.*title="Ready\.">ready<.*title="Not ready: [^"]*"[^>]*>not ready<'
 # When each file was collected.
 securitycollected:
   route: 'security'
-  has: 'Collected.*advisories [0-9-]* [0-9:]* UTC, issues and pull requests [0-9-]* [0-9:]* UTC, labels [0-9-]* [0-9:]* UTC'
+  has: 'advisories [0-9-]* [0-9:]* UTC, issues and pull requests [0-9].*, labels [0-9].*, releases [0-9].*, branches [0-9].*, patches [0-9]'
 # A search that finds only what the default state hides says so, with a link to it.
 securityhidden:
   route: 'security?q=4444'
@@ -174,11 +178,100 @@ securityadvisory:
   has: '<h1>Security / Advisory / GHSA-3333-3333-3333</h1>.*<table class="list advisory">.*CVE-2099-10003'
 securityadvisorylinked:
   route: 'security?advisory=GHSA-3333-3333-3333'
-  has: 'href="https://forge.example/acme/widget/issues/200"'
+  has: 'href="https://forge.example/acme/widget-fixes/issues/200"[^>]*title="acme/widget-fixes#200"[^>]*>.*#200<'
+# Which repository a pull request is in is said on hover.
+securitylistlinked:
+  route: 'security'
+  has: 'href="https://forge.example/acme/widget-fixes/pull/104"[^>]*title="acme/widget-fixes#104: [^"]*"[^>]*>.*#104<'
+# So does a release page, for what names an advisory that was dropped from it.
+securityreleaselinked:
+  route: 'security?release=2099-01'
+  has: '<h2[^>]*>.*Dropped.*href="https://forge.example/acme/widget-fixes/pull/109"[^>]*title="acme/widget-fixes#109"[^>]*>.*#109<'
 # Its page says what state the pull requests that name it are in.
 securityadvisorypulls:
   route: 'security?advisory=GHSA-3333-3333-3333'
-  has: 'title="Whether a fix has landed is not known here."[^>]*>Linked pull requests<.*1 merged'
+  has: 'title="What names it does not say whether its fix has landed."[^>]*>Linked pull requests<.*1 merged'
+# The list of made-up releases, each linking to its page.
+securityreleases:
+  route: 'security?view=releases'
+  has: 'href="#/security?release=2099-01"[^>]*>2099 January</a>'
+# A release page: its fix lead, release manager, embargo start and release date.
+securityrelease:
+  route: 'security?release=2099-01'
+  has: '<table class="list facts">.*Fix lead.*lead1.*Release manager.*manager1.*Embargo.*Tue 30 Dec 2098.*Release.*Tue 20 Jan 2099'
+# The made-up branches, each linking to its page, with its state against its upstream.
+securitybranches:
+  route: 'security?view=branches'
+  has: 'href="#/security?branch=fixes/release/v1.2"[^>]*>fixes/release/v1.2</a>'
+# A branch page: titled with the branch as a literal name, then what is known of it.
+securitybranch:
+  route: 'security?branch=fixes/main'
+  has: '<h1>Security / Patches: <code class="literal">fixes/main</code></h1>'
+# It says which of its patches name their advisory, and which have no description.
+securitybranchmessages:
+  route: 'security?branch=fixes/main'
+  has: '>1 not described<.*<th[^>]*>Named</th><th[^>]*>Described</th>.*title="The commit has no description"[^>]*>no<'
+# What is wrong with a patch is said in its own row, and it is not fine.
+securitybranchrow:
+  route: 'security?branch=more/main'
+  has: '>An example of a patch of no release<.*GHSA-5555-5555-5555, which is not of[^>]*>names another advisory<'
+# A commit is the fix of the advisory that it names, though its title is not its pull request's.
+securitybranchadapted:
+  route: 'security?branch=fixes/release/v1.1'
+  has: '>An example of a fix, adapted<.*href="#/security?advisory=GHSA-3333-3333-3333".*>fine<'
+# A release's branches: where each fix is on each branch.
+securityreleasebranches:
+  route: 'security?release=2099-01&view=branches'
+  has: '>1 out of order<'
+# A patch that is no fix is counted, and so is the fix before it, which it can have undone.
+securityreleasebranchesextra:
+  route: 'security?release=2099-06&view=branches'
+  has: '>1 maybe reverted<.*>1 extra<'
+# What heads a release's branches says whether they all match it, and why not.
+securityreleasematches:
+  route: 'security?release=2099-03'
+  has: 'title="Every branch is healthy and matches the release.".*title="patch 1 of later/main.*>1<'
+# A second patch for one advisory has to be folded into the first, which its cell says, and its row
+# on the branch's page.
+securityreleasefold:
+  route: 'security?release=2099-06'
+  has: 'title="2 patches for this advisory: #1 and #2. Fold them into one[^"]*"[^>]*>1<'
+securitybranchfold:
+  route: 'security?branch=more/main'
+  has: '>An example of a follow-up to a fix<.*title="2 patches for this advisory: #1 and #2. Fold [^"]*"[^>]*>fold into patch 1<'
+securitybranchfoldfirst:
+  route: 'security?branch=more/main'
+  has: 'title="2 patches for this advisory: #1 and #2. Fold [^"]*"[^>]*>fold patch 2 into this<'
+# The list of releases has that as a colour, with why on hover.
+securityreleasesfold:
+  route: 'security?view=releases'
+  has: 'title="[^"]*2 patches for this advisory: #1 and #2. Fold them into one[^"]*"[^>]*>.*>main</a>'
+# A review found issues in a fix, so its patches are red and its branches are not as they should be.
+securityreleaseissues:
+  route: 'security?release=2099-01'
+  has: 'title="A review found issues in this fix (review:issues)[^"]*"[^>]*>3<.*Release target.*>1 needs more work<'
+securitybranchissues:
+  route: 'security?branch=fixes/main'
+  has: 'title="A review found issues in this fix (review:issues)"[^>]*>needs more work<'
+# A file that is not text is noted in the patch's row.
+securitybranchbinary:
+  route: 'security?branch=later/main'
+  has: '>fine<.*>has a file that is not text<'
+securityreleasedoesnot:
+  route: 'security?release=2099-01'
+  has: 'Something required is missing or failing: [^>]*>.*Patches<'
+# A release's grid: one column per branch, each heading linking to the branch page.
+securityreleasegrid:
+  route: 'security?release=2099-01'
+  has: '<th class="branch[a-z ]*"[^>]*><a href="#/security?branch=fixes/main"'
+# The calendar of a month: the day of a release in it.
+securitycalendar:
+  route: 'security?view=calendar&month=2099-01'
+  has: '<h1>Security / Calendar</h1>.*href="#/security?release=2099-01"'
+# An advisory in a release has its progress in it: the squares, and each line.
+securityadvisoryrelease:
+  route: 'security?advisory=GHSA-3333-3333-3333'
+  has: '2099 January #1</a>.*In 2099 January.*href="#/security?branch=fixes/main"[^>]*>fixes/main</a>'
 # The list of the drafts, which the menu says are asked for.
 securitydrafts:
   route: 'security?state=draft'
