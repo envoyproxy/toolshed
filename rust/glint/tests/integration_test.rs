@@ -283,6 +283,33 @@ fn test_non_utf8_is_checked() {
     assert_eq!(issues["trailing_whitespace"], serde_json::json!([1]));
 }
 
+// A named path that does not exist fails the run, so a typo in a lint script
+// is caught rather than passing silently.
+#[test]
+fn test_missing_path_fails() {
+    let dir = TempDir::new().expect("temp dir");
+    let missing = dir.path().join("nope.txt");
+    let output = Command::new("cargo")
+        .args(["run", "--quiet", "--", missing.to_str().unwrap()])
+        .output()
+        .expect("run glint");
+    assert_eq!(output.status.code(), Some(1), "a missing path fails");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("does not exist"));
+}
+
+// An empty --files-from list is not an error: there is just nothing to check.
+#[test]
+fn test_empty_files_from_is_ok() {
+    let dir = TempDir::new().expect("temp dir");
+    let list = dir.path().join("list.txt");
+    fs::write(&list, b"").unwrap();
+    let output = Command::new("cargo")
+        .args(["run", "--quiet", "--", "--files-from", list.to_str().unwrap()])
+        .output()
+        .expect("run glint");
+    assert!(output.status.success(), "an empty --files-from list is ok");
+}
+
 // A directory walk doesn't descend into .git.
 #[test]
 fn test_walk_skips_dot_git() {

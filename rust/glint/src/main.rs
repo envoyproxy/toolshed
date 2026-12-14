@@ -70,9 +70,6 @@ fn print_issues_text(result: &LintResult) {
             println!("{path}: {n} blank line{s} at end of file");
         }
     }
-    if result.summary.skipped > 0 {
-        eprintln!("{} binary file(s) skipped", result.summary.skipped);
-    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -122,20 +119,32 @@ fn main() -> Result<()> {
 
     let paths = input_paths(&args)?;
     if paths.is_empty() {
+        // An empty --files-from list (e.g. a glob that matched nothing) is not an
+        // error: there is simply nothing to check. No paths at all is a usage error.
+        if args.files_from.is_some() {
+            return Ok(());
+        }
         eprintln!("No paths given: pass paths, or --files-from <FILE>");
         std::process::exit(2);
     }
 
     let mut all_files = Vec::new();
+    let mut missing = false;
     for path in &paths {
         if !path.exists() {
-            eprintln!("Warning: Path does not exist: {}", path.display());
+            eprintln!("Error: path does not exist: {}", path.display());
+            missing = true;
             continue;
         }
         all_files.extend(find_files(path)?);
     }
 
     if all_files.is_empty() {
+        // A named path that does not exist fails the run, so a typo in a lint
+        // script is caught rather than passing for ever.
+        if missing {
+            std::process::exit(1);
+        }
         eprintln!("No files to process");
         return Ok(());
     }
@@ -220,9 +229,6 @@ fn main() -> Result<()> {
                     paths.sort();
                     for path in paths {
                         println!("{path}: fixed");
-                    }
-                    if skipped > 0 {
-                        eprintln!("{skipped} binary file(s) skipped");
                     }
                 }
             }
