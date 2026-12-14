@@ -1,14 +1,18 @@
 //! A button that opens a modal dialog (`Node::Dialog`).
 //!
-//! The dialog keeps no state of its own. The plugin says whether it is open, from the page's
-//! query. The button is a link to the page with the dialog open, and the core adds to it, and
-//! to where closing goes, what the page's tables keep in the query, which the plugin is not
-//! given (`sift::with_tables`).
+//! The dialog keeps no state of its own, but for what the reader pressed in it that is not to be in
+//! the address (`ask`). The plugin says whether it is open, from the page's query. The button is a
+//! link to the page with the dialog open, and the core adds to it, and to where closing goes, what
+//! the page's tables keep in the query, which the plugin is not given (`sift::with_tables`).
 //!
 //! An open dialog is a native `<dialog>`, shown with `showModal`, so the browser keeps the focus
 //! in it and dims what is behind it. It is drawn above the page, apart from the view it is in,
 //! so that it stays the same dialog, open, as the plugin's views are drawn again: only what
 //! changed of its title and of what is in it is. It goes once no view has it open.
+//!
+//! Opening it gives the focus to the first control in it, or to its close button if it has none. If
+//! the control the reader is on goes as what is in it changes, the first one then has the focus
+//! (`enter`).
 //!
 //! Its close button, Escape and a click on the backdrop close it, and the focus goes back to
 //! its button. Opening it, what is changed in it, and closing it all stay in the history entry
@@ -41,6 +45,39 @@ thread_local! {
     static COUNTED: Cell<u64> = const { Cell::new(0) };
     /// The dialogs that views have open, in the order they were drawn.
     static OPEN: RefCell<Vec<Open>> = const { RefCell::new(Vec::new()) };
+    /// What was pressed in a dialog (`Link::asks`), with the dialog's number.
+    static ASKED: ArcRwSignal<Option<(u64, String)>> = ArcRwSignal::new(None);
+}
+
+/// What the reader pressed in the open dialog (`Link::asks`), for its plugin. What reads it is drawn
+/// again as it changes.
+pub fn asked() -> Option<String> {
+    ASKED.with(|asked| asked.with(|asked| asked.as_ref().map(|(_, word)| word.clone())))
+}
+
+/// Keeps a word that was pressed for as long as the dialog it is in is open. It is only here, and
+/// never in the address.
+pub fn ask(event: &web_sys::Event, word: &str) {
+    let Some(element) = dialog_of(event) else { return };
+    let id = OPEN.with_borrow(|open| open.iter().find(|shown| shown.element.as_ref() == Some(&element)).map(|shown| shown.id));
+    if let Some(id) = id {
+        ASKED.with(|asked| asked.set(Some((id, word.to_string()))));
+    }
+}
+
+/// Forgets what was pressed, as the reader goes to another place.
+pub fn forget() {
+    forget_if(|_| true);
+}
+
+/// Forgets what was pressed if it was in such a dialog. What is drawn of it is not drawn again if
+/// nothing was.
+fn forget_if(of: impl Fn(u64) -> bool) {
+    ASKED.with(|asked| {
+        if asked.with_untracked(|asked| asked.as_ref().is_some_and(|(id, _)| of(*id))) {
+            asked.set(None);
+        }
+    });
 }
 
 /// A dialog, and its button, as the view says, with links the core makes or none.
@@ -84,6 +121,7 @@ impl Open {
     /// Shows it above the page, if it is not.
     fn show(&self) {
         if let Some(element) = self.element.as_ref().filter(|element| !element.open()) {
+            forget_if(|id| id == self.id);
             // What the reader was on, as a control of the dialog this one is drawn in place
             // of, keeps the focus, and not the first control of this one.
             let _ = sifted::unnoted(|| element.show_modal());
@@ -95,9 +133,15 @@ impl Open {
         self.element.as_ref().is_some_and(|element| element.open())
     }
 
+    /// What the plugin's view is drawn in.
+    fn inside(&self) -> Option<web_sys::Element> {
+        self.element.as_ref()?.query_selector(".modal-body").ok().flatten()
+    }
+
     /// Takes it off the page, with what is drawn in it. If the reader was in it, as when they
     /// went back, the focus goes to its button.
     fn take_off(mut self) {
+        forget_if(|id| id == self.id);
         if self.shown() {
             sifted::give_focus(&self.keep);
         }
@@ -110,6 +154,31 @@ fn count() -> u64 {
     let next = COUNTED.get() + 1;
     COUNTED.set(next);
     next
+}
+
+/// What has the focus, if anything does.
+fn active() -> Option<web_sys::Element> {
+    let body = document().body().map(web_sys::Element::from);
+    document().active_element().filter(|active| Some(active) != body.as_ref())
+}
+
+/// What in a dialog can have the focus.
+const CONTROLS: &str = "a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, [tabindex=\"0\"]";
+
+/// Gives the focus to the first control in dialog `id` once what is in it is drawn, and the focus
+/// was given back to what the reader was on if that is still there (`sifted::keep_focus`). Nothing if
+/// the focus is on anything but the dialog's close button, which has it as the dialog is shown.
+fn enter(id: u64) {
+    request_animation_frame(move || {
+        request_animation_frame(move || {
+            let inside = OPEN.with_borrow(|open| open.iter().find(|shown| shown.id == id && shown.shown()).and_then(Open::inside));
+            let close = |active: &web_sys::Element| active.class_name() == "modal-close";
+            let Some(inside) = inside.filter(|_| active().is_none_or(|active| close(&active))) else { return };
+            if let Some(first) = inside.query_selector(CONTROLS).ok().flatten().and_then(|first| first.dyn_into::<web_sys::HtmlElement>().ok()) {
+                let _ = first.focus();
+            }
+        });
+    });
 }
 
 /// Whether a link is to a place on the site, as `#…`, which is all a dialog links to.
@@ -191,6 +260,9 @@ fn claim(keep: &str, text: String, title: String, body: View, close: Option<Stri
             shown.page.set(page);
         }
         if shown.body.with_untracked(|was| *was != body) {
+            if shown.inside().is_some_and(|inside| inside.contains(active().as_deref())) {
+                enter(shown.id);
+            }
             shown.body.set(body);
         }
         None
@@ -201,6 +273,7 @@ fn claim(keep: &str, text: String, title: String, body: View, close: Option<Stri
         shown.show();
         // What is in it is drawn once it is shown, so that a dialog in it is shown above it.
         shown.body.set(body);
+        enter(shown.id);
         OPEN.with_borrow_mut(|open| open.push(shown));
     }
     claim
@@ -230,14 +303,22 @@ fn let_go(claim: u64) {
 /// longer has it open, as when the dialog it was in closed too, or if it was shown again, or if
 /// another page is being gone to.
 fn closed(id: u64) {
+    if !OPEN.with_borrow(|open| open.iter().any(|shown| shown.id == id && shown.shown())) {
+        forget_if(|of| of == id);
+    }
     let here = ui::location_hash();
     let left = here != ui::hash().get_untracked();
     let of = OPEN.with_borrow_mut(|open| {
         let shown = open.iter_mut().find(|shown| shown.id == id && shown.claimed && !shown.shown())?;
         shown.shut = Some(sift::page(&here));
-        (!left).then(|| (shown.keep.clone(), shown.close.clone()))
+        (!left).then(|| (shown.keep.clone(), shown.close.clone(), shown.element.clone()))
     });
-    let Some((keep, close)) = of else { return };
+    let Some((keep, close, element)) = of else { return };
+    // What has the focus in it may keep it until the page is next drawn, though it is not shown,
+    // and would be taken for what the reader is on.
+    if let Some(active) = active().filter(|active| element.is_some_and(|element| element.contains(Some(active)))).and_then(|active| active.dyn_into::<web_sys::HtmlElement>().ok()) {
+        let _ = active.blur();
+    }
     sifted::carry_focus(Some(keep));
     sifted::keep_focus();
     if let Some(to) = rules::closes_to(close.as_deref(), &sifted::with_typed(here)) {

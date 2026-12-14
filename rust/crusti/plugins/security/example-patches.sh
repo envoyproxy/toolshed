@@ -33,7 +33,7 @@ said() {
     case "$1" in
         "An example of a fix"|"An example of a fix (#101)"|"An example of a fix, adapted") printf 'An example of a description.\n\nFixes GHSA-3333-3333-3333' ;;
         "An example of another fix") echo "Fixes GHSA-2222-2222-2222" ;;
-        "An example of a later fix") printf 'An example of a description.\n\nFixes GHSA-1111-1111-1111' ;;
+        "An example of a later fix") printf 'An example of a description.\n\nFixes GHSA-7777-7777-7777' ;;
         "An example of a withdrawn fix") printf 'An example of a description.\n\nFixes GHSA-6666-6666-6666' ;;
         "An example of a follow-up to a fix") printf 'Follow-up to #130, which removed the old reader.\n\nFixes GHSA-6666-6666-6666' ;;
         "An example of a patch of no release") printf 'An example of a description.\n\nFixes GHSA-5555-5555-5555' ;;

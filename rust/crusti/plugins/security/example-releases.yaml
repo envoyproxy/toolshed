@@ -24,6 +24,11 @@ override: [advisory:override]
 review_issues: [review:issues]
 # The embargo starts this many days before a release, unless the release sets its own.
 embargo_days: 21
+# The embargo email and the patch set on each release page.
+email:
+  to: [distributors@example.org]
+patch_set:
+  prefix: widget-patches
 releases:
 - name: 2099 January
   slug: 2099-01
@@ -58,15 +63,16 @@ releases:
   - ghsa: GHSA-1111-1111-1111
     fix: 109
     why: "An example of why an advisory was dropped, with #109 in it."
-# One whose branch has its fixes and nothing else.
+# One that is complete: its branch has its fix and nothing else.
 - name: 2099 March
   slug: 2099-03
   set: later
   target: 2099-03-17
   advisories:
-  - ghsa: GHSA-1111-1111-1111
+  - ghsa: GHSA-7777-7777-7777
     fix: 120
-# One whose branch also has a patch for an advisory of no release, so it cannot.
+    reviewed: true
+# One whose branch also has a patch for an advisory of no release, so it is not.
 - name: 2099 June
   slug: 2099-06
   set: more
