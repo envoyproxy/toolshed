@@ -1,0 +1,252 @@
+{
+ "branches": [
+  "main",
+  "base/main",
+  "base/release/v1.2",
+  "base/release/v1.1",
+  "fixes/main",
+  "fixes/release/v1.2",
+  "fixes/release/v1.1",
+  "later-base/main",
+  "later/main",
+  "more-base/main",
+  "more/main"
+ ],
+ "compares": [
+  {
+   "base": "base/main",
+   "head": "fixes/main",
+   "ahead": 3,
+   "behind": 0,
+   "commits": [
+    {
+     "sha": "a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+     "subject": "An example of a fix (#101)"
+    },
+    {
+     "sha": "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0",
+     "subject": "An example of a fix, published early"
+    },
+    {
+     "sha": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+     "subject": "An example of another fix"
+    }
+   ]
+  },
+  {
+   "base": "base/release/v1.2",
+   "head": "fixes/release/v1.2",
+   "ahead": 2,
+   "behind": 3,
+   "commits": [
+    {
+     "sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+     "subject": "An example of a fix"
+    },
+    {
+     "sha": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+     "subject": "An example of another fix"
+    }
+   ]
+  },
+  {
+   "base": "base/release/v1.1",
+   "head": "fixes/release/v1.1",
+   "ahead": 1,
+   "behind": 0,
+   "commits": [
+    {
+     "sha": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+     "subject": "An example of a fix, adapted"
+    }
+   ]
+  },
+  {
+   "base": "later-base/main",
+   "head": "later/main",
+   "ahead": 1,
+   "behind": 0,
+   "commits": [
+    {
+     "sha": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+     "subject": "An example of a later fix"
+    }
+   ]
+  },
+  {
+   "base": "more-base/main",
+   "head": "more/main",
+   "ahead": 3,
+   "behind": 0,
+   "commits": [
+    {
+     "sha": "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+     "subject": "An example of a withdrawn fix"
+    },
+    {
+     "sha": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+     "subject": "An example of a follow-up to a fix"
+    },
+    {
+     "sha": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+     "subject": "An example of a patch of no release"
+    }
+   ]
+  }
+ ],
+ "pulls": [
+  {
+   "number": 100,
+   "title": "[FIXES] main",
+   "state": "open",
+   "merged": false,
+   "base": "fixes/main",
+   "merge_sha": null,
+   "subjects": []
+  },
+  {
+   "number": 110,
+   "title": "[FIXES] release/v1.2",
+   "state": "open",
+   "merged": false,
+   "base": "fixes/release/v1.2",
+   "merge_sha": null,
+   "subjects": []
+  },
+  {
+   "number": 111,
+   "title": "[FIXES] release/v1.1",
+   "state": "open",
+   "merged": false,
+   "base": "fixes/release/v1.1",
+   "merge_sha": null,
+   "subjects": []
+  },
+  {
+   "number": 101,
+   "title": "An example of a fix",
+   "state": "closed",
+   "merged": true,
+   "base": "fixes/main",
+   "merge_sha": null,
+   "subjects": []
+  },
+  {
+   "number": 102,
+   "title": "[release/v1.2] An example of a fix",
+   "state": "closed",
+   "merged": true,
+   "base": "fixes/release/v1.2",
+   "merge_sha": null,
+   "subjects": []
+  },
+  {
+   "number": 103,
+   "title": "[release/v1.1] An example of a fix",
+   "state": "closed",
+   "merged": true,
+   "base": "fixes/release/v1.1",
+   "merge_sha": null,
+   "subjects": []
+  },
+  {
+   "number": 104,
+   "title": "An example of another fix",
+   "state": "closed",
+   "merged": true,
+   "base": "fixes/main",
+   "merge_sha": null,
+   "subjects": []
+  },
+  {
+   "number": 105,
+   "title": "[release/v1.2] An example of another fix",
+   "state": "open",
+   "merged": false,
+   "base": "fixes/release/v1.2",
+   "merge_sha": null,
+   "subjects": []
+  },
+  {
+   "number": 106,
+   "title": "Fix a thing",
+   "state": "open",
+   "merged": false,
+   "base": "fixes/main",
+   "merge_sha": null,
+   "subjects": [
+    "An example of a fix, published early"
+   ]
+  },
+  {
+   "number": 107,
+   "title": "[release/v1.2] Fix a thing",
+   "state": "open",
+   "merged": false,
+   "base": "fixes/release/v1.2",
+   "merge_sha": null,
+   "subjects": []
+  },
+  {
+   "number": 108,
+   "title": "[release/v1.1] Fix a thing",
+   "state": "open",
+   "merged": false,
+   "base": "fixes/release/v1.1",
+   "merge_sha": null,
+   "subjects": []
+  },
+  {
+   "number": 120,
+   "title": "Fix a later thing",
+   "state": "open",
+   "merged": false,
+   "base": "later/main",
+   "merge_sha": null,
+   "subjects": [
+    "An example of a later fix"
+   ]
+  },
+  {
+   "number": 130,
+   "title": "An example of a withdrawn fix",
+   "state": "open",
+   "merged": false,
+   "base": "more/main",
+   "merge_sha": null,
+   "subjects": []
+  }
+ ],
+ "checks": [
+  {
+   "branch": "fixes/main",
+   "state": "success",
+   "at": "2099-01-04T00:00:00Z",
+   "sha": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+  },
+  {
+   "branch": "fixes/release/v1.2",
+   "state": "success",
+   "at": "2099-01-03T00:00:00Z",
+   "sha": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+  },
+  {
+   "branch": "fixes/release/v1.1",
+   "state": "failure",
+   "at": "2099-01-04T00:00:00Z",
+   "sha": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+  },
+  {
+   "branch": "later/main",
+   "state": "success",
+   "at": "2099-01-04T00:00:00Z",
+   "sha": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"
+  },
+  {
+   "branch": "more/main",
+   "state": "success",
+   "at": "2099-01-04T00:00:00Z",
+   "sha": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0"
+  }
+ ]
+}

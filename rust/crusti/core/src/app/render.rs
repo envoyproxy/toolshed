@@ -196,9 +196,17 @@ fn link(link: Link) -> AnyView {
         let class = format!("{} locked", class.unwrap_or_default());
         return view! { <span class=class role="link" aria-disabled="true" title=why>{mark}{link.icon.map(icon)}{text}</span> }.into_any();
     }
+    if let Some(word) = link.asks {
+        let pressed = move |event: web_sys::MouseEvent| super::dialog::ask(&event, &word);
+        return view! { <button type="button" class="action" title=link.title on:click=pressed>{mark}{link.icon.map(icon)}{text}</button> }.into_any();
+    }
     // A short link beside another says only what it is, so a screen reader gets its title.
     let label = (link.look == LinkLook::Beside).then(|| link.title.clone()).flatten();
     let Some(act) = link.act else {
+        // One that is drawn as a button is pressed as one.
+        if link.look == LinkLook::Action {
+            return view! { <a class=class href=link.href title=link.title on:keydown=super::sifted::space_presses>{mark}{link.icon.map(icon)}{text}</a> }.into_any();
+        }
         return view! { <a class=class href=link.href title=link.title aria-label=label>{mark}{link.icon.map(icon)}{text}</a> }.into_any();
     };
     // The reader follows the link in this tab, or with the middle button in a new one. The

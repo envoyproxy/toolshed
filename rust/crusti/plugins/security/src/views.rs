@@ -1,19 +1,24 @@
 //! The advisories list on the security page. The page's address sets the filters. A table shows
-//! each listed advisory and what it still needs before it can be published.
+//! each listed advisory and what it still needs before it can be published. Whether one is ready
+//! for its release, and whether its fix has landed, is what the release's verdict says
+//! (`Standings`).
 //!
 //! All advisory text is shown as plain text.
 
 use super::inputs::Inputs;
 use super::linked::Linked;
+use super::releases::{self, Releases};
+use super::verdict::{self, Evidence, Is, Mark};
 use super::{Advisories, Advisory, Check, Severity, State};
 use crusti_sdk::route::{self, Claim};
-use crusti_sdk::view::{About, Cell, Control, Dot, Head, Icon, Key, Link, LinkLook, Node, Rate, State as Going, Table, TableLook, View, Went};
+use crusti_sdk::view::{About, Cell, Control, Dot, Head, Icon, Key, Link, LinkLook, Node, Rate, State as Going, Tab, Table, TableLook, View, Went};
+use std::collections::BTreeMap;
 
 /// The page's route.
 pub const CLAIM: Claim = Claim { name: "security", rest: false };
 
-/// What is said of a fix wherever it could be taken to be known.
-pub const FIX: &str = "Whether a fix has landed is not known here.";
+/// What is said of a fix by what names an advisory, as only its release says that it has landed.
+pub const FIX: &str = "What names it does not say whether its fix has landed.";
 
 /// The filters for the list, read from the page's address.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,17 +37,19 @@ pub struct Asked {
 
 /// Where an advisory is in its resolution, by what it holds itself: a report not yet accepted, a
 /// draft accepted and being worked on, a draft that has all its details, or resolved: published
-/// or closed.
+/// or closed. A draft can also be ready for its release, whatever its details, if a label passes
+/// them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resolution {
     Unaccepted,
     Accepted,
     Complete,
+    Ready,
     Resolved,
 }
 
 impl Resolution {
-    pub const ALL: [Resolution; 4] = [Resolution::Unaccepted, Resolution::Accepted, Resolution::Complete, Resolution::Resolved];
+    pub const ALL: [Resolution; 5] = [Resolution::Unaccepted, Resolution::Accepted, Resolution::Complete, Resolution::Ready, Resolution::Resolved];
 
     /// The name in the page address.
     pub fn name(self) -> &'static str {
@@ -50,6 +57,7 @@ impl Resolution {
             Resolution::Unaccepted => "unaccepted",
             Resolution::Accepted => "accepted",
             Resolution::Complete => "complete",
+            Resolution::Ready => "ready",
             Resolution::Resolved => "resolved",
         }
     }
@@ -60,6 +68,7 @@ impl Resolution {
             Resolution::Unaccepted => "Not yet accepted",
             Resolution::Accepted => "Accepted",
             Resolution::Complete => "Details complete",
+            Resolution::Ready => "Ready for its release",
             Resolution::Resolved => "Resolved",
         }
     }
@@ -74,18 +83,69 @@ impl Resolution {
         match self {
             Resolution::Unaccepted => &[State::Triage],
             Resolution::Accepted | Resolution::Complete => &[State::Draft],
+            // One that is public early can be passed by a label.
+            Resolution::Ready => &[State::Draft, State::Published],
             Resolution::Resolved => &[State::Published, State::Closed],
         }
     }
 
     /// Whether an advisory has it.
-    fn has(self, advisory: &Advisory) -> bool {
+    fn has(self, advisory: &Advisory, standings: &Standings) -> bool {
         self.states().contains(&advisory.state)
             && match self {
                 Resolution::Complete => advisory.complete(),
                 Resolution::Accepted => !advisory.complete(),
+                Resolution::Ready => standings.of(advisory).is_some_and(|standing| standing.ready.is.done()),
                 Resolution::Unaccepted | Resolution::Resolved => true,
             }
+    }
+}
+
+/// How an advisory stands in the release to come that it is in.
+pub struct Standing {
+    pub ready: Mark,
+    /// Whether the fix is on every line that needs it.
+    pub landed: Mark,
+}
+
+/// What the releases say of the advisories in them, as the verdict on each release has it
+/// (`verdict::of`).
+#[derive(Default)]
+pub struct Standings {
+    /// None if the releases are not known.
+    releases: Option<std::rc::Rc<Releases>>,
+    of: BTreeMap<String, Standing>,
+    /// Whether it is not known of some if they are ready.
+    unsure: bool,
+}
+
+impl Standings {
+    pub fn read(inputs: &Inputs) -> Standings {
+        let Ok(releases) = &inputs.releases else { return Standings::default() };
+        let evidence = Evidence::of(inputs);
+        let (mut of, mut unsure) = (BTreeMap::new(), false);
+        for release in releases.releases.iter().filter(|release| release.released.is_none()) {
+            let verdict = verdict::of(releases, release, &evidence);
+            for (entry, row) in release.advisories.iter().zip(verdict.rows) {
+                // Files that do not agree leave it open too, as one that is not right may be.
+                unsure |= matches!(row.ready.is, Is::Unknown | Is::Stale) || (row.ready.is == Is::Inconsistent && !verdict.files.is_empty());
+                of.insert(entry.ghsa.clone(), Standing { ready: row.ready, landed: row.landed });
+            }
+        }
+        Standings { releases: Some(releases.clone()), of, unsure }
+    }
+
+    fn of(&self, advisory: &Advisory) -> Option<&Standing> {
+        self.of.get(&advisory.id)
+    }
+
+    /// Why it is not known which are ready, if it is not.
+    fn unknown(&self) -> Option<&'static str> {
+        match &self.releases {
+            None => Some("the releases are not known"),
+            Some(_) if self.unsure => Some("not all that the releases are made from is known"),
+            Some(_) => None,
+        }
     }
 }
 
@@ -130,24 +190,26 @@ impl Asked {
     }
 
     /// The advisories that are listed.
-    pub fn listed<'a>(&self, of: &'a Advisories) -> Vec<&'a Advisory> {
+    pub fn listed<'a>(&self, of: &'a Advisories, standings: &Standings) -> Vec<&'a Advisory> {
         let lists = |advisory: &&Advisory| {
             self.lists_state(advisory.state, of.unpublished)
                 && self.severity.is_none_or(|severity| advisory.severity == Some(severity))
-                && self.resolution.is_none_or(|resolution| resolution.has(advisory))
+                && self.resolution.is_none_or(|resolution| resolution.has(advisory, standings))
                 && advisory.found_by(&self.query)
         };
         of.advisories.iter().filter(lists).collect()
     }
 
     /// What of these a file leaves out, if anything: there may then be more of them than it has.
-    fn unknown(&self, of: &Advisories) -> Option<&'static str> {
+    fn unknown(&self, of: &Advisories, standings: &Standings) -> Option<&'static str> {
         if !of.unpublished && State::ALL.into_iter().any(|state| self.lists_state(state, false) && !state.released()) {
             Some("only published advisories are collected here")
         } else if of.skipped > 0 {
             Some("some advisories could not be read")
         } else if of.nothing() {
             Some("no advisories were collected")
+        } else if self.resolution == Some(Resolution::Ready) {
+            standings.unknown()
         } else {
             None
         }
@@ -155,8 +217,8 @@ impl Asked {
 
     /// How many a file has of these: `3+` if there may be more, and `?` if that is all that is
     /// known.
-    fn count(&self, of: &Advisories) -> String {
-        counted(self.listed(of).len(), self.unknown(of).is_none())
+    fn count(&self, of: &Advisories, standings: &Standings) -> String {
+        counted(self.listed(of, standings).len(), self.unknown(of, standings).is_none())
     }
 }
 
@@ -171,7 +233,7 @@ fn counted(count: usize, all: bool) -> String {
 
 /// The advisories page.
 pub fn page(inputs: &Inputs, asked: &Asked) -> View {
-    let mut page = inputs.warnings();
+    let mut page = inputs.warnings(true);
     let Ok(advisories) = &inputs.advisories else {
         page.extend(inputs.unknown(&[]));
         return page;
@@ -184,28 +246,29 @@ pub fn page(inputs: &Inputs, asked: &Asked) -> View {
         page.push(Node::problem(skipped(advisories)));
     }
     if !advisories.unpublished {
-        let rest = if absent.is_empty() { String::new() } else { format!(" There is no file of {}, so those are not known either.", absent.join(", or of ")) };
-        page.push(Node::note(format!("Only published advisories are collected here. Whether any are in triage or draft is not known.{rest}")));
+        let rest = if absent.is_empty() { String::new() } else { format!(" It has no {} either.", absent.join(", or ")) };
+        page.push(Node::note(format!("Only published advisories are on this site, so any that are in triage or draft are missing from this page.{rest}")));
     }
     if advisories.nothing() {
         page.push(Node::note("No advisories were collected. There may be none, or the token they were fetched with may not see them."));
     }
-    page.extend([facts(inputs, advisories), filters(advisories, asked)]);
-    let listed = asked.listed(advisories);
+    let standings = Standings::read(inputs);
+    page.extend([facts(inputs, advisories, &standings), filters(inputs, advisories, &standings, asked)]);
+    let listed = asked.listed(advisories, &standings);
     if !asked.query.is_empty() {
         let cleared = Asked { query: String::new(), ..asked.clone() };
         let link = |asked: &Asked, text: String| Node::Link(Link { href: Some(asked.href()), text, ..Link::default() });
         let mut said = vec![Node::Muted(format!("Matching “{}”. ", asked.query)), link(&cleared, "Show all".into())];
         // What is searched for may only be in another state.
         let any = Asked { state: None, all: true, ..asked.clone() };
-        let hidden = any.listed(advisories).len() - listed.len();
+        let hidden = any.listed(advisories, &standings).len() - listed.len();
         if listed.is_empty() && hidden > 0 {
             said.push(Node::Muted(". None is in the state that is listed. ".into()));
             said.push(link(&any, format!("Show {hidden} in other states")));
         }
         page.push(Node::Section { name: "matching".into(), of: said });
     }
-    page.push(Node::Table(table(&listed, inputs, advisories, asked)));
+    page.push(Node::Table(table(&listed, inputs, &standings, advisories, asked)));
     page
 }
 
@@ -215,6 +278,29 @@ fn skipped(advisories: &Advisories) -> String {
     let ids: Vec<&str> = advisories.unreadable.iter().map(String::as_str).filter(|id| advisories.unpublished && super::is_ghsa(id)).collect();
     let (count, named) = (advisories.skipped, if ids.is_empty() { String::new() } else { format!(": {}", ids.join(", ")) });
     format!("{count} {} could not be read, so {} not counted or listed below{named}.", if count == 1 { "advisory" } else { "advisories" }, if count == 1 { "it is" } else { "they are" })
+}
+
+/// The parts of the security pages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Advisories,
+    Releases,
+    Branches,
+    Calendar,
+}
+
+/// The tabs that switch between advisories, releases, branches and the calendar. None are needed
+/// on a site that is to have only advisories (`Inputs::releasing`).
+pub fn sections(current: Section, releasing: bool) -> View {
+    if !releasing && current == Section::Advisories {
+        return Vec::new();
+    }
+    vec![Node::Tabs(vec![
+        Tab { text: "Advisories".into(), href: Asked::default().href(), current: current == Section::Advisories, ..Tab::default() },
+        Tab { text: "Releases".into(), href: releases::href(), current: current == Section::Releases, ..Tab::default() },
+        Tab { text: "Patches".into(), href: super::branches::href(), current: current == Section::Branches, ..Tab::default() },
+        Tab { text: "Calendar".into(), href: super::calendar::href(None), current: current == Section::Calendar, ..Tab::default() },
+    ])]
 }
 
 /// A shield, drawn in the colour of the text around it.
@@ -227,6 +313,28 @@ pub fn shield() -> Icon {
     }
 }
 
+/// The icon for links to a commit on the forge: the `git-commit` icon from GitHub's Octicons.
+/// Copyright (c) GitHub Inc., MIT licensed.
+pub fn commit_icon() -> Icon {
+    Icon {
+        view_box: "0 0 16 16".into(),
+        width: 14,
+        height: 14,
+        paths: vec!["M11.93 8.5a4.002 4.002 0 0 1-7.86 0H.75a.75.75 0 0 1 0-1.5h3.32a4.002 4.002 0 0 1 7.86 0h3.32a.75.75 0 0 1 0 1.5Zm-1.43-.75a2.5 2.5 0 1 0-5 0 2.5 2.5 0 0 0 5 0Z".into()],
+    }
+}
+
+/// The icon for a branch: the `git-branch` icon from GitHub's Octicons.
+/// Copyright (c) GitHub Inc., MIT licensed.
+pub fn branch_icon() -> Icon {
+    Icon {
+        view_box: "0 0 16 16".into(),
+        width: 14,
+        height: 14,
+        paths: vec!["M9.5 3.25a2.25 2.25 0 1 1 3 2.122V6A2.5 2.5 0 0 1 10 8.5H6a1 1 0 0 0-1 1v1.128a2.251 2.251 0 1 1-1.5 0V5.372a2.25 2.25 0 1 1 1.5 0v1.836A2.493 2.493 0 0 1 6 7h4a1 1 0 0 0 1-1v-.628A2.25 2.25 0 0 1 9.5 3.25Zm-6 0a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Zm8.25-.75a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5ZM4.25 12a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Z".into()],
+    }
+}
+
 /// The icon for the search box: the `search` icon from GitHub's Octicons.
 /// Copyright (c) GitHub Inc., MIT licensed.
 fn search_icon() -> Icon {
@@ -236,6 +344,22 @@ fn search_icon() -> Icon {
         height: 14,
         paths: vec!["M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z".into()],
     }
+}
+
+/// An icon from GitHub's Octicons, by its path.
+/// Copyright (c) GitHub Inc., MIT licensed.
+fn octicon(path: &str) -> Icon {
+    Icon { view_box: "0 0 16 16".into(), width: 14, height: 14, paths: vec![path.into()] }
+}
+
+/// An envelope, Octicons' mail.
+pub fn mail_icon() -> Icon {
+    octicon("M1.75 2h12.5c.966 0 1.75.784 1.75 1.75v8.5A1.75 1.75 0 0 1 14.25 14H1.75A1.75 1.75 0 0 1 0 12.25v-8.5C0 2.784.784 2 1.75 2ZM1.5 12.251c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V5.809L8.38 9.397a.75.75 0 0 1-.76 0L1.5 5.809v6.442Zm13-8.181v-.32a.25.25 0 0 0-.25-.25H1.75a.25.25 0 0 0-.25.25v.32L8 7.88Z")
+}
+
+/// A box, Octicons' package.
+pub fn package_icon() -> Icon {
+    octicon("m8.878.392 5.25 3.045c.54.314.872.89.872 1.514v6.098a1.75 1.75 0 0 1-.872 1.514l-5.25 3.045a1.75 1.75 0 0 1-1.756 0l-5.25-3.045A1.75 1.75 0 0 1 1 11.049V4.951c0-.624.332-1.201.872-1.514L7.122.392a1.75 1.75 0 0 1 1.756 0ZM7.875 1.69l-4.63 2.685L8 7.133l4.755-2.758-4.63-2.685a.248.248 0 0 0-.25 0ZM2.5 5.677v5.372c0 .09.047.171.125.216l4.625 2.683V8.432Zm6.25 8.271 4.625-2.683a.25.25 0 0 0 .125-.216V5.677L8.75 8.432Z")
 }
 
 /// The icon for the comments column: the `comment` icon from GitHub's Octicons.
@@ -278,28 +402,31 @@ pub fn badge(advisories: &Advisories, warnings: &[String]) -> Node {
 }
 
 /// What there is to do, as a table: how many reports wait for triage, how many drafts there
-/// are, and how many of those have all their details, and when the data was collected. Each
+/// are, how many of those have all their details, how many advisories are ready for their
+/// release, and when the data was collected. Each
 /// count links to the list of them. Of only what is published there are no counts, as the note
 /// above says that those are not known.
-fn facts(inputs: &Inputs, advisories: &Advisories) -> Node {
+fn facts(inputs: &Inputs, advisories: &Advisories, standings: &Standings) -> Node {
     let text = |name: &str| Node::Text(name.into());
     let row = |name: Node, view: View| vec![Cell::Head(vec![name]), Cell::Of(view)];
     // That there is none is said only if it is known.
     let count = |name: Node, asked: Asked| {
-        let (count, unknown) = (asked.listed(advisories).len(), asked.unknown(advisories));
+        let (count, unknown) = (asked.listed(advisories, standings).len(), asked.unknown(advisories, standings));
         let said = match (count, unknown) {
             (0, None) => Node::Muted("none".into()),
             (0, Some(why)) => Node::Muted(format!("not known: {why}")),
-            _ => Node::Link(Link { href: Some(asked.href()), text: asked.count(advisories), title: unknown.map(|why| format!("There may be more: {why}")), ..Link::default() }),
+            _ => Node::Link(Link { href: Some(asked.href()), text: asked.count(advisories, standings), title: unknown.map(|why| format!("There may be more: {why}")), ..Link::default() }),
         };
         row(name, vec![said])
     };
     let mut rows = Vec::new();
     if advisories.unpublished {
-        let complete = Node::Said { text: "Draft, details complete".into(), title: Some(format!("A draft with all the details it needs to be published. {FIX}")), state: Going::Quiet };
+        let complete = Node::Said { text: "Draft, details complete".into(), title: Some("A draft with all the details it needs to be published. Its fix may not have landed".into()), state: Going::Quiet };
+        let ready = Node::Said { text: "Ready for its release".into(), title: Some("Everything its release needs of it is done, and its fix is on every branch that needs it".into()), state: Going::Quiet };
         rows.push(count(text("Waiting for triage"), Asked { state: Some(State::Triage), ..Asked::default() }));
         rows.push(count(text("In draft"), Asked { state: Some(State::Draft), ..Asked::default() }));
         rows.push(count(complete, Asked { resolution: Some(Resolution::Complete), ..Asked::default() }));
+        rows.push(count(ready, Asked { resolution: Some(Resolution::Ready), ..Asked::default() }));
     }
     rows.push(row(text("Collected"), vec![Node::Muted(inputs.collected())]));
     Node::Table(Table { look: TableLook::Plain, name: "facts".into(), head: vec![Head::text(""), Head::text("")], rows, ..Table::default() })
@@ -307,10 +434,10 @@ fn facts(inputs: &Inputs, advisories: &Advisories) -> Node {
 
 /// The filters above the list: the state, severity and resolution to show, and a search. Each
 /// keeps its value in the page's address.
-fn filters(advisories: &Advisories, asked: &Asked) -> Node {
+fn filters(inputs: &Inputs, advisories: &Advisories, standings: &Standings, asked: &Asked) -> Node {
     // Each option counts what it would list with the other filters as they are; the default
     // of each menu does not, as the list below says how many it has.
-    let option = |value: &str, text: String, with: Asked| (value.to_string(), format!("{text} ({})", with.count(advisories)));
+    let option = |value: &str, text: String, with: Asked| (value.to_string(), format!("{text} ({})", with.count(advisories, standings)));
     // What the default lists, which a resolution, or a file of those published, changes.
     let open = match asked.resolution {
         Some(_) => "As the resolution",
@@ -322,7 +449,7 @@ fn filters(advisories: &Advisories, asked: &Asked) -> Node {
     let mut severities = vec![(String::new(), "Any severity".to_string())];
     severities.extend(Severity::ALL.into_iter().map(|severity| option(severity.name(), label(severity).into(), Asked { severity: Some(severity), ..asked.clone() })));
     let mut resolutions = vec![(String::new(), "Any resolution".to_string())];
-    resolutions.extend(Resolution::ALL.into_iter().map(|resolution| option(resolution.name(), resolution.label().into(), Asked { resolution: Some(resolution), ..asked.clone() })));
+    resolutions.extend(Resolution::ALL.into_iter().filter(|resolution| *resolution != Resolution::Ready || inputs.releasing()).map(|resolution| option(resolution.name(), resolution.label().into(), Asked { resolution: Some(resolution), ..asked.clone() })));
     let controls = vec![
         Control::Choice { label: "State".into(), options: states, chosen: asked.state.map(State::name).unwrap_or(if asked.all { "all" } else { "" }).into(), act: None, param: Some("state".into()) },
         Control::Choice { label: "Severity".into(), options: severities, chosen: asked.severity.map(Severity::name).unwrap_or_default().into(), act: None, param: Some("severity".into()) },
@@ -341,12 +468,16 @@ fn label(severity: Severity) -> &'static str {
     }
 }
 
+/// The column for the releases an advisory is in, which a site with no releases does not have.
+const RELEASE: &str = "Release";
+
 /// The table of listed advisories. Their ages count to when they were collected.
-fn table(listed: &[&Advisory], inputs: &Inputs, advisories: &Advisories, asked: &Asked) -> Table {
+fn table(listed: &[&Advisory], inputs: &Inputs, standings: &Standings, advisories: &Advisories, asked: &Asked) -> Table {
     // Each column is named, so the stylesheet can keep short values on one line. The severity,
     // the comments and the ages sort.
-    let head = ["Advisory", "State", "Severity", "Versions", "Linked", "Resolution", "Comments", "Updated", "Age"]
+    let head = ["Advisory", "State", "Severity", "Versions", RELEASE, "Linked", "Resolution", "Comments", "Updated", "Age"]
         .into_iter()
+        .filter(|text| *text != RELEASE || inputs.releasing())
         .map(|text| Head {
             text: text.into(),
             number: text == "Comments",
@@ -360,15 +491,15 @@ fn table(listed: &[&Advisory], inputs: &Inputs, advisories: &Advisories, asked: 
         look: TableLook::Wide,
         name: "advisories".into(),
         head,
-        rows: listed.iter().map(|advisory| row(advisory, inputs, &advisories.generated)).collect(),
-        empty: Some(match asked.unknown(advisories) {
+        rows: listed.iter().map(|advisory| row(advisory, inputs, standings, &advisories.generated)).collect(),
+        empty: Some(match asked.unknown(advisories, standings) {
             Some(why) => format!("None is known that matches these filters: {why}."),
             None => "No advisories match these filters.".into(),
         }),
         faded: listed.iter().enumerate().filter(|(_, advisory)| !advisory.state.open()).map(|(at, _)| at).collect(),
         paged: Some("security/advisories".into()),
         sift: Some("security/advisories".into()),
-        about: listed.iter().map(|advisory| about(advisory)).collect(),
+        about: listed.iter().map(|advisory| about(advisory, inputs.releasing())).collect(),
         order: Some("-updated".into()),
         ..Table::default()
     }
@@ -386,26 +517,27 @@ fn named(advisory: &Advisory, inputs: &Inputs) -> View {
     named
 }
 
-fn row(advisory: &Advisory, inputs: &Inputs, now: &str) -> Vec<Cell> {
-    vec![
-        Cell::Head(named(advisory, inputs)),
-        Cell::Of(state(advisory)),
-        Cell::Of(severity(advisory)),
-        Cell::Of(versions(advisory)),
+fn row(advisory: &Advisory, inputs: &Inputs, standings: &Standings, now: &str) -> Vec<Cell> {
+    let mut cells = vec![Cell::Head(named(advisory, inputs)), Cell::Of(state(advisory)), Cell::Of(severity(advisory)), Cell::Of(versions(advisory))];
+    if inputs.releasing() {
+        cells.push(Cell::Of(in_releases(advisory, standings)));
+    }
+    cells.extend([
         Cell::Of(inputs.linked.as_ref().map_or_else(|_| vec![Node::Muted("not known".into())], |linked| links(linked, advisory))),
         Cell::Of(resolution(advisory)),
         comments(advisory),
         Cell::Of(vec![updated(advisory, now)]),
-        age(advisory, now),
-    ]
+        age(advisory, standings.of(advisory).is_some_and(|standing| matches!(standing.landed.is, Is::Done | Is::Look)), now),
+    ]);
+    cells
 }
 
 /// What a row sorts by: its severity, then its highest score within it; its comments; when it
 /// was updated, as text, as the times are RFC 3339; and its age, in seconds before 1970, so that
 /// the youngest is the least.
-fn about(advisory: &Advisory) -> About {
+fn about(advisory: &Advisory, releasing: bool) -> About {
     let about = About::new().sort(Key::None).sort(Key::None).sort(severity_key(advisory));
-    let about = (0..3).fold(about, |about, _| about.sort(Key::None));
+    let about = (0..if releasing { 4 } else { 3 }).fold(about, |about, _| about.sort(Key::None));
     let comments = advisory.comments.map_or(Key::None, |comments| Key::Number(comments as f64));
     // One with no time goes last, whichever way they sort.
     let time = |time: &String| Some(time.clone()).filter(|time| !time.is_empty());
@@ -424,7 +556,7 @@ fn severity_key(advisory: &Advisory) -> Key {
 /// What an advisory is called: the end of its id with a shield, linked to it on the forge, then
 /// its summary, linked to its page here. The ids so line up down the column. Hovering shows the
 /// whole summary and id. One with no summary is called by its whole id.
-fn name(advisory: &Advisory) -> View {
+pub(crate) fn name(advisory: &Advisory) -> View {
     let (id, summary) = (&advisory.id, advisory.summary.trim());
     let page = |text: &str, title: Option<String>| Node::Link(Link { href: Some(crate::advisory::href(id)), text: text.into(), title, ..Link::default() });
     if summary.is_empty() {
@@ -470,10 +602,47 @@ fn versions(advisory: &Advisory) -> View {
     lines
 }
 
+/// The releases an advisory is in, each linked on its own line, and under one still to come
+/// whether it is ready for that. Then those it is a candidate for or was dropped from, fainter,
+/// with which on the line under. A report in triage is not yet for any release.
+fn in_releases(advisory: &Advisory, standings: &Standings) -> View {
+    let Some(releases) = &standings.releases else { return vec![Node::Muted("not known".into())] };
+    let id = &advisory.id;
+    let mut lines = Vec::new();
+    for release in &releases.releases {
+        let how = if release.advisories.iter().any(|entry| entry.ghsa == *id) {
+            None
+        } else if release.candidates.iter().any(|entry| entry.ghsa == *id) {
+            Some("candidate")
+        } else if release.dropped.iter().any(|entry| entry.ghsa == *id) {
+            Some("dropped")
+        } else {
+            continue;
+        };
+        let look = if how.is_some() { LinkLook::Quiet } else { LinkLook::Plain };
+        lines.push(Node::Line(vec![Node::Link(Link { href: Some(releases::href_of(&release.slug)), text: release.name.clone(), look, ..Link::default() })]));
+        lines.extend(how.map(|how| Node::Line(vec![Node::Muted(how.into())])));
+        if let Some(standing) = standings.of(advisory).filter(|_| how.is_none() && release.released.is_none()) {
+            let text = match standing.ready.is {
+                Is::Done | Is::Look | Is::NotNeeded => "ready",
+                Is::Unknown | Is::Stale => "not known if ready",
+                _ => "not ready",
+            };
+            lines.push(Node::Line(vec![Node::Said { text: text.into(), title: Some(standing.ready.sentence()), state: standing.ready.is.going().unwrap_or_default() }]));
+        }
+    }
+    match advisory.state {
+        _ if !lines.is_empty() => lines,
+        State::Triage => vec![Node::Said { text: "n/a".into(), title: Some("A report goes in a release once it is accepted".into()), state: Going::Quiet }],
+        _ => vec![Node::Muted("none".into())],
+    }
+}
+
 /// The most issues and pull requests shown in a row; the rest are on the advisory's page.
 const LINKS: usize = 3;
 
-/// The issues and pull requests that name an advisory, newest first, each with its state.
+/// The issues and pull requests that name an advisory of a repository, newest first, each with
+/// its state.
 fn links(linked: &Linked, advisory: &Advisory) -> View {
     let items = linked.about(&advisory.id, advisory.cve.as_deref());
     if items.is_empty() {
@@ -484,7 +653,8 @@ fn links(linked: &Linked, advisory: &Advisory) -> View {
         .take(LINKS)
         .map(|item| {
             let (text, going) = item.said();
-            let link = Link { title: Some(item.title.clone()), ..linked.link(item) };
+            let link = linked.link(item);
+            let link = Link { title: link.title.as_ref().map(|called| format!("{called}: {}", item.title)), ..link };
             Node::Line(vec![Node::Link(link), Node::Text(" ".into()), Node::Said { text: text.into(), title: None, state: going }])
         })
         .collect();
@@ -526,8 +696,9 @@ const TRIAGE: (i64, i64) = (7, 14);
 const DRAFT: (i64, i64) = (90, 180);
 
 /// How old an advisory is, the cell filled by whether that is too long for its state: a report
-/// in triage is late after two weeks, a draft after six months.
-fn age(advisory: &Advisory, now: &str) -> Cell {
+/// in triage is late after two weeks, a draft after six months. It is green if its fix has
+/// landed, as its release says (`Standing::landed`).
+fn age(advisory: &Advisory, landed: bool, now: &str) -> Cell {
     let Some(old) = days(&advisory.created, now) else { return Cell::Muted("–".into()) };
     let made = advisory.created.get(..10).unwrap_or_default();
     let late = |(warn, bad): (i64, i64)| match old {
@@ -537,11 +708,14 @@ fn age(advisory: &Advisory, now: &str) -> Cell {
     };
     let (state, title) = match advisory.state {
         State::Triage => (late(TRIAGE), format!("Reported {made}; a report is late after {} days in triage", TRIAGE.1)),
+        State::Draft if landed => (Going::Good, format!("Made {made}; its fix has landed")),
         State::Draft => (late(DRAFT), format!("Made {made}; a draft is late after {} days", DRAFT.1)),
         _ => (Going::Quiet, format!("Made {made}")),
     };
-    // Filled as a rate is: amber and then red as it is late, and quiet otherwise.
+    // Filled as a rate is: green when its fix has landed, amber and then red as it is late, and
+    // quiet otherwise.
     let rate = match state {
+        Going::Good => Rate::Full,
         Going::Warn => Rate::Fair,
         Going::Bad => Rate::Low,
         _ => Rate::None,
@@ -705,7 +879,7 @@ mod tests {
 
     fn listed(pairs: &[(&str, &str)]) -> Vec<String> {
         let asked = Asked::of(&query(pairs));
-        asked.listed(&collected(some())).into_iter().map(|advisory| advisory.id.clone()).collect()
+        asked.listed(&collected(some()), &Standings::default()).into_iter().map(|advisory| advisory.id.clone()).collect()
     }
 
     #[test]
@@ -717,8 +891,9 @@ mod tests {
         assert_eq!(listed(&[("state", "all"), ("severity", "high")]), ["GHSA-3333-3333-3333", "GHSA-4444-4444-4444"]);
         assert_eq!(listed(&[("resolution", "accepted")]), ["GHSA-2222-2222-2222"]);
         assert_eq!(listed(&[("resolution", "complete")]), ["GHSA-5555-5555-5555"]);
-        // What an address asked for once and means nothing now is the default.
-        assert_eq!(listed(&[("resolution", "ready")]), listed(&[]));
+        assert_eq!(listed(&[("resolution", "unready")]), listed(&[]));
+        // Which are ready is for the releases to say, and there are none.
+        assert!(listed(&[("resolution", "ready")]).is_empty());
         assert_eq!(listed(&[("resolution", "resolved")]).len(), listed(&[("state", "published")]).len() + listed(&[("state", "closed")]).len());
         assert_eq!(listed(&[("state", "all"), ("q", "2222")]), ["GHSA-2222-2222-2222"]);
         // If a name appears twice, the first value wins.
@@ -768,22 +943,22 @@ mod tests {
         let shown = page(&inputs, &Asked::default());
         assert_eq!(shown.len(), 3);
         assert_eq!(options(&shown, 0), ["Open", "Any state (5)", "Triage (1)", "Draft (2)", "Published (1)", "Closed (0)", "Withdrawn (1)"]);
-        assert_eq!(options(&shown, 2), ["Any resolution", "Not yet accepted (1)", "Accepted (1)", "Details complete (1)", "Resolved (1)"]);
+        assert_eq!(options(&shown, 2), ["Any resolution", "Not yet accepted (1)", "Accepted (1)", "Details complete (1)", "Ready for its release (0)", "Resolved (1)"]);
         // The counts follow the other filters, and a resolution says which states it is of.
-        assert_eq!(options(&page(&inputs, &Asked { state: Some(State::Published), ..Asked::default() }), 2), ["Any resolution", "Not yet accepted (0)", "Accepted (0)", "Details complete (0)", "Resolved (1)"]);
+        assert_eq!(options(&page(&inputs, &Asked { state: Some(State::Published), ..Asked::default() }), 2), ["Any resolution", "Not yet accepted (0)", "Accepted (0)", "Details complete (0)", "Ready for its release (0)", "Resolved (1)"]);
         assert_eq!(options(&page(&inputs, &Asked { resolution: Some(Resolution::Resolved), ..Asked::default() }), 0)[0], "As the resolution");
         let facts = facts_of(&shown);
         for (row, (name, href)) in [("Waiting for triage", "state=triage"), ("In draft", "state=draft"), ("Draft, details complete", "resolution=complete")].into_iter().enumerate() {
             assert!(facts[row].contains(name) && facts[row].contains(&format!("#/security?{href}")), "{facts:?}");
-            assert_eq!(facts[row].contains(FIX), row == 2, "{facts:?}");
         }
-        assert!(facts[3].contains("Collected") && facts[3].contains("advisories 2099-02-02 10:20 UTC, issues and pull requests 2099-02-02 10:20 UTC"), "{facts:?}");
+        assert!(facts[3].contains("Ready for its release") && facts[3].contains("\"none\""), "{facts:?}");
+        assert!(facts[4].contains("Collected") && facts[4].contains("advisories 2099-02-02 10:20 UTC, issues and pull requests 2099-02-02 10:20 UTC"), "{facts:?}");
         let rows = &table_of(&shown, "advisories").rows;
         assert_eq!(rows.len(), 3);
         // Only a draft has checks: a report is accepted first.
-        assert!(format!("{:?}", rows[0][5]).contains("not yet accepted"), "{:?}", rows[0][5]);
+        assert!(format!("{:?}", rows[0][6]).contains("not yet accepted"), "{:?}", rows[0][6]);
         let failed = |row: usize| {
-            let Cell::Of(view) = &rows[row][5] else { panic!() };
+            let Cell::Of(view) = &rows[row][6] else { panic!() };
             let [Node::Dots(dots)] = &view[..] else { panic!("{view:?}") };
             assert_eq!(dots.len(), Check::ALL.len());
             dots.iter().filter(|dot| dot.went != Went::Passed).map(|dot| dot.title.clone()).collect::<Vec<_>>()
@@ -808,14 +983,14 @@ mod tests {
         let published: Vec<Advisory> = some().into_iter().filter(|advisory| advisory.state.released()).collect();
         let inputs = all(Advisories { unpublished: false, ..collected(published) });
         let shown = page(&inputs, &Asked::default());
-        assert!(matches!(&shown[0], Node::Note { text, .. } if text.starts_with("Only published advisories are collected here.")), "{:?}", shown[0]);
+        assert!(matches!(&shown[0], Node::Note { text, .. } if text.starts_with("Only published advisories are on this site")), "{:?}", shown[0]);
         // They are all listed at first, and the others are not said to be none.
         assert_eq!(table_of(&shown, "advisories").rows.len(), 2);
         assert!(matches!(&facts_of(&shown)[..], [only] if only.contains("Collected")), "{:?}", facts_of(&shown));
         assert!(!format!("{:?}", shown[..2].to_vec()).contains("none"), "{shown:?}");
         assert_eq!(options(&shown, 0), ["Published or withdrawn", "Any state (2+)", "Triage (?)", "Draft (?)", "Published (1)", "Closed (?)", "Withdrawn (1)"]);
         assert_eq!(options(&shown, 1)[2], "High (2)");
-        assert_eq!(options(&shown, 2), ["Any resolution", "Not yet accepted (?)", "Accepted (?)", "Details complete (?)", "Resolved (1+)"]);
+        assert_eq!(options(&shown, 2), ["Any resolution", "Not yet accepted (?)", "Accepted (?)", "Details complete (?)", "Ready for its release (?)", "Resolved (1+)"]);
         let empty = |asked: &Asked| table_of(&page(&inputs, asked), "advisories").empty.clone().unwrap();
         assert!(empty(&Asked { state: Some(State::Draft), ..Asked::default() }).contains("only published advisories are collected"));
         assert_eq!(empty(&Asked { state: Some(State::Published), ..Asked::default() }), "No advisories match these filters.");
@@ -834,17 +1009,18 @@ mod tests {
             give(ADVISORIES.0, "", loaded(unpublished));
             give(LINKED.0, "", linked);
             give(LABELS, "", labels);
+            give(crate::releases::RELEASES.0, "", Given::Missing);
             page(&Inputs::read(), &Asked::default()).into_iter().filter_map(|node| if let Node::Note { text, .. } = node { Some(text) } else { None }).collect::<Vec<_>>()
         };
-        let only = "Only published advisories are collected here. Whether any are in triage or draft is not known.";
-        assert_eq!(notes(false, Given::Missing, Given::Missing), [format!("{only} There is no file of issues and pull requests, or of labels, so those are not known either.")]);
-        assert_eq!(notes(false, Given::Missing, labels()), [format!("{only} There is no file of issues and pull requests, so those are not known either.")]);
+        let only = "Only published advisories are on this site, so any that are in triage or draft are missing from this page.";
+        assert_eq!(notes(false, Given::Missing, Given::Missing), [format!("{only} It has no issues and pull requests, or labels, or releases either.")]);
+        assert_eq!(notes(false, Given::Missing, labels()), [format!("{only} It has no issues and pull requests, or releases either.")]);
         // One that could not be read is not one that there is none of.
-        assert_eq!(notes(false, Given::Missing, Given::Failed), ["The labels are not known: the file could not be fetched or read.".to_string(), format!("{only} There is no file of issues and pull requests, so those are not known either.")]);
+        assert_eq!(notes(false, Given::Missing, Given::Failed), ["The labels are missing from this page, so what they sign off is not counted: labels.json could not be fetched or read. Reload the page. If this stays, the next rebuild of the site may fix it. If not, check the job that builds the site.".to_string(), format!("{only} It has no issues and pull requests, or releases either.")]);
         // Where there is more than what is published, each that is missing has its own note. A
         // file of no labels has none, and no file may be one that was not uploaded.
         let each = notes(true, Given::Missing, Given::Missing);
-        assert!(each[..2] == ["The issues and pull requests are not known: there is no file of them.", "The labels are not known: there is no file of them."], "{each:?}");
+        assert!(["(security/linked.json)", "(labels.json)", "(security/releases.json)"].iter().zip(&each).all(|(path, note)| note.contains("missing from this page") && note.contains(path)), "{each:?}");
         assert!(!notes(true, Given::Missing, labels()).iter().any(|note| note.contains("labels")));
     }
 
@@ -868,7 +1044,7 @@ mod tests {
     fn of_an_empty_list_it_is_not_said_that_there_are_none() {
         let shown = page(&all(collected(Vec::new())), &Asked::default());
         assert!(matches!(&shown[0], Node::Note { text, .. } if text.contains("There may be none, or the token")), "{shown:?}");
-        assert!(facts_of(&shown)[..3].iter().all(|said| said.contains("not known: no advisories were collected")), "{:?}", facts_of(&shown));
+        assert!(facts_of(&shown)[..4].iter().all(|said| said.contains("not known: no advisories were collected")), "{:?}", facts_of(&shown));
         assert_eq!(options(&shown, 0)[1..3], ["Any state (?)", "Triage (?)"]);
         assert!(table_of(&shown, "advisories").empty.as_deref().unwrap().contains("no advisories were collected"));
     }
@@ -891,12 +1067,14 @@ mod tests {
     fn without_a_file_nothing_is_counted_for_it() {
         let why = |what: &str| Box::new(Node::problem(format!("WHY {what}")));
         let mut inputs = all(collected(some()));
-        (inputs.linked, inputs.labels) = (Err(why("linked")), Err(why("labels")));
+        (inputs.linked, inputs.labels, inputs.releases) = (Err(why("linked")), Err(why("labels")), Err(why("releases")));
         let shown = page(&inputs, &Asked::default());
-        assert_eq!(shown[..2], [*why("linked"), *why("labels")]);
-        assert!(table_of(&shown, "advisories").rows.iter().all(|row| row[4] == Cell::Of(vec![Node::Muted("not known".into())])));
+        assert_eq!(shown[..3], [*why("linked"), *why("labels"), *why("releases")]);
+        assert_eq!(options(&shown, 2)[4], "Ready for its release (?)");
+        assert!(facts_of(&shown)[3].contains("not known: the releases are not known"), "{:?}", facts_of(&shown));
+        assert!(table_of(&shown, "advisories").rows.iter().all(|row| row[4..6].iter().all(|cell| *cell == Cell::Of(vec![Node::Muted("not known".into())]))));
         inputs.advisories = Err(why("advisories"));
-        assert_eq!(page(&inputs, &Asked::default()), [*why("advisories"), *why("linked"), *why("labels")]);
+        assert_eq!(page(&inputs, &Asked::default()), [*why("advisories"), *why("linked"), *why("labels"), *why("releases")]);
     }
 
     #[test]
@@ -904,7 +1082,7 @@ mod tests {
         let shown = |change: &dyn Fn(&mut Advisory)| {
             let mut advisory = advisory("GHSA-5555-5555-5555", "draft", "critical");
             change(&mut advisory);
-            let red = format!("{:?}", row(&advisory, &all(Advisories::default()), "now")[2..4].to_vec()).matches("state: Bad").count();
+            let red = format!("{:?}", row(&advisory, &all(Advisories::default()), &Standings::default(), "now")[2..4].to_vec()).matches("state: Bad").count();
             (red, advisory.missing())
         };
         // A critical severity is red itself.
@@ -925,22 +1103,24 @@ mod tests {
 
     #[test]
     fn an_advisory_is_late_by_how_long_it_waits() {
-        let rate = |state: &str, created: &str| match age(&Advisory { created: created.into(), ..advisory("GHSA-1111-1111-1111", state, "high") }, "2099-12-31T00:00:00Z") {
+        let rate = |state: &str, created: &str, landed: bool| match age(&Advisory { created: created.into(), ..advisory("GHSA-1111-1111-1111", state, "high") }, landed, "2099-12-31T00:00:00Z") {
             Cell::Rate { rate, .. } => rate,
             other => panic!("{other:?}"),
         };
         for (created, is) in [("2099-12-25T00:00:00Z", Rate::None), ("2099-12-24T00:00:00Z", Rate::Fair), ("2099-12-18T00:00:00Z", Rate::Fair), ("2099-12-17T00:00:00Z", Rate::Low)] {
-            assert_eq!(rate("triage", created), is, "{created}");
+            assert_eq!(rate("triage", created, false), is, "{created}");
         }
         for (created, is) in [("2099-10-03T00:00:00Z", Rate::None), ("2099-10-02T00:00:00Z", Rate::Fair), ("2099-07-05T00:00:00Z", Rate::Fair), ("2099-07-04T00:00:00Z", Rate::Low)] {
-            assert_eq!(rate("draft", created), is, "{created}");
-            assert_eq!(rate("published", created), Rate::None);
+            assert_eq!(rate("draft", created, false), is, "{created}");
+            // One whose fix has landed only waits for its release.
+            assert_eq!(rate("draft", created, true), Rate::Full, "{created}");
+            assert_eq!(rate("published", created, true), Rate::None);
         }
     }
 
     #[test]
     fn the_youngest_is_the_least_by_age() {
-        let key = |created: &str| about(&Advisory { created: created.into(), ..Advisory::default() }).sort[8].clone();
+        let key = |created: &str| about(&Advisory { created: created.into(), ..Advisory::default() }, true).sort[9].clone();
         let (Key::Number(old), Key::Number(young)) = (key("2099-01-01T00:00:00Z"), key("2099-01-02T00:00:00Z")) else { panic!() };
         assert!(young < old);
     }
@@ -948,9 +1128,9 @@ mod tests {
     #[test]
     fn an_advisory_with_no_date_sorts_last() {
         let undated = Advisory { created: String::new(), updated: String::new(), ..advisory("GHSA-1111-1111-1111", "published", "high") };
-        assert_eq!(about(&undated).sort[7..], [Key::None, Key::None]);
-        assert!(about(&advisory("GHSA-1111-1111-1111", "draft", "high")).sort[7..].iter().all(|key| *key != Key::None));
-        assert_eq!(age(&undated, "2099-01-10T00:00:00Z"), Cell::Muted("–".into()));
+        assert_eq!(about(&undated, true).sort[8..], [Key::None, Key::None]);
+        assert!(about(&advisory("GHSA-1111-1111-1111", "draft", "high"), true).sort[8..].iter().all(|key| *key != Key::None));
+        assert_eq!(age(&undated, false, "2099-01-10T00:00:00Z"), Cell::Muted("–".into()));
     }
 
     #[test]
@@ -972,10 +1152,10 @@ mod tests {
             links: [("GHSA-aaaa-aaaa-aaaa".to_string(), vec![linked::Item { number: 10, title: "Fix".into(), pull: true, state: linked::State::Open, draft: false }])].into(),
             ..Linked::default()
         };
-        let inputs = inputs(Advisories::default(), linked);
-        let shown = |advisory: &Advisory, now: &str| row(advisory, &inputs, now);
+        let inputs = inputs(Advisories { repo: "acme/advisories".into(), ..Advisories::default() }, linked);
+        let shown = |advisory: &Advisory, now: &str| row(advisory, &inputs, &Standings::default(), now);
         let first = shown(&triage, "2099-01-10T00:00:00Z");
-        assert!(format!("{:?}", first[4]).contains("/pull/10"), "{first:?}");
+        assert!(format!("{:?}", first[5]).contains("/acme/widget/pull/10") && format!("{:?}", first[5]).contains("text: \"#10\", title: Some(\"acme/widget#10: Fix\")"), "{first:?}");
         // The versions affected, and the one with the fix.
         let versions = format!("{:?}", first[3]);
         assert!(versions.contains("affected ") && versions.contains("patched "), "{versions}");
@@ -984,15 +1164,39 @@ mod tests {
             Cell::Rate { text, rate, .. } => (text.clone(), *rate),
             other => panic!("{other:?}"),
         };
-        assert_eq!(late(&first[8]), ("9 days".to_string(), Rate::Fair));
-        assert_eq!(late(&shown(&triage, "2099-01-20T00:00:00Z")[8]), ("2 weeks".to_string(), Rate::Low));
+        assert_eq!(late(&first[9]), ("9 days".to_string(), Rate::Fair));
+        assert_eq!(late(&shown(&triage, "2099-01-20T00:00:00Z")[9]), ("2 weeks".to_string(), Rate::Low));
         // A draft is late after six months.
-        assert_eq!(late(&shown(&draft, "2099-01-10T00:00:00Z")[8]), ("7 months".to_string(), Rate::Low));
+        assert_eq!(late(&shown(&draft, "2099-01-10T00:00:00Z")[9]), ("7 months".to_string(), Rate::Low));
         // It is called by the end of its id and its summary, or else by its id. Nothing names it.
         let nothing = shown(&draft, "2099-01-10T00:00:00Z");
-        assert!(format!("{:?}", nothing[0]).contains("text: \"2020\"") && nothing[4] == Cell::Of(vec![Node::Muted("none".into())]), "{nothing:?}");
+        assert!(format!("{:?}", nothing[0]).contains("text: \"2020\"") && nothing[5] == Cell::Of(vec![Node::Muted("none".into())]), "{nothing:?}");
         let unnamed = format!("{:?}", name(&Advisory { summary: String::new(), ..draft.clone() }));
         assert!(unnamed.contains("text: \"GHSA-2020-2020-2020\"") && unnamed.contains("#/security?advisory=GHSA-2020-2020-2020"), "{unnamed}");
+    }
+
+    #[test]
+    fn each_advisory_says_which_releases_it_is_in() {
+        let mut releases = crate::branches::tests::releases();
+        let dropped = |ghsa: &str| releases::Dropped { ghsa: ghsa.into(), ..releases::Dropped::default() };
+        (releases.releases[0].candidates, releases.releases[0].dropped) = (vec![dropped("GHSA-5555-5555-5555")], vec![dropped("GHSA-6666-6666-6666")]);
+        let mut inputs = all(collected(some()));
+        inputs.releases = Ok(releases.into());
+        let standings = Standings::read(&inputs);
+        let said = |id: &str, state: &str| format!("{:?}", in_releases(&advisory(id, state, "high"), &standings));
+        let included = said("GHSA-aaaa-aaaa-aaaa", "draft");
+        assert!(included.contains("#/security?release=next") && included.contains("look: Plain") && included.contains("text: \"not known if ready\"") && included.contains("It is not in the collected advisories"), "{included}");
+        for (id, how) in [("GHSA-5555-5555-5555", "candidate"), ("GHSA-6666-6666-6666", "dropped")] {
+            let said = said(id, "draft");
+            assert!(said.contains("look: Quiet") && said.contains(&format!("Muted(\"{how}\")")) && !said.contains("ready"), "{said}");
+        }
+        // Of one that is out, nothing is said of whether it is ready.
+        let old = said("GHSA-4040-4040-4040", "published");
+        assert!(old.contains("#/security?release=old") && !old.contains("ready"), "{old}");
+        assert!(said("GHSA-1111-1111-1111", "triage").contains("\"n/a\"") && said("GHSA-1111-1111-1111", "draft").contains("\"none\""));
+        assert_eq!(in_releases(&advisory("GHSA-aaaa-aaaa-aaaa", "draft", "high"), &Standings::default()), vec![Node::Muted("not known".into())]);
+        // As what is on the branches is not known, neither is whether some are ready.
+        assert_eq!(options(&page(&inputs, &Asked::default()), 2)[4], "Ready for its release (?)");
     }
 
     #[test]

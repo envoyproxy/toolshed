@@ -3,6 +3,11 @@
 //! what each draft still needs before it can be published. `security advisories` builds the
 //! plugin's data file from the forge's API output.
 //!
+//! A fixed advisory is published in a security release. The releases are written by hand
+//! (`releases`), and what is on the branches they are made from is read from the forge
+//! (`branches`), with each patch as it is in a clone (`patches`). Whether one is done is worked out
+//! in one place (`verdict`).
+//!
 //! The command never keeps an advisory's description, in the file or anywhere else: only
 //! whether it has one. The description is the longest and most sensitive text in an advisory,
 //! and people read it on the forge. The command checks every other field as it reads it: it
@@ -17,13 +22,25 @@
 //! it was closed or withdrawn are in no file, as no page shows them.
 
 pub mod advisory;
+pub mod branches;
+pub mod calendar;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
+pub mod email;
+pub mod ids;
 pub mod inputs;
 pub mod linked;
+pub mod message;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod patches;
+pub mod patchset;
 pub mod plugin;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod public;
+pub mod releases;
+pub mod signoff;
+pub mod undone;
+pub mod verdict;
 pub mod views;
 
 use crusti_sdk::model::{Files, Kind, Named};
@@ -35,7 +52,8 @@ pub const ADVISORIES: Kind = Kind("security/advisories");
 /// Where the advisories file is under the site's data.
 pub const ADVISORIES_FILES: Files = Files { at: "security/advisories", named: Named::One };
 /// The plugin's data kinds, and where the files of each kind are.
-pub const KEPT: [(Kind, Files); 2] = [(ADVISORIES, ADVISORIES_FILES), (linked::LINKED, linked::LINKED_FILES)];
+pub const KEPT: [(Kind, Files); 5] =
+    [(ADVISORIES, ADVISORIES_FILES), (releases::RELEASES, releases::RELEASES_FILES), (branches::BRANCHES, branches::BRANCHES_FILES), (linked::LINKED, linked::LINKED_FILES), (patchset::PATCHES, patchset::PATCHES_FILES)];
 
 /// The kind of thing that can be labelled (`crusti_sdk::labels`): an advisory, by its id.
 pub const ADVISORY: &str = "security/advisory";
@@ -279,6 +297,15 @@ impl Check {
             Check::Weakness => "weakness",
             Check::Versions => "versions",
             Check::Credits => "credits",
+        }
+    }
+
+    /// The check's heading in a grid, short to keep the columns narrow.
+    pub fn heading(self) -> &'static str {
+        match self {
+            Check::Weakness => "CWE",
+            Check::Description => "desc",
+            check => check.name(),
         }
     }
 

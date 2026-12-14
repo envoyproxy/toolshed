@@ -426,6 +426,10 @@ pub struct Link {
     /// Why the link cannot be followed yet. With this it is drawn as disabled, goes nowhere,
     /// and says why on hover.
     pub locked: Option<String>,
+    /// In a dialog, a word given to the plugin as `slot::Page::asked` until the dialog closes or the
+    /// reader goes elsewhere. It is drawn as a button, which goes nowhere: the word is never in the
+    /// address or in history, so a reload or a shared link does not have it.
+    pub asks: Option<String>,
 }
 
 /// How a table is laid out.

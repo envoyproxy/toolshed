@@ -1,14 +1,14 @@
 [
   {
     "number": 200,
-    "html_url": "https://forge.example/acme/widget/issues/200",
+    "html_url": "https://forge.example/acme/widget-fixes/issues/200",
     "title": "Report: an example of a report",
     "state": "closed",
     "body": "Tracking https://forge.example/acme/widget/security/advisories/GHSA-3333-3333-3333"
   },
   {
     "number": 101,
-    "html_url": "https://forge.example/acme/widget/pull/101",
+    "html_url": "https://forge.example/acme/widget-fixes/pull/101",
     "title": "An example of a fix",
     "state": "closed",
     "body": "Fixes https://forge.example/acme/widget/security/advisories/GHSA-3333-3333-3333",
@@ -18,7 +18,7 @@
   },
   {
     "number": 104,
-    "html_url": "https://forge.example/acme/widget/pull/104",
+    "html_url": "https://forge.example/acme/widget-fixes/pull/104",
     "title": "An example of a fix being worked on",
     "state": "open",
     "draft": true,
@@ -29,7 +29,7 @@
   },
   {
     "number": 300,
-    "html_url": "https://forge.example/acme/widget/issues/300",
+    "html_url": "https://forge.example/acme/widget-fixes/issues/300",
     "title": "Not linked to any advisory",
     "state": "open",
     "body": "Nothing here"

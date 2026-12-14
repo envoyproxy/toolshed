@@ -290,7 +290,7 @@ fn slash(c: char) -> bool {
 
 /// Whether a name with this before its first dot is one Windows keeps for a device, as `CON`,
 /// `conin$` or `com1` is, whatever follows it.
-fn reserved(name: &str) -> bool {
+pub fn reserved(name: &str) -> bool {
     let base = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
     let numbered = |prefix: &str| base.strip_prefix(prefix).is_some_and(|rest| matches!(rest, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"));
     matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$") || numbered("COM") || numbered("LPT")

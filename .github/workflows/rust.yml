@@ -483,14 +483,18 @@ jobs:
     - name: Add an example rotation, if there is none
       run: ./example.sh "${RUNNER_TEMP}/site" target/release/oncall
       working-directory: rust/crusti
-    # Preview only: made-up advisories, issues and labels, written by `security` and `labels`.
+    # Preview only: made-up advisories, releases, branches, issues and labels, written by `security`
+    # and `labels`.
     - name: Add example advisories
       run: |
         mkdir -p "${RUNNER_TEMP}/site/security"
         target/release/security advisories --repo acme/widget --forge https://forge.example --unpublished \
             < plugins/security/example.json \
             > "${RUNNER_TEMP}/site/security/advisories.json"
-        target/release/security linked --repo acme/widget --forge https://forge.example --unpublished \
+        target/release/security releases --config plugins/security/example-releases.yaml --forge https://forge.example --unpublished \
+            > "${RUNNER_TEMP}/site/security/releases.json"
+        plugins/security/example-patches.sh target/release/security "${RUNNER_TEMP}/site/security"
+        target/release/security linked --repo acme/widget-fixes --forge https://forge.example --unpublished \
             < plugins/security/example-issues.json \
             > "${RUNNER_TEMP}/site/security/linked.json"
         target/release/labels --unpublished < plugins/security/example-labels.yaml > "${RUNNER_TEMP}/site/labels.json"

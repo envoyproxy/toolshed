@@ -398,6 +398,7 @@ pub fn go_to(to: &str, dialog: bool) {
             // What is typed in a search stays in the entry left.
             super::sifted::flush_all();
             let was = hash().get_untracked();
+            super::dialog::forget();
             let _ = window().location().set_hash(to.trim_start_matches('#'));
             gone_to(was);
         }
