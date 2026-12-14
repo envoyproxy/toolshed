@@ -1,0 +1,12 @@
+{
+  "files": {
+    "tests/fixtures/bad5.txt": {
+      "trailing_blank_lines": 2
+    }
+  },
+  "summary": {
+    "total_files": 1,
+    "files_with_issues": 1,
+    "total_issues": 2
+  }
+}

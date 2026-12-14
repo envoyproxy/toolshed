@@ -3,7 +3,8 @@
     "tests/fixtures/bad3.txt": {
       "trailing_whitespace_fixed": 4,
       "tabs_converted": 2,
-      "final_newline_added": false
+      "final_newline_added": false,
+      "trailing_blank_lines_removed": 0
     }
   },
   "summary": {

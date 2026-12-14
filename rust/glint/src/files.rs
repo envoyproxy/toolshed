@@ -5,6 +5,10 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileIssues {
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -13,6 +17,8 @@ pub struct FileIssues {
     pub mixed_indentation: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_final_newline: bool,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub trailing_blank_lines: usize,
 }
 
 impl FileIssues {
@@ -21,17 +27,22 @@ impl FileIssues {
             trailing_whitespace: Vec::new(),
             mixed_indentation: false,
             no_final_newline: false,
+            trailing_blank_lines: 0,
         }
     }
 
     pub fn has_issues(&self) -> bool {
-        !self.trailing_whitespace.is_empty() || self.mixed_indentation || self.no_final_newline
+        !self.trailing_whitespace.is_empty()
+            || self.mixed_indentation
+            || self.no_final_newline
+            || self.trailing_blank_lines > 0
     }
 
     pub fn total_issues(&self) -> usize {
         self.trailing_whitespace.len()
             + if self.mixed_indentation { 1 } else { 0 }
             + if self.no_final_newline { 1 } else { 0 }
+            + self.trailing_blank_lines
     }
 }
 
@@ -85,6 +96,16 @@ pub fn process_file(path: &Path) -> Result<Option<(String, FileIssues)>> {
         Err(e) => {
             return Err(e.context(format!(
                 "Failed to check final newline for {}",
+                path.display()
+            )));
+        }
+    }
+
+    match check::trailing_blank_lines(path) {
+        Ok(count) => issues.trailing_blank_lines = count,
+        Err(e) => {
+            return Err(e.context(format!(
+                "Failed to check trailing blank lines for {}",
                 path.display()
             )));
         }

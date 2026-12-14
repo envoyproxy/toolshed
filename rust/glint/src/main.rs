@@ -41,6 +41,7 @@ struct FixedFileInfo {
     trailing_whitespace_fixed: usize,
     tabs_converted: usize,
     final_newline_added: bool,
+    trailing_blank_lines_removed: usize,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -87,6 +88,7 @@ fn main() -> Result<()> {
                             trailing_whitespace_fixed: result.trailing_whitespace_fixed,
                             tabs_converted: result.tabs_converted,
                             final_newline_added: result.final_newline_added,
+                            trailing_blank_lines_removed: result.trailing_blank_lines_removed,
                         },
                     );
                 }
@@ -112,6 +114,7 @@ fn main() -> Result<()> {
                     f.trailing_whitespace_fixed
                         + f.tabs_converted
                         + if f.final_newline_added { 1 } else { 0 }
+                        + f.trailing_blank_lines_removed
                 })
                 .sum();
 
