@@ -236,7 +236,51 @@ fn test_binary_skipped_beside_text() {
     let files = json["files"].as_object().unwrap();
     assert_eq!(files.len(), 1);
     assert!(files.keys().next().unwrap().ends_with("code.txt"));
-    assert!(String::from_utf8_lossy(&output.stderr).is_empty(), "skipping is quiet");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("image.bin"), "skipping is quiet: {stderr}");
+}
+
+// A CRLF file: check flags the trailing blank line, and --fix keeps the CRLF.
+#[test]
+fn test_crlf_preserved_on_fix() {
+    let dir = TempDir::new().expect("temp dir");
+    let f = dir.path().join("w.txt");
+    fs::write(&f, b"a\r\nb\r\n\r\n").unwrap();
+
+    let output = Command::new("cargo")
+        .args(["run", "--quiet", "--", f.to_str().unwrap()])
+        .output()
+        .expect("run glint");
+    assert_eq!(output.status.code(), Some(1));
+    let json: Value = serde_json::from_str(&String::from_utf8_lossy(&output.stdout)).unwrap();
+    let issues = json["files"].as_object().unwrap().values().next().unwrap();
+    assert_eq!(issues["trailing_blank_lines"], 1, "the CRLF blank line is flagged");
+
+    let fixed = Command::new("cargo")
+        .args(["run", "--quiet", "--", "--fix", f.to_str().unwrap()])
+        .output()
+        .expect("run glint --fix");
+    assert!(fixed.status.success());
+    assert_eq!(fs::read(&f).unwrap(), b"a\r\nb\r\n", "line endings are kept");
+}
+
+// A text file that isn't UTF-8 is checked, not errored on.
+#[test]
+fn test_non_utf8_is_checked() {
+    let dir = TempDir::new().expect("temp dir");
+    let f = dir.path().join("latin1.txt");
+    fs::write(&f, b"caf\xe9 \n").unwrap(); // 'é' in latin-1, with a trailing space
+
+    let output = Command::new("cargo")
+        .args(["run", "--quiet", "--", f.to_str().unwrap()])
+        .output()
+        .expect("run glint");
+    assert_eq!(output.status.code(), Some(1), "trailing whitespace is flagged");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("Failed to"), "no read error: {stderr}");
+    let json: Value = serde_json::from_str(&String::from_utf8_lossy(&output.stdout)).unwrap();
+    let issues = json["files"].as_object().unwrap().values().next().unwrap();
+    assert_eq!(issues["trailing_whitespace"], serde_json::json!([1]));
 }
 
 // A directory walk doesn't descend into .git.

@@ -36,15 +36,6 @@ pub struct FileIssues {
 }
 
 impl FileIssues {
-    pub fn new() -> Self {
-        FileIssues {
-            trailing_whitespace: Vec::new(),
-            mixed_indentation: false,
-            no_final_newline: false,
-            trailing_blank_lines: 0,
-        }
-    }
-
     pub fn has_issues(&self) -> bool {
         !self.trailing_whitespace.is_empty()
             || self.mixed_indentation
@@ -83,47 +74,17 @@ pub fn process_file(path: &Path) -> Result<Option<(String, FileIssues)>> {
     if should_exclude(path) {
         return Ok(None);
     }
-    let mut issues = FileIssues::new();
+    // Read the file once, as bytes, so a non-UTF-8 text file is checked rather
+    // than erroring, and so every check sees the same content.
+    let content =
+        std::fs::read(path).with_context(|| format!("Failed to read {}", path.display()))?;
 
-    match check::trailing_whitespace(path) {
-        Ok(lines) => issues.trailing_whitespace = lines,
-        Err(e) => {
-            return Err(e.context(format!(
-                "Failed to check trailing whitespace for {}",
-                path.display()
-            )));
-        }
-    }
-
-    match check::mixed_indentation(path) {
-        Ok(mixed) => issues.mixed_indentation = mixed,
-        Err(e) => {
-            return Err(e.context(format!(
-                "Failed to check mixed indentation for {}",
-                path.display()
-            )));
-        }
-    }
-
-    match check::final_newline(path) {
-        Ok(missing) => issues.no_final_newline = missing,
-        Err(e) => {
-            return Err(e.context(format!(
-                "Failed to check final newline for {}",
-                path.display()
-            )));
-        }
-    }
-
-    match check::trailing_blank_lines(path) {
-        Ok(count) => issues.trailing_blank_lines = count,
-        Err(e) => {
-            return Err(e.context(format!(
-                "Failed to check trailing blank lines for {}",
-                path.display()
-            )));
-        }
-    }
+    let issues = FileIssues {
+        trailing_whitespace: check::trailing_whitespace(&content),
+        mixed_indentation: check::mixed_indentation(&content),
+        no_final_newline: check::final_newline_missing(&content),
+        trailing_blank_lines: check::trailing_blank_lines(&content),
+    };
 
     if issues.has_issues() {
         Ok(Some((path.display().to_string(), issues)))
