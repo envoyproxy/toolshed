@@ -4,8 +4,8 @@
 use super::branches::{self, BRANCHES, BRANCHES_FILES};
 use super::inputs::{self, File, Inputs};
 use super::linked::{LINKED, LINKED_FILES};
-use super::patchset::{PATCHES, PATCHES_FILES};
-use super::releases::{self, RELEASES, RELEASES_FILES, Release};
+use super::patchset::{self, PATCHES, PATCHES_FILES};
+use super::releases::{self, RELEASES, RELEASES_FILES, Release, Releases};
 use super::verdict::Evidence;
 use super::views::{self, Asked, CLAIM, Section};
 use super::{ADVISORIES, ADVISORIES_FILES, ADVISORY};
@@ -21,6 +21,7 @@ pub const NAME: &str = "security";
 /// header.
 pub static PLUGIN: Plugin = Plugin {
     answers: &[(slot::PAGE, |args| answered(args, page)), (slot::CRUMBS, |args| answered(args, crumbs)), (slot::HEADER, |_| serde_json::to_value(header()).ok())],
+    takes: &[(crate::email::BUILD, |args| answered(args, crate::email::build)), (patchset::BUILD, |args| answered(args, patchset::build))],
     data: &[(ADVISORIES.0, ADVISORIES_FILES.at), (RELEASES.0, RELEASES_FILES.at), (BRANCHES.0, BRANCHES_FILES.at), (PATCHES.0, PATCHES_FILES.at), (LINKED.0, LINKED_FILES.at)],
     section: Some((CLAIM.name, CLAIM.rest)),
     reads: &[LABELS, MINUTE],
@@ -102,7 +103,7 @@ pub(crate) fn page(of: &Page) -> Option<View> {
         }
         None => {
             let (section, shown) = match (release, branch, view) {
-                (Some(_), _, _) | (None, None, Some("releases")) => (Section::Releases, releases_page(&inputs, release)),
+                (Some(_), _, _) | (None, None, Some("releases")) => (Section::Releases, releases_page(&inputs, release, of)),
                 (None, Some(_), _) | (None, None, Some("patches")) => (Section::Branches, branches_page(&inputs, branch)),
                 (None, None, Some("calendar")) => (Section::Calendar, calendar_page(&inputs, asked(of, "month"), &of.today)),
                 _ => (Section::Advisories, views::page(&inputs, &Asked::of(&of.query))),
@@ -116,7 +117,7 @@ pub(crate) fn page(of: &Page) -> Option<View> {
 
 /// The list of releases, or one of them. It waits for every file it is made from, and says which
 /// of them cannot be relied on.
-fn releases_page(inputs: &Inputs, slug: Option<&str>) -> View {
+fn releases_page(inputs: &Inputs, slug: Option<&str>, of: &Page) -> View {
     let Ok(found) = &inputs.releases else { return inputs.said(File::Releases) };
     let evidence = Evidence::of(inputs);
     if evidence.loading {
@@ -125,7 +126,8 @@ fn releases_page(inputs: &Inputs, slug: Option<&str>) -> View {
     let Some(slug) = slug else { return releases::list(found, &evidence) };
     // What names them is shown only of the advisories that are not in it.
     let mut page = if found.find(slug).is_some_and(Release::lists_others) { inputs.said(File::Linked) } else { Vec::new() };
-    page.extend(releases::release(found, slug, &evidence, &inputs.linked));
+    let tools = found.find(slug).map(|release| tools(found, release, &evidence, &of.query, of.asked.as_deref() == Some(patchset::ANYWAY))).unwrap_or_default();
+    page.extend(releases::release(found, slug, &evidence, &inputs.linked, tools));
     page
 }
 
@@ -155,6 +157,51 @@ fn calendar_page(inputs: &Inputs, month: Option<&str>, today: &str) -> View {
     page
 }
 
+/// The release page with a dialog open, or with none if `dialog` is empty. Either way it keeps
+/// what the patch set's fields have in the query, so closing the dialog does not lose it.
+fn tool_href(slug: &str, query: &[(String, String)], dialog: &str) -> String {
+    let value = |key: &str| query.iter().find(|(name, _)| name == key).map(|(_, value)| value.clone()).unwrap_or_default();
+    let fields = ["name", "prefix", "suffix", "stamp"].map(|key| (key, value(key)));
+    let pairs: Vec<(&str, String)> = [("release", slug.to_string()), ("dialog", dialog.to_string())].into_iter().chain(fields).collect();
+    crusti_sdk::route::with_query(&views::CLAIM.href("").unwrap_or_default(), &pairs)
+}
+
+/// The release page's two dialogs: the embargo email and the patch set. Each is open when the
+/// query names it. The patch set's fields keep their values in the query too. `anyway` is whether the
+/// reader pressed for what is not complete in the one that is open, which the address never says.
+fn tools(found: &Releases, release: &Release, evidence: &Evidence, query: &[(String, String)], anyway: bool) -> View {
+    let value = |key: &str| query.iter().find(|(name, _)| name == key).map(|(_, value)| value.as_str());
+    let open = value("dialog");
+    let chosen = patchset::Chosen {
+        release: release.slug.clone(),
+        name: value("name").unwrap_or_default().trim().into(),
+        prefix: value("prefix").unwrap_or_default().trim().into(),
+        suffix: value("suffix").unwrap_or_default().trim().into(),
+        stamp: value("stamp") != Some("0"),
+    };
+    let at = |dialog: &str| tool_href(&release.slug, query, dialog);
+    let email = Node::Dialog {
+        text: "Embargo email".into(),
+        title: format!("Embargo email for {}", release.name),
+        href: Some(at("email")),
+        open: open == Some("email"),
+        close: Some(at("")),
+        body: if open == Some("email") { crate::email::dialog(found, release, evidence, anyway) } else { Vec::new() },
+        icon: Some(views::mail_icon()),
+    };
+    let patches = Node::Dialog {
+        text: "Patch set".into(),
+        title: format!("Patch set for {}", release.name),
+        href: Some(at("patches")),
+        open: open == Some("patches"),
+        close: Some(at("")),
+        body: if open == Some("patches") { patchset::dialog(found, release, evidence, &chosen, anyway) } else { Vec::new() },
+        icon: Some(views::package_icon()),
+    };
+    // At the right, at the top of the release page.
+    vec![Node::Section { name: "tools".into(), of: vec![email, patches] }]
+}
+
 /// That a page waits for the files a release is made from, as it would say what is not so without
 /// one of them.
 pub(crate) fn waiting() -> Node {
@@ -179,6 +226,44 @@ mod tests {
     /// A page with this query, on a day.
     fn of(query: &[(&str, &str)]) -> Page {
         Page { query: query.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(), today: "2099-01-10".into(), ..Page::default() }
+    }
+
+    #[test]
+    fn closing_a_dialog_keeps_what_its_fields_have() {
+        let query: Vec<(String, String)> = [("release", "2099-01"), ("dialog", "patches"), ("name", "a b"), ("stamp", "0"), ("other", "x")].map(|(key, value)| (key.into(), value.into())).into();
+        assert_eq!(tool_href("2099-01", &query, ""), "#/security?release=2099-01&name=a+b&stamp=0");
+        assert_eq!(tool_href("2099-01", &query, "email"), "#/security?release=2099-01&dialog=email&name=a+b&stamp=0");
+        assert_eq!(tool_href("2099-01", &[], ""), releases::href_of("2099-01"));
+    }
+
+    #[test]
+    fn what_is_not_complete_is_asked_for_in_the_dialog_and_never_by_the_address() {
+        use crate::branches::{Branches, tests as made};
+        use crate::inputs::tests::at_minute;
+        use crusti_sdk::data::{Given, give};
+        at_minute("2099-01-10T00:00");
+        let found = made::releases();
+        give(RELEASES.0, "", Given::Loaded(serde_json::to_string(&found).unwrap()));
+        give(BRANCHES.0, "", Given::Loaded(serde_json::to_string(&Branches::of_forge(&found, made::fetched(), "2099-01-10T00:00:00Z").unwrap()).unwrap()));
+        give(ADVISORIES.0, "", Given::Loaded(serde_json::json!({"schema": 1, "generated": "2099-01-10T00:00:00Z", "unpublished": true, "advisories": [{"id": found.releases[0].advisories[0].ghsa}]}).to_string()));
+        for kind in [PATCHES.0, LINKED.0, LABELS] {
+            give(kind, "", Given::Missing);
+        }
+        let shown = |query: &[(&str, &str)], asked: Option<&str>| format!("{:?}", page(&Page { asked: asked.map(String::from), ..of(query) }).unwrap());
+        let open = [("release", "next"), ("dialog", "email")];
+        let typed = [open[0], open[1], ("anyway", "1"), ("asked", "anyway")];
+        let (asks, ready) = (format!("{:?}", patchset::ask("Generate email anyway")), "text: \"Download as .eml\"");
+        let asks = asks.trim_start_matches('[').trim_end_matches(']');
+        for query in [&open[..], &typed[..]] {
+            let first = shown(query, None);
+            assert!(first.contains(asks) && !first.contains(ready), "{query:?}: {first}");
+        }
+        let then = shown(&open, Some(patchset::ANYWAY));
+        assert!(then.contains(ready) && !then.contains(asks), "{then}");
+        // The button has nowhere to go, so a press of it leaves the address as it is.
+        assert!(asks.contains("href: None") && asks.contains("asks: Some(\"anyway\")"), "{asks}");
+        // No link on the page says it.
+        assert!(!then.contains("anyway"), "{then}");
     }
 
     #[test]

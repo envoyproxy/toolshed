@@ -313,6 +313,8 @@ fn app() -> impl IntoView {
         // One the core went to is drawn by now.
         let was = ui::hash().get_untracked();
         if was != ui::location_hash() {
+            // The reader went there, as by Back or by typing it, and not by what is in a dialog.
+            dialog::forget();
             go(true, was);
         }
     });

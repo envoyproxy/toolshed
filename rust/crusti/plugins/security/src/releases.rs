@@ -65,6 +65,10 @@ pub struct Config {
     /// How many days before a release the embargo starts, unless the release sets its own.
     /// If unset, only releases that set their own have an embargo.
     pub embargo_days: Option<u32>,
+    /// The embargo email's recipients and templates (`email::Settings`).
+    pub email: Option<crate::email::Settings>,
+    /// The patch set's name and READMEs (`patchset::Settings`).
+    pub patch_set: Option<crate::patchset::Settings>,
     /// Labels that pass every check of an accepted advisory, whatever it still lacks.
     #[serde(rename = "override")]
     pub overrides: Vec<String>,
@@ -373,6 +377,8 @@ pub struct Releases {
     pub checks: Vec<Column>,
     /// The default embargo in days, for releases that set none. From `Config::embargo_days`.
     pub embargo_days: Option<u32>,
+    pub email: Option<crate::email::Settings>,
+    pub patch_set: Option<crate::patchset::Settings>,
     /// Labels that pass every check of an accepted advisory, whatever it still lacks. From
     /// `Config::overrides`.
     pub overrides: Vec<String>,
@@ -512,11 +518,15 @@ impl Releases {
         if config.fresh_days.is_some_and(|days| !(1..=MAX_FRESH).contains(&days)) {
             return Err(format!("fresh_days is not from 1 to {MAX_FRESH}"));
         }
+        // A recipient goes in a header of the email, so it must be one line.
+        if config.email.as_ref().is_some_and(|email| email.to.iter().any(|to| !crate::email::is_recipient(to))) {
+            return Err("an email recipient is not an address, or has a control character".into());
+        }
         let changelog: Vec<String> = config.changelog.iter().map(|path| path.trim().trim_matches('/').to_string()).filter(|path| !path.is_empty()).collect();
         if let Some(at) = changelog.iter().position(|path| path.split('/').any(|part| part.is_empty() || part == "." || part == "..") || path.chars().any(char::is_whitespace)) {
             return Err(format!("changelog {} is not a path in the repository", at + 1));
         }
-        Ok(Releases { schema: SCHEMA, unpublished: true, generated: now.into(), forge: forge.into(), pulls: config.pulls, sets, releases, not_included, checks, embargo_days: config.embargo_days, overrides: config.overrides, review_issues: config.review_issues, changelog, fresh_days: config.fresh_days })
+        Ok(Releases { schema: SCHEMA, unpublished: true, generated: now.into(), forge: forge.into(), pulls: config.pulls, sets, releases, not_included, checks, embargo_days: config.embargo_days, email: config.email, patch_set: config.patch_set, overrides: config.overrides, review_issues: config.review_issues, changelog, fresh_days: config.fresh_days })
     }
 
     /// A digest of everything that decides what is read of the branches and how it is matched:
@@ -1153,12 +1163,14 @@ pub fn short(line: &str) -> &str {
 /// A release's own page: its progress grid, its branches, and its dropped advisories.
 /// `links` are the issues and pull requests that name each advisory's GHSA or CVE id, which are
 /// those of a dropped advisory or a candidate.
-pub fn release(releases: &Releases, slug: &str, inputs: &Evidence, links: &Input<Linked>) -> View {
+/// `tools` goes under the headline: the plugin puts the release's dialogs there.
+pub fn release(releases: &Releases, slug: &str, inputs: &Evidence, links: &Input<Linked>, tools: View) -> View {
     let Some(release) = releases.find(slug) else {
         return vec![Node::problem(format!("No release has the slug {slug}.")), Node::Link(Link { href: Some(href()), text: "All releases".into(), ..Link::default() })];
     };
     let verdict = verdict::of(releases, release, inputs);
     let mut page = notes(&verdict);
+    page.extend(tools);
     page.push(Node::Table(facts(releases, release, &inputs.today)));
     let head = |text: &str, mark: &Mark| Node::Heading { text: text.into(), tone: Tone::Plain, state: mark.is.going(), why: Some(mark.sentence()), href: None };
     if !verdict.rows.is_empty() || !verdict.written.is_empty() {
@@ -1369,7 +1381,7 @@ releases:
         let shown = |cve: Option<&str>, releases: &Releases| {
             let mut advisories = advisories();
             advisories.advisories[0].cve = cve.map(String::from);
-            let Node::Table(grid) = release(releases, "2099-01", &fine(TODAY, Some(advisories), None), &none()).swap_remove(2) else { panic!() };
+            let Node::Table(grid) = release(releases, "2099-01", &fine(TODAY, Some(advisories), None), &none(), Vec::new()).swap_remove(2) else { panic!() };
             (format!("{:?}", grid.rows[0][2]), format!("{:?}", grid.rows[1][2]))
         };
         let (first, second) = shown(None, &releases);
@@ -1467,7 +1479,7 @@ releases:
         let json = serde_json::to_string(&releases).unwrap();
         assert!(!json.contains("Secret name") && !json.contains("made up"), "{json}");
         let slug = releases.releases[0].slug.clone();
-        assert!(format!("{:?}", super::release(&releases, &slug, &fine(TODAY, None, None), &none())).contains("has no advisory, so it is left out"));
+        assert!(format!("{:?}", super::release(&releases, &slug, &fine(TODAY, None, None), &none(), Vec::new())).contains("has no advisory, so it is left out"));
         // The list has only the colour, with why on hover.
         assert!(format!("{:?}", list(&releases, &fine(TODAY, Some(Advisories::default()), None))).contains("state: Bad"));
     }
@@ -1573,7 +1585,7 @@ releases:
         assert_eq!(*at, 0);
         assert!(why.starts_with("Advisory 1 (GHSA-ffff-ffff-ffff) is on 1 lines, fewer than the ") && why.contains("of advisory 2 ("), "{why}");
         let slug = releases.releases[0].slug.clone();
-        let page = format!("{:?}", super::release(&releases, &slug, &fine(TODAY, None, None), &none()));
+        let page = format!("{:?}", super::release(&releases, &slug, &fine(TODAY, None, None), &none(), Vec::new()));
         assert!(page.contains("Order the advisories from those on the most lines"), "{page}");
     }
 
@@ -1635,7 +1647,7 @@ releases:
             links: [("GHSA-qqqq-qqqq-qqqq".to_string(), vec![item(41, Was::Open), Item { pull: false, ..item(40, Was::Open) }]), ("GHSA-zzzz-zzzz-zzzz".to_string(), vec![item(32, Was::Merged)])].into(),
             ..Linked::default()
         };
-        let page = release(&releases, "2099-01", &fine(TODAY, Some(advisories.clone()), None), &Ok(links.clone().into()));
+        let page = release(&releases, "2099-01", &fine(TODAY, Some(advisories.clone()), None), &Ok(links.clone().into()), Vec::new());
         let at = |name: &str| page.iter().position(|node| matches!(node, Node::Heading { text, .. } if text == name)).unwrap_or_else(|| panic!("{name}: {page:?}"));
         // The candidate, with the pull request that links to it, and not the issue.
         let Node::Table(candidates) = &page[at("Candidates") + 1] else { panic!("{page:?}") };
@@ -1656,16 +1668,16 @@ releases:
         // on hover.
         let elsewhere = Linked { repo: "acme/other".into(), ..named.clone() };
         let known = Advisories { repo: "acme/widget".into(), ..advisories.clone() };
-        let page = format!("{:?}", release(&releases, "2099-01", &fine(TODAY, Some(known), None), &Ok(elsewhere.into())));
+        let page = format!("{:?}", release(&releases, "2099-01", &fine(TODAY, Some(known), None), &Ok(elsewhere.into()), Vec::new()));
         assert!(page.contains("acme/other/pull/30") && page.contains("title: Some(\"acme/other#30\")") && page.contains("acme/widget-fixes/pull/30") && page.contains("title: Some(\"acme/widget-fixes#30\")") && !page.contains("text: \"acme/"), "{page}");
-        let page = release(&releases, "2099-01", &fine(TODAY, Some(advisories), None), &Ok(named.into()));
+        let page = release(&releases, "2099-01", &fine(TODAY, Some(advisories), None), &Ok(named.into()), Vec::new());
         assert_eq!(format!("{page:?}").matches("pull/30").count(), 1, "{page:?}");
         // An issue that names it says nothing, as one can track every advisory. Nor does a pull
         // request that collects the release's patches, unless it has that number elsewhere.
         let related = |repo: &str| {
             let of = vec![Item { pull: false, ..item(31, Was::Open) }, item(33, Was::Open), item(1, Was::Open), item(2, Was::Open)];
             let links = Linked { links: [("GHSA-zzzz-zzzz-zzzz".to_string(), of)].into(), repo: repo.into(), ..links.clone() };
-            let page = release(&releases, "2099-01", &fine(TODAY, Some(self::advisories()), None), &Ok(links.into()));
+            let page = release(&releases, "2099-01", &fine(TODAY, Some(self::advisories()), None), &Ok(links.into()), Vec::new());
             let Some(Node::Table(dropped)) = page.last() else { panic!("{page:?}") };
             let row = format!("{:?}", dropped.rows);
             [31, 33, 1, 2].map(|number| row.contains(&format!("text: \"#{number}\"")))
@@ -1708,7 +1720,7 @@ releases:
     #[test]
     fn a_release_has_a_page_of_its_own() {
         let releases = releases();
-        let page = release(&releases, "2099-01", &fine(TODAY, Some(advisories()), None), &none());
+        let page = release(&releases, "2099-01", &fine(TODAY, Some(advisories()), None), &none(), Vec::new());
         let Node::Table(facts) = &page[0] else { panic!("{:?}", page[0]) };
         assert_eq!(facts.name, "facts");
         assert_eq!(facts.rows.len(), 4);
@@ -1748,7 +1760,7 @@ releases:
         // Nothing about advisories outside the release, and no generation time.
         assert!(!format!("{page:?}").contains("no release") && !format!("{page:?}").contains("UTC"));
         // An unknown slug gives an error and a link to the release list.
-        let none = release(&releases, "nope", &fine(TODAY, None, None), &none());
+        let none = release(&releases, "nope", &fine(TODAY, None, None), &none(), Vec::new());
         assert_eq!(none[0], Node::problem("No release has the slug nope."));
     }
 

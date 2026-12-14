@@ -250,7 +250,7 @@ fn uses_labels(releases: &Releases) -> bool {
 }
 
 /// Whether an advisory is as it must be for a release that is still to come: accepted, and not
-/// public, closed or withdrawn.
+/// public, closed or withdrawn. The embargo email goes by this too.
 pub fn standing(advisory: &Advisory) -> Mark {
     match advisory.state {
         State::Draft => Mark::new(Is::Done, "is accepted"),
@@ -364,6 +364,9 @@ pub struct Row {
     pub landed: Mark,
     /// All of the above that the release asks for.
     pub ready: Mark,
+    /// Each thing that it asks for and that is not done, once. `ready` says the worst of them. What
+    /// is wrong with the patches that are its fix is left out, as that is said of each patch.
+    pub lacks: Vec<Mark>,
 }
 
 /// The health of a branch, whatever release it is for: its last CI run, whether it has all of
@@ -538,11 +541,11 @@ fn missing(branch: &Branch, checked: &Checked, release: Option<&Release>) -> [(u
     [(lacks.len() - unsure, "missing", Mark::new(is, "Fixes this branch needs but does not have")), (unsure, "not known", Mark::new(Is::Unknown, "Fixes of which only some of the pull request's commits are here, or that a commit names with others"))]
 }
 
-/// The ids that a commit's patch gives away and that are not of these releases: neither their
-/// advisories' nor those advisories' CVEs.
-pub fn others<'a>(commit: &'a branches::Commit, of: &[&Release], inputs: &Evidence) -> Vec<&'a str> {
+/// Those of these ids, which a patch gives away (`patchset::Patch::reveals`), that are not of these
+/// releases: neither their advisories' nor those advisories' CVEs.
+pub fn others<'a>(ids: &'a [String], of: &[&Release], inputs: &Evidence) -> Vec<&'a str> {
     let its = |id: &str| of.iter().flat_map(|release| &release.advisories).any(|entry| entry.ghsa == id || inputs.advisory(&entry.ghsa).is_ok_and(|advisory| advisory.cve.as_deref() == Some(id)));
-    commit.reveals.iter().map(String::as_str).filter(|id| !its(id)).collect()
+    ids.iter().map(String::as_str).filter(|id| !its(id)).collect()
 }
 
 /// Whose ids the patches of a branch can name: a release's, or those of every one still to come.
@@ -614,7 +617,7 @@ pub fn against(releases: &Releases, branch: &Branch, checked: &Checked, at: usiz
     let (commit, _) = checked.patches[at];
     let coming = named_by(releases, branch);
     let mut against = Vec::new();
-    let others = others(commit, &coming, inputs);
+    let others = others(&commit.reveals, &coming, inputs);
     if !others.is_empty() {
         let why = format!("It names {}, which {} not of a release to come from this branch", others.join(", "), if others.len() == 1 { "is" } else { "are" });
         against.push((ANOTHER, Mark::new(surely(others.iter(), inputs), why)));
@@ -680,7 +683,7 @@ pub fn wrong(releases: &Releases, branch: &Branch, checked: &Checked, inputs: &E
         Some(release) => vec![release],
         None => named_by(releases, branch),
     };
-    let others: Vec<Vec<&str>> = checked.patches.iter().map(|(commit, _)| others(commit, &of, inputs)).filter(|others| !others.is_empty()).collect();
+    let others: Vec<Vec<&str>> = checked.patches.iter().map(|(commit, _)| others(&commit.reveals, &of, inputs)).filter(|others| !others.is_empty()).collect();
     let is = surely(others.iter().flatten(), inputs);
     let mut ids = others.concat();
     ids.sort();
@@ -869,6 +872,13 @@ pub fn late(release: &Release, today: &str) -> bool {
     release.released.is_none() && release.target.as_deref().is_some_and(|target| target < today)
 }
 
+/// Whether what is made of a release, as its embargo email, is complete: the release is as it should
+/// be, as its page says, and so is what the thing itself needs (`its`).
+pub fn finished(releases: &Releases, release: &Release, inputs: &Evidence, its: bool) -> bool {
+    let verdict = of(releases, release, inputs);
+    its && !verdict.late && [&verdict.vulnerabilities].into_iter().chain(&verdict.patches).all(|mark| mark.is.done())
+}
+
 /// Works out the verdict on a release.
 pub fn of<'a>(releases: &'a Releases, release: &'a Release, inputs: &'a Evidence) -> Verdict<'a> {
     let coming = release.released.is_none();
@@ -936,6 +946,19 @@ fn row(releases: &Releases, release: &Release, inputs: &Evidence, stacks: &[Stac
     }
     asked.extend([fix.clone().about("fix"), review.clone().about("review"), backports.clone().about("backports")]);
     asked.extend(lines.iter().map(|on| on.mark.clone().about(&on.line)));
+    // Those that only sum up the lines, or are of a line with a patch that is the fix, or may be.
+    let on_patch = |on: &&OnLine| !on.at.is_empty() || stacks.iter().any(|stack| stack.line == on.line && stack.checked.perhaps(&release.slug, at));
+    let mut elsewhere: Vec<Mark> = lines.iter().filter(on_patch).map(|on| on.mark.clone().about(&on.line)).collect();
+    if on_patch(&&lines[0]) {
+        elsewhere.extend([fix.clone().about("fix"), fix.clone().about("review")]);
+    }
+    elsewhere.extend((!stacks.is_empty()).then(|| backports.clone().about("backports")));
+    let mut lacks: Vec<Mark> = Vec::new();
+    for mark in &asked {
+        if !mark.is.done() && !elsewhere.contains(mark) && !lacks.contains(mark) {
+            lacks.push(mark.clone());
+        }
+    }
     let worst = Mark::worst(&asked);
     let ready = if worst.is.done() { Mark::new(worst.is.max(Is::Done), if worst.is == Is::Look { format!("Ready, but {}", worst.but()) } else if release.released.is_some() { release.when() } else { "Ready".into() }) } else { Mark::new(worst.is, format!("{}: {}", if release.released.is_some() { "Not finished" } else if matches!(worst.is, Is::Unknown | Is::Stale) { "Not known if ready" } else { "Not ready" }, worst.why)) };
     // A fix that a review found issues in is not finished on any line, also where it is. That is
@@ -950,7 +973,7 @@ fn row(releases: &Releases, release: &Release, inputs: &Evidence, stacks: &[Stac
         }
     }
     let landed = Mark::worst(lines.iter().map(|on| &on.mark));
-    Row { order, advisory, fix, review, backports, lines, landed, ready }
+    Row { order, advisory, fix, review, backports, lines, landed, ready, lacks }
 }
 
 /// Whether an advisory has a pull request that fixes it, and whether that is reviewed. A fix on
@@ -1251,7 +1274,7 @@ releases:
         assert_eq!(is, rows, "{said}");
         assert!(said.contains(why), "{why}: {said}");
         // What is shown is the verdict: the headings, the numbers, and the list's squares.
-        let page = releases::release(&releases, &release.slug, &inputs, &Ok(Rc::default()));
+        let page = releases::release(&releases, &release.slug, &inputs, &Ok(Rc::default()), Vec::new());
         let heading = |name: &str| page.iter().find_map(|node| match node { Node::Heading { text, state, why, .. } if text == name => Some((*state, why.clone().unwrap_or_default())), _ => None }).unwrap_or_else(|| panic!("{page:?}"));
         assert_eq!(heading("Vulnerabilities"), (vulnerabilities.going(), verdict.vulnerabilities.sentence()), "{what}");
         assert_eq!(heading("Patches"), (patches.going(), verdict.patches.as_ref().unwrap().sentence()), "{what}");
@@ -1535,7 +1558,7 @@ releases:
                 assert_eq!((verdict.vulnerabilities.is, verdict.patches.as_ref().unwrap().is), (is, is), "{called}, {why}: {verdict:?}");
                 assert!(verdict.notes.iter().any(|note| note.contains(why)), "{called}, {why}: {:?}", verdict.notes);
                 assert!(verdict.vulnerabilities.why.contains(why), "{called}, {why}: {:?}", verdict.vulnerabilities);
-                let page = format!("{:?}", releases::release(&releases, "next", &inputs, &Ok(Rc::default())));
+                let page = format!("{:?}", releases::release(&releases, "next", &inputs, &Ok(Rc::default()), Vec::new()));
                 assert!(page.contains(&format!("{:?}", Node::problem(verdict.notes[0].clone()))), "{page}");
             };
             if kind == labels {
@@ -1734,7 +1757,7 @@ releases:
         expect("a file that is not text", &made, (Done, Done, [Done, Done], "Everything"));
         let (releases, inputs) = made.read();
         assert!(patch_rows(&releases, inputs.branches.file.as_ref().unwrap(), &inputs, "fixes/v1.2")[0].contains("Muted(\"has a file that is not text\")"));
-        assert!(!format!("{:?}", releases::release(&releases, "next", &inputs, &Ok(Rc::default()))).contains("not text"));
+        assert!(!format!("{:?}", releases::release(&releases, "next", &inputs, &Ok(Rc::default()), Vec::new())).contains("not text"));
         // By the sha of the first, also below a line that ends the message for `git am`.
         for body in [format!("This reverts commit {}.", sha("c")), format!("---\nThis reverts commit {}.", sha("c"))] {
             expect(&body, &with(&body), (NotDone, NotDone, [NotDone, Done], "a later patch reverts it"));
@@ -2137,7 +2160,7 @@ releases:
         };
         assert_eq!(is(&made), (Done, "Released 2099-01-09, and every advisory is public".into(), Done, true));
         let (releases, inputs) = made.read();
-        let page = format!("{:?}", releases::release(&releases, "next", &inputs, &Ok(Rc::default())));
+        let page = format!("{:?}", releases::release(&releases, "next", &inputs, &Ok(Rc::default()), Vec::new()));
         assert!(page.contains("Branches are not tracked after release.") && !page.contains("went: Failed") && !page.contains("went: Cancelled"), "{page}");
         // One that is not public yet, was closed, or is not known.
         let with = |state: State| {
@@ -2193,7 +2216,7 @@ releases:
             }
             expect(title, &made, (Done, Done, [Done, Done], "Everything"));
             let (releases, inputs) = made.read();
-            let release = releases::release(&releases, "next", &inputs, &Ok(Rc::default()));
+            let release = releases::release(&releases, "next", &inputs, &Ok(Rc::default()), Vec::new());
             let branch = branches::branch(&releases, inputs.branches.file.as_ref().unwrap(), &inputs, "fixes/v1.2");
             format!("{release:?} {branch:?} {:?} {:?}", crate::advisory::page(B, &Inputs::read()), releases::list(&releases, &inputs)).replace(title, "TITLE")
         };
@@ -2247,7 +2270,7 @@ releases:
         let late = |made: &Made| {
             let (releases, inputs) = made.read();
             let verdict = of(&releases, &releases.releases[0], &inputs);
-            (verdict.late, format!("{:?}", releases::release(&releases, "next", &inputs, &Ok(Rc::default()))).contains("It is late: it was expected on 2099-01-20."))
+            (verdict.late, format!("{:?}", releases::release(&releases, "next", &inputs, &Ok(Rc::default()), Vec::new())).contains("It is late: it was expected on 2099-01-20."))
         };
         assert_eq!(late(&made), (false, false));
         made.config["releases"][0]["target"] = "2099-01-10".into();

@@ -118,6 +118,9 @@ pub struct Page {
     /// tables on it keep there, the names with a `.` in them (`sift`), which change without the
     /// page being asked for again.
     pub query: Vec<(String, String)>,
+    /// What the reader pressed in the dialog that is open (`Link::asks`). It is never from the
+    /// address.
+    pub asked: Option<String>,
     /// Where the site's data is, to link to a file of it.
     pub data: String,
     /// The months that have reports.
