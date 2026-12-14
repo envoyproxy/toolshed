@@ -239,6 +239,25 @@ fn test_binary_skipped_beside_text() {
     assert!(String::from_utf8_lossy(&output.stderr).is_empty(), "skipping is quiet");
 }
 
+// A directory walk doesn't descend into .git.
+#[test]
+fn test_walk_skips_dot_git() {
+    let dir = TempDir::new().expect("temp dir");
+    fs::create_dir(dir.path().join(".git")).unwrap();
+    fs::write(dir.path().join(".git").join("COMMIT_EDITMSG"), "trailing \n").unwrap();
+    fs::write(dir.path().join("clean.txt"), "fine\n").unwrap();
+
+    let output = Command::new("cargo")
+        .args(["run", "--quiet", "--", dir.path().to_str().unwrap()])
+        .output()
+        .expect("run glint");
+
+    assert!(output.status.success(), "the .git file must not be checked");
+    let json: Value = serde_json::from_str(&String::from_utf8_lossy(&output.stdout))
+        .expect("json output");
+    assert_eq!(json["summary"]["total_files"], 1, "only clean.txt is walked");
+}
+
 // A file that cannot be read fails the run, rather than only warning.
 #[test]
 fn test_unreadable_file_fails() {

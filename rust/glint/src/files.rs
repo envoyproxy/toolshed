@@ -144,6 +144,10 @@ pub fn find_files(path: &Path) -> Result<Vec<PathBuf>> {
             if path.is_file() {
                 files.push(path);
             } else if path.is_dir() {
+                // Don't descend into a .git directory when walking a repository.
+                if path.file_name().is_some_and(|name| name == ".git") {
+                    continue;
+                }
                 files.extend(find_files(&path)?);
             }
         }
