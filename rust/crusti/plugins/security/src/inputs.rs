@@ -144,6 +144,12 @@ impl Inputs {
         }
     }
 
+    /// The files as a button is pressed at this time, which the core says to the millisecond
+    /// (`slot::Message`).
+    pub fn at(now: &str) -> Inputs {
+        Inputs { now: pressed(now), ..Inputs::read() }
+    }
+
     /// The repository of the advisories. Empty if it is not known.
     pub fn repo(&self) -> &str {
         self.advisories.as_ref().map_or("", |advisories| &advisories.repo)
@@ -274,6 +280,14 @@ pub fn releases() -> Input<Releases> {
     read(File::Releases, |releases: &Releases| releases.schema, &[releases::SCHEMA])
 }
 
+/// The second of a press, whose time can have a part of one: `2099-01-02T03:04:05.678Z`.
+fn pressed(now: &str) -> Option<i64> {
+    match now.strip_suffix('Z').and_then(|time| time.split_once('.')) {
+        Some((time, part)) if !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()) => seconds_of(&format!("{time}Z")),
+        _ => seconds_of(now),
+    }
+}
+
 /// Now, to the minute, once the core has said.
 pub fn now() -> Option<i64> {
     seconds_of(&format!("{}:00Z", core::minute()?))
@@ -354,7 +368,7 @@ impl<'de> Deserialize<'de> for Given {
 }
 
 /// A time to the minute, or that it is not known.
-fn at(time: &str) -> String {
+pub fn at(time: &str) -> String {
     if seconds_of(time).is_some() { format!("{} UTC", crusti_sdk::model::when(time)) } else { "at a time that is not known".into() }
 }
 
@@ -374,6 +388,16 @@ pub(crate) mod tests {
         for (file, known) in [(r#"{"schema": 1, "given": []}"#, true), (r#"{"schema": 1}"#, false), (r#"{"schema": 1, "given": null}"#, false), (r#"{"schema": 1, "labels": []}"#, false), ("[]", false)] {
             give(LABELS, "", Given::Loaded(file.into()));
             assert_eq!(Inputs::read().labels.is_ok(), known, "{file}");
+        }
+    }
+
+    #[test]
+    fn a_press_has_a_time_with_or_without_a_part_of_a_second() {
+        let at = seconds_of("2099-01-02T03:04:05Z");
+        assert!(at.is_some());
+        assert_eq!((pressed("2099-01-02T03:04:05.678Z"), pressed("2099-01-02T03:04:05Z")), (at, at));
+        for no in ["", "2099-01-02T03:04:05.Z", "2099-01-02T03:04:05.6x8Z", "2099-01-02T03:04:05.678", "2099-01-02.678Z"] {
+            assert_eq!(pressed(no), None, "{no}");
         }
     }
 

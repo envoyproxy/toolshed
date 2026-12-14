@@ -546,6 +546,9 @@ button.action { font: inherit; background: none; cursor: pointer; }
 button.action:hover:enabled:not([aria-disabled="true"]), button.action:focus-visible { border-color: var(--link); color: var(--link); }
 button.action:disabled, button.action[aria-disabled="true"] { color: var(--muted); cursor: not-allowed; }
 button.action[aria-busy="true"] { cursor: progress; }
+/* Asks for what is not complete: red, so that nobody takes it for the usual button. */
+section.anyway .action { padding: 0.35em 0.9em; border-color: #b3443c; border-radius: 6px; background: #b3443c; color: #fff; font-weight: 600; }
+section.anyway button.action:hover:enabled:not([aria-disabled="true"]), section.anyway button.action:focus-visible { border-color: #963630; background: #963630; color: #fff; }
 .download-error { margin-left: 0.5em; color: var(--bad-text); font-size: 0.9em; }
 /* A modal dialog, wide enough for a form or some text. Only its body scrolls, so its heading
    and close button stay in view. It has no padding, so a click on it is on the backdrop. */
@@ -660,6 +663,8 @@ table.advisories td.release .said.quiet { opacity: 0.6; }
 table.advisories :is(.state, .severity, .versions, .release, .linked, .comments, .age, .updated) { white-space: nowrap; }
 /* The squares of a draft's resolution stay on one line; what is said in their place can wrap. */
 table.advisories td.resolution:has(> .run) { white-space: nowrap; }
+/* Tools at the top of a page: at the right, apart from each other. */
+section.tools { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 0.6em; margin: 0.4em 0 1em; }
 /* A grid of squares in column groups: a rule before each group, and banded branch columns. */
 table.progress th.advisory, table.progress th.fix, table.progress th.branch { font-size: 0.85em; text-align: center; padding-inline: 0.4em; }
 table.progress td.advisory, table.progress td.fix, table.progress td.branch { text-align: center; padding-inline: 0.4em; }

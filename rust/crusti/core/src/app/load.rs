@@ -751,6 +751,7 @@ fn page_of(rest: &str) -> slot::Page {
         rest: rest.into(),
         // Not what tables keep in it, which the core sifts them by (`sift`).
         query: crate::sift::own_query(super::ui::query()),
+        asked: super::dialog::asked(),
         data: files::data(""),
         months: fetch::report_months(),
         year: super::this_year(),

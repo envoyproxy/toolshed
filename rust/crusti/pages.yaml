@@ -144,18 +144,18 @@ oncalled:
 security:
   route: 'security'
   has: '<h1>Security / Advisories</h1>.*Waiting for triage.*href="#/security?state=triage"[^>]*>1</a>'
-# The one draft that has all its details.
+# The drafts that have all their details.
 securitycomplete:
   route: 'security?resolution=complete'
-  has: '<option value="complete">Details complete (1)</option>.*href="#/security?advisory=GHSA-3333-3333-3333"'
+  has: '<option value="complete">Details complete (2)</option>.*href="#/security?advisory=GHSA-3333-3333-3333"'
 # Its count says on hover that its fix may not have landed.
 securityfix:
   route: 'security'
   has: 'title="[^"]*Its fix may not have landed"[^>]*>Draft, details complete<'
-# One is ready for its release, and each other that is in one says why it is not.
+# Two are ready for their release, and each other that is in one says why it is not.
 securityready:
   route: 'security'
-  has: 'Ready for its release<.*resolution=ready">1</a>.*title="Ready\.">ready<.*title="Not ready: [^"]*"[^>]*>not ready<'
+  has: 'Ready for its release<.*resolution=ready">2</a>.*title="Ready\.">ready<.*title="Not ready: [^"]*"[^>]*>not ready<'
 # When each file was collected.
 securitycollected:
   route: 'security'
@@ -171,7 +171,7 @@ securityopen:
 # The header shield links to the advisories and shows how many are in triage or draft.
 securitybadge:
   route: ''
-  has: 'class="badges security"><a[^>]*href="#/security"[^>]*><span class="icon"><svg[^>]*><path[^>]*></path></svg></span>3</a>'
+  has: 'class="badges security"><a[^>]*href="#/security"[^>]*><span class="icon"><svg[^>]*><path[^>]*></path></svg></span>4</a>'
 # An advisory page: its title and its fields, and the issues and pull requests that name it.
 securityadvisory:
   route: 'security?advisory=GHSA-3333-3333-3333'
@@ -199,6 +199,31 @@ securityreleases:
 securityrelease:
   route: 'security?release=2099-01'
   has: '<table class="list facts">.*Fix lead.*lead1.*Release manager.*manager1.*Embargo.*Tue 30 Dec 2098.*Release.*Tue 20 Jan 2099'
+# A release page has the embargo email and patch set buttons, each opening a dialog.
+securitydialogs:
+  route: 'security?release=2099-01'
+  has: '<section class="tools">.*dialog=email"[^>]*>.*Embargo email</a>.*dialog=patches"[^>]*>.*Patch set</a></section>'
+# The dialogs of a release that is complete show what they make, with a button to download it.
+securitypatchset:
+  route: 'security?release=2099-03&dialog=patches'
+  has: 'patches-2099-03.TIMESTAMP.zip.*Download patch set</button>.*0001-An-example-of-a-later-fix.patch'
+securityemail:
+  route: 'security?release=2099-03&dialog=email'
+  has: 'Download as .eml</button>'
+# Those of one that is not say only that, with a button to make it anyway.
+securitypatchsetincomplete:
+  route: 'security?release=2099-06&dialog=patches'
+  has: '<div class="modal-body">.*build are not complete.*<button class="action"[^>]*>.*Generate patch set anyway</button>'
+securityemailincomplete:
+  route: 'security?release=2099-01&dialog=email'
+  has: '<div class="modal-body">.*build are not complete.*<button class="action"[^>]*>.*Generate email anyway</button>'
+# Only the press of that button makes it, and nothing in the address does.
+securitypatchsettyped:
+  route: 'security?release=2099-06&dialog=patches&anyway=1'
+  has: 'Some aspects of this build are not complete.*Generate patch set anyway</button>'
+securityemailtyped:
+  route: 'security?release=2099-01&dialog=email&anyway=1'
+  has: 'Some aspects of this build are not complete.*Generate email anyway</button>'
 # The made-up branches, each linking to its page, with its state against its upstream.
 securitybranches:
   route: 'security?view=branches'
@@ -275,7 +300,7 @@ securityadvisoryrelease:
 # The list of the drafts, which the menu says are asked for.
 securitydrafts:
   route: 'security?state=draft'
-  has: '<option value="draft">Draft (2)</option>.*class="state">draft<.*class="state">draft<'
+  has: '<option value="draft">Draft (3)</option>.*class="state">draft<.*class="state">draft<'
 # A branch which has no badges, whose tools are still at the right.
 legacy:
   route: '2026/release/v1.36'

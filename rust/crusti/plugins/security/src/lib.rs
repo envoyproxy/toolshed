@@ -26,6 +26,7 @@ pub mod branches;
 pub mod calendar;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod cli;
+pub mod email;
 pub mod ids;
 pub mod inputs;
 pub mod linked;

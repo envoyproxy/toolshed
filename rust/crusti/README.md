@@ -267,7 +267,7 @@ A plugin does not draw. It returns a `crusti::view::View`, which is plain data n
 
 ### Plugins built on their own
 
-A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.13): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow, on-call and security are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`), ordered so each comes after the plugins it needs or wants. Trunk runs that after it builds the site.
+A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.14): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow, on-call and security are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`), ordered so each comes after the plugins it needs or wants. Trunk runs that after it builds the site.
 
 Such a plugin can:
 
@@ -299,10 +299,12 @@ The core saves the file from memory, without leaving the page, and frees it a mi
 
 A `Dialog` is a button that opens a modal dialog. Its `title` is the dialog's heading, and its `body` is any view, such as `Filters`, a `Download` or a `Message`. An `icon` is drawn on the button, before its text.
 
-**Open and close.** The dialog keeps no state in the browser: its state is in the URL, like a filter's. The plugin reads the page's query and sets `open` when the dialog should show.
+**Open and close.** The dialog keeps no state in the browser: its state is in the URL, like a filter's, but for what `asks` says below. The plugin reads the page's query and sets `open` when the dialog should show.
 
 - The button links to `href`, the page with the dialog open. It is a link too, so it can be opened in a new tab, and a link to a page with a dialog open works in the same way.
 - The close button, Escape and a click outside the dialog go to `close`, the page without it, and the focus goes back to the button. The click must start and end outside: dragging from one to the other does not close it.
+- Opening it gives the focus to the first control in its body, or to its close button if it has none. If the control the reader is on goes as the body changes, the first one then has the focus.
+- A `Link` with `asks` in a dialog is a button that gives the plugin that word, as `asked` beside the page's query, until the dialog closes or the reader goes to another address. The core keeps it in memory only: it is never in the URL or in history, so after a reload, or from a shared link, the dialog is as it first opens.
 - `href` and `close` are places on the site, as `#/…`, and the core follows nothing else. A button with no such link is drawn disabled. A dialog with no such `close` only closes, and its button shows it again.
 - The plugin is given only the page's own query, so the core adds to both links what the page's tables keep in it, such as their sort and page, unless a link says it.
 
@@ -756,6 +758,16 @@ releases:
   candidates:                          # optional: advisories that may yet join it
   - ghsa: GHSA-wwww-wwww-wwww
     note: Anything to say about it.      # optional
+# Optional: the embargo email on each release page. The subject and body can use {release},
+# {target}, {embargo} and {count}; the body also takes {advisories}, the list of advisories.
+email:
+  to: [distributors@example.org]
+  subject: "Security release {release}, planned for {target}"
+# Optional: the patch set on each release page, named <prefix>-<slug>[.<suffix>].zip. Each
+# line's README can use {version}, {line}, {commit}, {archive}, {dir} and {apply}, the command
+# that applies the patches as they were checked; the top README can use {release} and {archive}.
+patch_set:
+  prefix: widget-patches
 # Optional: advisories decided not to go in any release, and why.
 not_included:
 - {ghsa: GHSA-zzzz-zzzz-zzzz, note: Not a vulnerability.}
@@ -793,6 +805,65 @@ unpublished advisories. Otherwise the page says so once, and nothing of the advi
 
 A release names unpublished advisories, so serve its file only where nobody else can read it,
 like a file of unpublished advisories.
+
+Each release page has two buttons, and the state of their dialogs is in the page address. What is
+in the patch set's fields stays there when the dialog closes.
+
+If what a dialog makes is complete, the dialog shows it, with its options and a button that downloads
+it. That is so if the release is as it should be, as its page says, and so is what the file itself
+needs, below. If not, the dialog only says `Some aspects of this build are not complete`, with a red
+button that makes it anyway. What is not complete is on the release's page. The button shows the same
+as for one that is complete, and what is downloaded has `-not-ready` at the end of its name. The
+dialog asks again the next time it is opened, and when the page is loaded again or its address is
+shared, as the press is not in the address. If there is nothing to make the file from, as when a
+data file is missing or cannot be read, or the release has no advisories, the dialog only says that.
+
+**Embargo email** shows the advance notice for the release: the recipients, the subject, and a
+body that lists each advisory with its CVE, summary, severity, score and versions. It downloads
+as an `.eml` draft. For it to be complete, every advisory must be accepted, not public, closed or
+withdrawn, and have a summary, a severity and versions; the target day must not have passed, nor the
+release be out; and the advisories and the releases must be there, whole, and such that they can be
+relied on (see When a release is done). No `override` label passes any of that. Only the file's name
+says that it is not complete. A value that is missing is a gap in the text that can be seen, as
+`[severity missing]`.
+A recipient is an address, or `<name> <<address>>`, on one line.
+
+**Patch set** builds an archive of the release's patches in the browser, from
+`security/patches.json` (see The patches file). It takes a name (the release's slug by default),
+a prefix (from `patch_set`), an optional suffix such as `pre1` or `post2`, and whether to add a
+timestamp when there is no suffix. The archive is `<prefix>-<name>[.<suffix or
+timestamp>].zip`, with a directory per branch of the release, with the `git format-patch` files
+and a README that says how to apply them. A directory is named for its branch's version, as `1.2`
+for `release/v1.2`, or if two would have the same name, for the whole of the branch's, as
+`release-v1.2` and `lts-v1.2`. In every name in the archive, a character that Windows does not allow is
+a `-`. The patches are as Git made them, to the byte.
+
+The dialog lists each patch. For the patch set to be complete, all of this must be so too:
+
+- the releases, `patches.json` and `branches.json` can be relied on (see When a release is
+  done);
+- every branch of the release is in both `patches.json` and `branches.json`, read at the same
+  commits;
+- each branch has patches, and they were shown to apply on a public commit;
+- no two branches would still have the same directory, as `a/b` and `a-b` would. The second's has a
+  number at its end;
+- every patch on every branch is a fix of this release and no other, wanted on that branch, in
+  order, the only one for its advisory and not reverted. So no patch set of two releases that share branches is
+  complete while both are to come. The Patches tab can still say "nothing" for those branches, as its
+  table is for both releases, but each patch on a branch's page says `shared branch`;
+- no patch names an advisory or CVE that is not of this release, in its message, under that, in a
+  file's name or in a line it adds, whichever release that is of, or none;
+- every commit names its advisory, in its message or the changelog. Commits that are one fix
+  together name it between them;
+- every commit has a description, besides its title, trailers and references.
+
+No label passes any of this. A patch set that is not complete has all that is wrong at the top of its
+README, each reason once: what an advisory or a branch lacks, as a fix that is not there yet, issues
+that a review found, or CI that fails; and what is wrong with a patch, with the commit it is of. It has
+every patch of the release's branches, also those that are not the release's. A branch that has no
+patches, or that is not in `patches.json`, is not in it, and that is said too. There is no patch set if
+that is so of every branch, or if the release is out, as the branches then have the patches of those
+after it.
 
 ### Patches
 
@@ -948,7 +1019,8 @@ A patch that is no fix of a release still to come on its line can undo a fix wha
 after one it is not known either whether any fix before it is still there. The page names it, and
 taking it off the branch clears this. So do not add a version bump, a changelog or a change to CI
 as a commit after the fixes. Put it in the upstream's own commit, under the patches, if no fix
-changes the same lines, or make it part of the fix it belongs to. A branch that has only fixes is not affected, in whatever order they are.
+changes the same lines, and note that the patch set does not have it. Or make it part of the fix
+it belongs to. A branch that has only fixes is not affected, in whatever order they are.
 
 Only the first line of each commit message, its ids and each pull request title are kept, so pass
 no more.
@@ -989,11 +1061,13 @@ For each line it records:
   and the files must then be the branch's, apart from the upstream's own commit;
 - the patches that change nothing, which `git am` stops on.
 
-What is wrong with a line is its problem: a branch that is not in the clone, is not on its
-current upstream, or has a merge or no patches; a base that is not shown to be public; or
-patches that do not apply.
+What is wrong with a line is its problem, and then the patch set is not complete: a branch that is not in
+the clone, is not on its current upstream, or has a merge or no patches; a base that is not shown
+to be public; or patches that do not apply.
 
-Make `branches.json` and `patches.json` together, from the same commits.
+Make `branches.json` and `patches.json` together, from the same commits: the patch set is not
+complete if they differ. A `patch_set` README should use `{apply}`, which is the command that was checked.
+If it has another, the patch set's dialog warns that it was not.
 
 Nothing in the clone changes. Git runs in a temporary repository that only its user can read,
 with no configuration, hooks or notes of the clone or the user. It borrows the clone's objects,

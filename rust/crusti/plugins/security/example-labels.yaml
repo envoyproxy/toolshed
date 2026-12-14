@@ -28,6 +28,11 @@ given:
   by: reviewer1
   at: 2026-01-05
 - kind: security/advisory
+  id: GHSA-7777-7777-7777
+  label: advisory:ok
+  by: reviewer1
+  at: 2026-01-05
+- kind: security/advisory
   id: GHSA-2222-2222-2222
   label: advisory:score-ok
   by: reviewer2

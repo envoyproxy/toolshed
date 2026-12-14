@@ -391,7 +391,7 @@ mod tests {
         crusti_sdk::data::give(crusti_sdk::core::LABELS, "", crusti_sdk::data::Given::Loaded(serde_json::to_string(&labels).unwrap()));
         // Load the example branches too, as the site has them.
         let known: crate::branches::Branches = serde_json::from_str(&run(&args(&["branches", "--config", examples, "--unpublished"]), include_str!("../example-branches.json").as_bytes(), "now").unwrap()).unwrap();
-        let page = crate::releases::release(&releases, "2099-01", &crate::verdict::tests::fine("2099-01-10", Some(advisories), Some(known)), &Ok(std::rc::Rc::default()));
+        let page = crate::releases::release(&releases, "2099-01", &crate::verdict::tests::fine("2099-01-10", Some(advisories), Some(known)), &Ok(std::rc::Rc::default()), Vec::new());
         let pages = include_str!("../../../pages.yaml");
         assert!(pages.contains("route: 'security?release=2099-01'"));
         let crusti_sdk::view::Node::Table(facts) = &page[0] else { panic!("{:?}", page[0]) };
@@ -405,13 +405,13 @@ mod tests {
         let read = |command: &str, repo: &str, input: &str| run(&args(&[command, "--repo", repo, "--forge", FORGE, "--unpublished"]), input.as_bytes(), "2099-02-02T00:00:00Z").unwrap();
         let made: Advisories = serde_json::from_str(&read("advisories", "acme/widget", include_str!("../example.json"))).unwrap();
         let linked: crate::linked::Linked = serde_json::from_str(&read("linked", "acme/widget-fixes", include_str!("../example-issues.json"))).unwrap();
-        // One of each kind is listed, and one draft has all its details, and a pull request.
+        // One of each kind is listed, and two drafts have all their details, and a pull request.
         let listed = |query: &[(&str, &str)]| {
             let asked = crate::views::Asked::of(&query.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect::<Vec<_>>());
             asked.listed(&made, &crate::views::Standings::default()).into_iter().map(|advisory| advisory.id.as_str()).collect::<Vec<_>>()
         };
-        assert_eq!((listed(&[("state", "triage")]).len(), listed(&[("state", "draft")]).len(), listed(&[("state", "all")]).len()), (1, 2, 6));
-        assert_eq!(listed(&[("resolution", "complete")]), ["GHSA-3333-3333-3333"]);
+        assert_eq!((listed(&[("state", "triage")]).len(), listed(&[("state", "draft")]).len(), listed(&[("state", "all")]).len()), (1, 3, 7));
+        assert_eq!(listed(&[("resolution", "complete")]), ["GHSA-3333-3333-3333", "GHSA-7777-7777-7777"]);
         assert_eq!(linked.pulls(made.advisories.iter().find(|advisory| advisory.id == "GHSA-3333-3333-3333").unwrap()), "1 merged");
         assert!(include_str!("../../../pages.yaml").contains("route: 'security?advisory=GHSA-3333-3333-3333'"));
     }
