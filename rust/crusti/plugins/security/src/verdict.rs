@@ -872,11 +872,13 @@ pub fn late(release: &Release, today: &str) -> bool {
     release.released.is_none() && release.target.as_deref().is_some_and(|target| target < today)
 }
 
-/// Whether what is made of a release, as its embargo email, is complete: the release is as it should
-/// be, as its page says, and so is what the thing itself needs (`its`).
+/// Whether what is made of a release, as its embargo email, is complete: nothing of the release
+/// has failed or is not known, as its page says, and what the thing itself needs is there (`its`).
+/// What is still to come, like a CVE that is requested or a check that is not signed off, does not
+/// stop it: the notice usually goes out before those are done.
 pub fn finished(releases: &Releases, release: &Release, inputs: &Evidence, its: bool) -> bool {
     let verdict = of(releases, release, inputs);
-    its && !verdict.late && [&verdict.vulnerabilities].into_iter().chain(&verdict.patches).all(|mark| mark.is.done())
+    its && !verdict.late && [&verdict.vulnerabilities].into_iter().chain(&verdict.patches).all(|mark| mark.is != Is::Unknown && mark.is.going() != Some(Going::Bad))
 }
 
 /// Works out the verdict on a release.
