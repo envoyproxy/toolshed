@@ -799,22 +799,44 @@ pub fn build(message: &Message) -> Option<Saved> {
     }
     let Ok(releases) = &inputs.releases else { return Some(Saved::Error(inputs.relied(inputs::File::Releases).sentence())) };
     let Some(release) = releases.find(&chosen.release) else { return Some(Saved::Error(format!("No release has the slug {}.", chosen.release))) };
+    Some(match archive(releases, release, &evidence, &chosen, &message.now) {
+        Ok(made) => File::bytes(made.name, "application/zip", &made.bytes).into(),
+        Err(why) => Saved::Error(why),
+    })
+}
+
+/// Whether the release's patch set can be made, as its download is by default, and is complete.
+pub fn ready(releases: &Releases, release: &Release, evidence: &Evidence) -> bool {
+    let vetted = vet(releases, release, evidence);
     let settings = releases.patch_set.clone().unwrap_or_default();
-    let vetted = vet(releases, release, &evidence);
-    if let Some(why) = nothing(release, &evidence, &vetted) {
-        return Some(Saved::Error(why));
+    // A timestamp has ten digits until 2286.
+    let named = names(&settings, release, &Chosen { release: release.slug.clone(), ..Chosen::default() }, "0000000000", true).is_ok();
+    nothing(release, evidence, &vetted).is_none() && named && complete(releases, release, evidence, &vetted)
+}
+
+/// A patch set's archive, as it is made.
+pub struct Archive {
+    pub name: String,
+    pub bytes: Vec<u8>,
+    /// Whether it is complete. If not, its name and README say so.
+    pub complete: bool,
+}
+
+/// Makes the archive of a release's patch set, as the reader chose it, at `now`. Fails with why
+/// there is nothing to make it from, or why its name cannot be.
+pub fn archive(releases: &Releases, release: &Release, evidence: &Evidence, chosen: &Chosen, now: &str) -> Result<Archive, String> {
+    let settings = releases.patch_set.clone().unwrap_or_default();
+    let vetted = vet(releases, release, evidence);
+    if let Some(why) = nothing(release, evidence, &vetted) {
+        return Err(why);
     }
-    let complete = complete(releases, release, &evidence, &vetted);
-    let not_ready = if complete { String::new() } else { top(&reasons(releases, release, &evidence, &vetted)) };
-    let now = seconds(&message.now);
-    let (dir, archive) = match names(&settings, release, &chosen, &now.to_string(), complete) {
-        Ok(names) => names,
-        Err(problem) => return Some(Saved::Error(problem)),
-    };
+    let complete = complete(releases, release, evidence, &vetted);
+    let not_ready = if complete { String::new() } else { top(&reasons(releases, release, evidence, &vetted)) };
+    let (dir, name) = names(&settings, release, chosen, &seconds(now).to_string(), complete)?;
     // As it was when the patches were collected, and not now, so that the same ones are the same file.
     let time = evidence.patches.file.as_ref().map_or("", |patches| patches.generated.as_str());
-    let bytes = zip(&files(&settings, release, &vetted.lines, (&dir, &archive), &not_ready), time);
-    Some(File::bytes(archive, "application/zip", &bytes).into())
+    let bytes = zip(&files(&settings, release, &vetted.lines, (&dir, &name), &not_ready), time);
+    Ok(Archive { name, bytes, complete })
 }
 
 /// The dialog's body: the archive's name, prefix, suffix and timestamp, the download, and each patch
@@ -1700,6 +1722,17 @@ mod tests {
                 assert!(shown.contains(&format!("/commit/{tip}")), "{shown}");
             }
         }
+    }
+
+    #[test]
+    fn a_patch_set_is_ready_only_if_it_can_be_named() {
+        let (mut releases, patches, branches) = known();
+        let evidence = inputs(&releases, &patches, Some(&branches));
+        let (first, then) = shown(&releases, &evidence, &Chosen::default());
+        assert_eq!(ready(&releases, &releases.releases[0].clone(), &evidence), first == then);
+        releases.patch_set = Some(Settings { prefix: "two words".into(), ..Settings::default() });
+        let evidence = inputs(&releases, &patches, Some(&branches));
+        assert!(!ready(&releases, &releases.releases[0].clone(), &evidence));
     }
 
     #[test]
