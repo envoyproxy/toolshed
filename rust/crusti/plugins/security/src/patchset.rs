@@ -805,6 +805,16 @@ pub fn build(message: &Message) -> Option<Saved> {
     })
 }
 
+/// Whether the release's patch set is complete, as its archive says, or why there is nothing to
+/// make it from.
+pub fn whole(releases: &Releases, release: &Release, evidence: &Evidence) -> Result<bool, String> {
+    let vetted = vet(releases, release, evidence);
+    match nothing(release, evidence, &vetted) {
+        Some(why) => Err(why),
+        None => Ok(complete(releases, release, evidence, &vetted)),
+    }
+}
+
 /// Whether the release's patch set can be made, as its download is by default, and is complete.
 pub fn ready(releases: &Releases, release: &Release, evidence: &Evidence) -> bool {
     let vetted = vet(releases, release, evidence);
@@ -839,6 +849,19 @@ pub fn archive(releases: &Releases, release: &Release, evidence: &Evidence, chos
     Ok(Archive { name, bytes, complete })
 }
 
+/// The fields that name the archive: its name, prefix, suffix and timestamp. Each keeps its value in
+/// the page's address, so the patch set's dialog and the email's share them.
+pub fn fields(settings: &Settings, release: &Release, chosen: &Chosen) -> Node {
+    let text = |label: &str, value: &str, placeholder: &str, param: &str| Control::Text { label: label.into(), value: value.into(), placeholder: placeholder.into(), act: None, param: Some(param.into()), icon: None };
+    let controls = vec![
+        text("Name", &chosen.name, &release.slug, "name"),
+        text("Prefix", &chosen.prefix, &settings.prefix, "prefix"),
+        text("Suffix", &chosen.suffix, "for example pre1, or post2", "suffix"),
+        Control::Check { label: "Timestamp the archive (ignored if there is a suffix)".into(), checked: chosen.stamp, act: None, param: Some("stamp".into()), default: true },
+    ];
+    Node::Filters { controls, query: String::new() }
+}
+
 /// The dialog's body: the archive's name, prefix, suffix and timestamp, the download, and each patch
 /// that goes in it. A patch set that is not complete is shown once the reader asks for it
 /// (`anyway`). If there is nothing to build it from, only why is said. Each field keeps its value in
@@ -853,14 +876,7 @@ pub fn dialog(releases: &Releases, release: &Release, evidence: &Evidence, chose
         return ask("Generate patch set anyway");
     }
     let settings = releases.patch_set.clone().unwrap_or_default();
-    let text = |label: &str, value: &str, placeholder: &str, param: &str| Control::Text { label: label.into(), value: value.into(), placeholder: placeholder.into(), act: None, param: Some(param.into()), icon: None };
-    let controls = vec![
-        text("Name", &chosen.name, &release.slug, "name"),
-        text("Prefix", &chosen.prefix, &settings.prefix, "prefix"),
-        text("Suffix", &chosen.suffix, "for example pre1, or post2", "suffix"),
-        Control::Check { label: "Timestamp the archive (ignored if there is a suffix)".into(), checked: chosen.stamp, act: None, param: Some("stamp".into()), default: true },
-    ];
-    let mut body = vec![Node::Filters { controls, query: String::new() }];
+    let mut body = vec![fields(&settings, release, chosen)];
     let cr = vetted.lines.iter().flat_map(|line| &line.patches).any(|patch| patch.text.contains('\r'));
     if !settings.checked(cr) {
         body.push(Node::note(format!("The README has a command of its own, which was not checked. The patches were checked with `{APPLY}`.")));
@@ -873,13 +889,36 @@ pub fn dialog(releases: &Releases, release: &Release, evidence: &Evidence, chose
             body.push(Node::Download { text: "Download patch set".into(), title: Some(archive), act: Action { name: BUILD.into(), args } });
         }
     }
-    // What it is built from: each branch's tip when the patches were collected. The site cannot see
-    // the branches now, so the reader checks them, each a link to the branch as it is now.
-    body.push(Node::note("Built from each branch's tip as it was when the patches were collected. Check that each branch is still at it before sending.".to_string()));
+    body.extend(built(releases, &vetted));
+    body
+}
+
+/// What a patch set is built from: each branch's tip when the patches were collected, and each
+/// patch. The site cannot see the branches now, so the reader checks them, each a link to the
+/// branch as it is now.
+fn built(releases: &Releases, vetted: &Vetted) -> View {
+    let mut body = vec![Node::note("Built from each branch's tip as it was when the patches were collected. Check that each branch is still at it before sending.".to_string())];
     let tips = vetted.lines.iter().map(|line| vec![Cell::Of(vec![Node::Link(releases.tree(&line.branch))]), Cell::Of(vec![line.tip.as_deref().map_or(Node::Muted("not known".into()), |tip| Node::Link(releases.commit(tip)))])]).collect();
     body.push(Node::Table(Table { look: TableLook::Plain, name: "patch-set-tips".into(), head: ["Branch", "Tip"].into_iter().map(Head::text).collect(), rows: tips, ..Table::default() }));
     let rows = vetted.patches.iter().map(|patch| [patch.line, patch.name].map(|text| Cell::Of(vec![Node::Text(text.into())])).into()).collect();
     body.push(Node::Table(Table { look: TableLook::Plain, name: "patch-set".into(), head: ["Branch", "Patch"].into_iter().map(Head::text).collect(), rows, ..Table::default() }));
+    body
+}
+
+/// What the email's dialog says of the patch set that goes with it: whether its README's command
+/// was checked, and what it is built from. Nothing if there is nothing to build it from.
+pub fn attached(releases: &Releases, release: &Release, evidence: &Evidence) -> View {
+    let vetted = vet(releases, release, evidence);
+    if nothing(release, evidence, &vetted).is_some() {
+        return Vec::new();
+    }
+    let settings = releases.patch_set.clone().unwrap_or_default();
+    let cr = vetted.lines.iter().flat_map(|line| &line.patches).any(|patch| patch.text.contains('\r'));
+    let mut body = Vec::new();
+    if !settings.checked(cr) {
+        body.push(Node::note(format!("The README has a command of its own, which was not checked. The patches were checked with `{APPLY}`.")));
+    }
+    body.extend(built(releases, &vetted));
     body
 }
 
@@ -1733,6 +1772,56 @@ mod tests {
         releases.patch_set = Some(Settings { prefix: "two words".into(), ..Settings::default() });
         let evidence = inputs(&releases, &patches, Some(&branches));
         assert!(!ready(&releases, &releases.releases[0].clone(), &evidence));
+    }
+
+    #[test]
+    fn the_email_attaches_the_patch_set_as_it_is_named() {
+        let (mut releases, patches, branches) = known();
+        releases.email = Some(crate::email::Settings { attach: true, ..crate::email::Settings::default() });
+        inputs(&releases, &patches, Some(&branches));
+        let advisories = crate::Advisories { advisories: releases.releases.iter().flat_map(|release| &release.advisories).map(|entry| crate::Advisory { id: entry.ghsa.clone(), ..crate::Advisory::default() }).collect(), schema: crate::SCHEMA, unpublished: true, generated: NOW.into(), ..crate::Advisories::default() };
+        give(crate::ADVISORIES.0, "", Given::Loaded(serde_json::to_string(&advisories).unwrap()));
+        let chosen = Chosen { release: "2099-01".into(), suffix: "pre1".into(), ..Chosen::default() };
+        // The dialog names it, and its download asks for it so.
+        let shown = format!("{:?}", crate::email::dialog(&releases, &releases.releases[0], &Evidence::of(&Inputs::at(NOW)), &chosen, true));
+        assert!(shown.contains("Attached: ") && shown.contains("patches-2099-01.pre1") && shown.contains("Suffix"), "{shown}");
+        // Before the email is made, the fields and a press, and no download.
+        let first = format!("{:?}", crate::email::dialog(&releases, &releases.releases[0], &Evidence::of(&Inputs::at(NOW)), &chosen, false));
+        assert!(first.contains("Suffix") && first.contains("Attached: ") && first.contains("Generate email") && !first.contains("Download"), "{first}");
+        // A name that cannot be used is said, with no press or download until it is changed.
+        let bad = format!("{:?}", crate::email::dialog(&releases, &releases.releases[0], &Evidence::of(&Inputs::at(NOW)), &Chosen { suffix: "a b".into(), ..chosen.clone() }, true));
+        assert!(bad.contains("Problem") && bad.contains("Suffix") && !bad.contains("Generate") && !bad.contains("Download"), "{bad}");
+        // With the patch set's own download, and what it is built from, as it has no dialog of its own.
+        assert!(shown.contains("Download the patch set") && shown.contains("patch-set-tips") && shown.contains("\"patch-set\""), "{shown}");
+        let Some(Saved::File(file)) = crate::email::build(&Message { args: serde_json::to_value(&chosen).unwrap(), now: NOW.into() }) else { panic!() };
+        let text = format!("{:?}", file.text);
+        assert!(text.contains("multipart/mixed") && text.contains("filename=") && text.contains("patches-2099-01.pre1"), "{text}");
+    }
+
+    #[test]
+    fn the_email_waits_for_the_patch_set_and_says_if_there_is_none() {
+        let (mut releases, patches, branches) = known();
+        releases.email = Some(crate::email::Settings { attach: true, ..crate::email::Settings::default() });
+        let advisories = crate::Advisories { advisories: releases.releases.iter().flat_map(|release| &release.advisories).map(|entry| crate::Advisory { id: entry.ghsa.clone(), ..crate::Advisory::default() }).collect(), schema: crate::SCHEMA, unpublished: true, generated: NOW.into(), ..crate::Advisories::default() };
+        let given = |patches: Given| {
+            inputs(&releases, &Patches::default(), Some(&branches));
+            give(PATCHES.0, "", patches);
+            give(crate::ADVISORIES.0, "", Given::Loaded(serde_json::to_string(&advisories).unwrap()));
+        };
+        let digest = releases.digest();
+        let loaded = Given::Loaded(serde_json::to_string(&Patches { releases: digest, ..patches.clone() }).unwrap());
+        // The text waits for the patches too, as whether it is complete depends on them.
+        for text in [false, true] {
+            let asked = Message { args: serde_json::json!({"release": "2099-01", "as": if text { "text" } else { "eml" }}), now: NOW.into() };
+            given(loaded.clone());
+            assert!(crate::email::build(&asked).is_some());
+            given(Given::Loading);
+            assert!(crate::email::build(&asked).is_none(), "{text}");
+        }
+        // With no patches, the dialog says why, and has no fields, name or download for them.
+        given(Given::Missing);
+        let shown = format!("{:?}", crate::email::dialog(&releases, &releases.releases[0], &Evidence::of(&Inputs::at(NOW)), &Chosen::default(), true));
+        assert!(!shown.contains("Attached: ") && !shown.contains("Suffix") && !shown.contains("Download the patch set") && shown.contains("Download as .eml"), "{shown}");
     }
 
     #[test]

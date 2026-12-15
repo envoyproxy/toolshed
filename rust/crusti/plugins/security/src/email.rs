@@ -4,12 +4,12 @@
 
 use crate::releases::{Entry, Release, Releases};
 use crate::inputs::{self, Inputs};
-use crate::patchset::{NOT_READY, Patches, ask};
+use crate::patchset::{ANYWAY, NOT_READY, Patches, ask};
 use crate::verdict::{self, Evidence, Is};
 use crate::{Advisories, Advisory};
 use crusti_sdk::file::{File, Saved};
 use crusti_sdk::slot::Message;
-use crusti_sdk::view::{Action, Node, View};
+use crusti_sdk::view::{Action, Link, LinkLook, Node, View};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -366,24 +366,23 @@ fn eml(to: &[String], subject: &str, body: &str, attached: Option<(&str, &[u8])>
     format!("{}\r\n\r\n--{boundary}\r\n{}\r\n\r\n{body}\r\n--{boundary}\r\n{}\r\n\r\n{}\r\n--{boundary}--\r\n", headers.join("\r\n"), text.join("\r\n"), file.join("\r\n"), lines.join("\r\n"))
 }
 
-#[derive(Deserialize)]
-struct Asked {
-    release: String,
-}
-
 /// Builds the `.eml` file for a press of the dialog's download button. If it is not complete, its
 /// name says so. None while the files load.
 pub fn build(message: &Message) -> Option<Saved> {
-    let asked = Asked::deserialize(&message.args).ok()?;
+    // The release, how the patch set is named if it goes with it, and whether only the text is asked for.
+    let asked = crate::patchset::Chosen::deserialize(&message.args).ok()?;
+    let plain = message.args.get("as").and_then(|value| value.as_str()) == Some("text");
     let inputs = Inputs::at(&message.now);
     if [inputs::File::Releases, inputs::File::Advisories].into_iter().any(|file| inputs.loading(file)) {
         return None;
     }
     let Ok(releases) = &inputs.releases else { return Some(Saved::Error(inputs.relied(inputs::File::Releases).sentence())) };
     let evidence = Evidence::of(&inputs);
-    let attach = releases.email.as_ref().is_some_and(|email| email.attach);
-    // The patch set is made from the patches and branches as well.
-    if attach && evidence.loading {
+    let attached = releases.email.as_ref().is_some_and(|email| email.attach);
+    let attach = !plain && attached;
+    // The patch set is made from the patches and branches as well, and whether the email is complete
+    // depends on it, even for its text alone.
+    if attached && evidence.loading {
         return None;
     }
     let Some(release) = releases.find(&asked.release) else { return Some(Saved::Error(format!("No release has the slug {}.", asked.release))) };
@@ -391,9 +390,12 @@ pub fn build(message: &Message) -> Option<Saved> {
         return Some(Saved::Error(why));
     }
     // A patch set that cannot be made leaves the email without it, and not complete.
-    let chosen = crate::patchset::Chosen { release: release.slug.clone(), ..crate::patchset::Chosen::default() };
-    let archive = attach.then(|| crate::patchset::archive(releases, release, &evidence, &chosen, &message.now).ok()).flatten();
+    let archive = attach.then(|| crate::patchset::archive(releases, release, &evidence, &asked, &message.now).ok()).flatten();
     let (subject, body) = text(releases, release, evidence.advisories.file.as_deref(), evidence.patches.file.as_deref());
+    if plain {
+        let not_ready = if complete(releases, release, &evidence) { "" } else { NOT_READY };
+        return Some(File::text(format!("{}-embargo{not_ready}.txt", release.slug), "text/plain", body).into());
+    }
     let to = recipients(releases);
     let attached = archive.as_ref().map(|archive| (archive.name.as_str(), archive.bytes.as_slice()));
     let mut made = eml(&to, &subject, &body, attached);
@@ -407,25 +409,68 @@ pub fn build(message: &Message) -> Option<Saved> {
     Some(File::text(format!("{}-embargo{not_ready}.eml", release.slug), "message/rfc822", made).into())
 }
 
-/// The dialog's body: the recipients, the subject and body, and the `.eml` download. An email that
-/// is not complete is shown once the reader asks for it (`anyway`). If there is nothing to make it
-/// from, only why is said.
-pub fn dialog(releases: &Releases, release: &Release, evidence: &Evidence, anyway: bool) -> View {
+/// The dialog's body. First, how the patch set that goes with the email is named, if one does, and
+/// a press to make the email, which says if it is not complete: without a patch set, a complete
+/// email needs no press. Once pressed (`anyway`): the email,
+/// what the patch set is built from, and at the bottom, the downloads: the `.eml`, its text, and the
+/// patch set by itself. If there is nothing to make the email from, only why is said.
+pub fn dialog(releases: &Releases, release: &Release, evidence: &Evidence, chosen: &crate::patchset::Chosen, anyway: bool) -> View {
     if let Some(why) = nothing(release, evidence) {
         return vec![Node::note(why)];
     }
-    if !anyway && !complete(releases, release, evidence) {
-        return ask("Generate email anyway");
+    let attach = releases.email.as_ref().is_some_and(|email| email.attach);
+    let mut view = Vec::new();
+    // The patch set that goes with it is named as the reader chooses. The fields keep their values
+    // in the page's address.
+    if attach {
+        let settings = releases.patch_set.clone().unwrap_or_default();
+        view.push(Node::Strong("The patch set (.zip) attached to the email".into()));
+        match crate::patchset::whole(releases, release, evidence) {
+            // Nothing to make it from: why, and no fields.
+            Err(why) => view.push(Node::note(why)),
+            Ok(whole) => {
+                view.push(crate::patchset::fields(&settings, release, chosen));
+                match crate::patchset::names(&settings, release, chosen, "TIMESTAMP", whole) {
+                    Ok((_, archive)) => view.push(Node::Line(vec![Node::Muted("Attached: ".into()), Node::Text(archive)])),
+                    // Named so, it cannot be made: the fields are to be changed before the email is.
+                    Err(problem) => {
+                        view.push(Node::problem(problem));
+                        return view;
+                    }
+                }
+            }
+        }
+    }
+    // An email without fields to fill in is shown at once, if it is complete.
+    if !anyway {
+        if !complete(releases, release, evidence) {
+            view.extend(ask("Generate email anyway"));
+            return view;
+        }
+        if attach {
+            let link = Link { asks: Some(ANYWAY.into()), text: "Generate email".into(), look: LinkLook::Action, ..Link::default() };
+            view.push(Node::Section { name: "anyway".into(), of: vec![Node::Link(link)] });
+            return view;
+        }
     }
     let (subject, body) = text(releases, release, evidence.advisories.file.as_deref(), evidence.patches.file.as_deref());
     let to = recipients(releases);
-    let mut view = Vec::new();
     if !to.is_empty() {
         view.push(Node::Line(vec![Node::Muted("To: ".into()), Node::Text(to.join(", "))]));
     }
     view.push(Node::Line(vec![Node::Muted("Subject: ".into()), Node::Text(subject)]));
     view.push(Node::Message(body));
-    view.push(Node::Download { text: "Download as .eml".into(), title: Some("Opens in a mail client as a draft".into()), act: Action { name: BUILD.into(), args: serde_json::json!({"release": release.slug}) } });
+    if attach {
+        view.extend(crate::patchset::attached(releases, release, evidence));
+    }
+    let args = serde_json::to_value(crate::patchset::Chosen { release: release.slug.clone(), ..chosen.clone() }).unwrap_or_default();
+    view.push(Node::Download { text: "Download as .eml".into(), title: Some("Opens in a mail client as a draft".into()), act: Action { name: BUILD.into(), args: args.clone() } });
+    let mut text = args.clone();
+    text["as"] = serde_json::json!("text");
+    view.push(Node::Download { text: "Download the text".into(), title: Some("The body, as a .txt file".into()), act: Action { name: BUILD.into(), args: text } });
+    if attach && crate::patchset::whole(releases, release, evidence).is_ok() {
+        view.push(Node::Download { text: "Download the patch set".into(), title: Some("The .zip that is attached, by itself".into()), act: Action { name: crate::patchset::BUILD.into(), args } });
+    }
     view
 }
 
@@ -596,7 +641,7 @@ mod tests {
     fn made(releases: &Releases, advisories: Option<&Advisories>) -> (View, View, Result<File, String>) {
         give(crate::releases::RELEASES.0, "", Given::Loaded(serde_json::to_string(releases).unwrap()));
         give(crate::ADVISORIES.0, "", advisories.map_or(Given::Missing, |advisories| Given::Loaded(serde_json::to_string(advisories).unwrap())));
-        let shown = |anyway| dialog(releases, &releases.releases[0], &Evidence::of(&Inputs::at(NOW)), anyway);
+        let shown = |anyway| dialog(releases, &releases.releases[0], &Evidence::of(&Inputs::at(NOW)), &crate::patchset::Chosen::default(), anyway);
         let file = match build(&Message { args: serde_json::json!({"release": releases.releases[0].slug}), now: NOW.replace('Z', ".123Z") }) {
             Some(Saved::File(file)) => Ok(file),
             Some(Saved::Error(why)) => Err(why),
@@ -606,17 +651,22 @@ mod tests {
     }
 
     /// Whether the email is complete. If not, the dialog has one line and a button, and then what it
-    /// has for one that is. The file's name says it, and its text does not. Gives the dialog too.
+    /// has for one that is. With no patch set attached, it has no fields. The file's name says it, and its text does not. Gives the dialog too.
     fn finished(releases: &Releases, advisories: Option<&Advisories>) -> (bool, String) {
         let (first, then, file) = made(releases, advisories);
         let (file, whole) = (file.unwrap(), first == then);
         let shown = format!("{then:?}");
-        assert!(shown.matches("Download {").count() == 1 && shown.contains("text: \"Download as .eml\"") && !shown.contains("Problem"), "{shown}");
+        assert!(shown.matches("Download {").count() == 2 && ["Download as .eml", "Download the text"].iter().all(|text| shown.contains(&format!("text: \"{text}\""))) && !shown.contains("Problem"), "{shown}");
         if !whole {
             assert_eq!(first, ask("Generate email anyway"));
         }
+        assert!(!shown.contains("Suffix") && !shown.contains("Attached: "), "{shown}");
         assert_eq!(file.name, if whole { "2099-01-embargo.eml" } else { "2099-01-embargo-not-ready.eml" });
         assert!(!format!("{:?}", file.text).to_lowercase().contains("not ready"));
+        // The text alone, named as the email is.
+        let Some(Saved::File(plain)) = build(&Message { args: serde_json::json!({"release": "2099-01", "as": "text"}), now: NOW.into() }) else { panic!() };
+        assert_eq!((plain.name.as_str(), plain.mime.as_str()), (if whole { "2099-01-embargo.txt" } else { "2099-01-embargo-not-ready.txt" }, "text/plain"));
+        assert!(!format!("{:?}", plain.text).contains("Subject:"));
         (whole, shown)
     }
 
