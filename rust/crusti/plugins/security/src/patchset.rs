@@ -130,6 +130,36 @@ impl Patch {
         (decoded(&title.concat()), body, diff)
     }
 
+    /// Its subject as `git am` says it as it applies it, cleaned as `git mailinfo` cleans it: what
+    /// is before it, as `[PATCH n/m]`, any other `[...]`, `Re:` and `:`, taken off until there is
+    /// none, and each run of spaces made one.
+    pub fn subject(&self) -> String {
+        let title = self.parts().0;
+        let mut rest = title.as_str();
+        loop {
+            let trimmed = rest.trim_start().trim_start_matches(':');
+            if let Some(after) = trimmed.get(..3).filter(|start| start.eq_ignore_ascii_case("re:")).map(|_| &trimmed[3..]) {
+                rest = after;
+            } else if let Some((_, after)) = trimmed.strip_prefix('[').and_then(|inside| inside.split_once(']')) {
+                rest = after;
+            } else if trimmed.len() != rest.len() {
+                rest = trimmed;
+            } else {
+                break;
+            }
+        }
+        rest.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// Whether it is the fix of an advisory, by its GHSA or CVE id: a line of its message's body
+    /// that says `Fix:` or `Fixes:` names it, or, if none says so, its message does.
+    pub fn fixes(&self, ghsa: &str, cve: Option<&str>) -> bool {
+        let (_, body, _) = self.parts();
+        let said: Vec<&str> = body.lines().filter(|line| ["fix:", "fixes:"].iter().any(|word| line.trim_start().get(..word.len()).is_some_and(|start| start.eq_ignore_ascii_case(word)))).collect();
+        let ids = if said.is_empty() { self.ids() } else { crate::linked::ids_in(&said.join("\n")) };
+        ids.iter().any(|id| id.eq_ignore_ascii_case(ghsa) || cve.is_some_and(|cve| id.eq_ignore_ascii_case(cve)))
+    }
+
     /// The whole of its commit message.
     fn message(&self) -> String {
         let (title, body, _) = self.parts();
