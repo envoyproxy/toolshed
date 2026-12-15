@@ -321,6 +321,11 @@ mod tests {
         for state in [State::Triage, State::Published, State::Closed, State::Withdrawn] {
             assert!(!whole(&releases(release.clone()), &of(&Advisory { state, ..advisory.clone() })), "{state:?}");
         }
+        // A CVE that is requested is still to come, which the notice does not wait for. One that is
+        // not even requested has failed.
+        let requested = Release { advisories: vec![Entry { cve_requested: Some("2099-01-04".into()), ..release.advisories[0].clone() }], ..release.clone() };
+        assert!(whole(&releases(requested), &of(&Advisory { cve: None, ..advisory.clone() })));
+        assert!(!whole(&releases(release.clone()), &of(&Advisory { cve: None, ..advisory.clone() })));
         // Nor is one from advisories or releases that are old, or only the published ones.
         let old = "2099-01-03T10:00:00Z".to_string();
         assert!(!whole(&releases(release.clone()), &Advisories { generated: old.clone(), ..of(&advisory) }));

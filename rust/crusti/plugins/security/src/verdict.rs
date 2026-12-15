@@ -872,11 +872,14 @@ pub fn late(release: &Release, today: &str) -> bool {
     release.released.is_none() && release.target.as_deref().is_some_and(|target| target < today)
 }
 
-/// Whether what is made of a release, as its embargo email, is complete: the release is as it should
-/// be, as its page says, and so is what the thing itself needs (`its`).
+/// Whether what is made of a release, as its embargo email, is complete: everything the release
+/// needs is done or still to come, as its page says, and what the thing itself needs is there
+/// (`its`). What is still to come, like a CVE that is requested or a check that is not signed off,
+/// does not stop it: the notice usually goes out before those are done. What has failed, is not
+/// known, or is stale does, as a stale mark can hide one that is not known.
 pub fn finished(releases: &Releases, release: &Release, inputs: &Evidence, its: bool) -> bool {
     let verdict = of(releases, release, inputs);
-    its && !verdict.late && [&verdict.vulnerabilities].into_iter().chain(&verdict.patches).all(|mark| mark.is.done())
+    its && !verdict.late && [&verdict.vulnerabilities].into_iter().chain(&verdict.patches).all(|mark| mark.is <= Is::InProgress)
 }
 
 /// Works out the verdict on a release.
@@ -2305,6 +2308,32 @@ releases:
         let mut made = Made::new();
         made.advisories.advisories[0].cve = None;
         assert_eq!(numbers(&made), [Going::Bad, Going::Good]);
+    }
+
+    #[test]
+    fn what_is_made_of_a_release_waits_for_nothing_that_is_still_to_come() {
+        let finished = |made: &Made| {
+            let (releases, inputs) = made.read();
+            super::finished(&releases, &releases.releases[0], &inputs, true)
+        };
+        let made = Made::new();
+        assert!(finished(&made));
+        // A CVE that is requested is still to come.
+        let mut requested = Made::new();
+        requested.advisories.advisories[0].cve = None;
+        requested.config["releases"][0]["advisories"][0]["cve_requested"] = "2099-01-04".into();
+        assert!(finished(&requested));
+        // One that is not even requested has failed, and CI that is not known is not known to pass.
+        let mut none = Made::new();
+        none.advisories.advisories[0].cve = None;
+        assert!(!finished(&none));
+        let mut unknown = Made::new();
+        unknown.fetched["checks"] = json!([]);
+        assert!(!finished(&unknown));
+        // CI on another commit is stale, which could hide CI that is not known on another branch.
+        let mut stale = Made::new();
+        stale.fetched["checks"][1]["sha"] = sha("c").into();
+        assert!(!finished(&stale));
     }
 
     #[test]
