@@ -186,9 +186,11 @@ fn tools(found: &Releases, release: &Release, evidence: &Evidence, query: &[(Str
         href: Some(at("email")),
         open: open == Some("email"),
         close: Some(at("")),
-        body: if open == Some("email") { crate::email::dialog(found, release, evidence, anyway) } else { Vec::new() },
+        body: if open == Some("email") { crate::email::dialog(found, release, evidence, &chosen, anyway) } else { Vec::new() },
         icon: Some(views::mail_icon()),
     };
+    // An email that has the patch set attached has its dialog too, so the patch set has none of its own.
+    let attach = found.email.as_ref().is_some_and(|email| email.attach);
     let patches = Node::Dialog {
         text: "Patch set".into(),
         title: format!("Patch set for {}", release.name),
@@ -199,7 +201,8 @@ fn tools(found: &Releases, release: &Release, evidence: &Evidence, query: &[(Str
         icon: Some(views::package_icon()),
     };
     // At the right, at the top of the release page.
-    vec![Node::Section { name: "tools".into(), of: vec![email, patches] }]
+    let tools = if attach { vec![email] } else { vec![email, patches] };
+    vec![Node::Section { name: "tools".into(), of: tools }]
 }
 
 /// That a page waits for the files a release is made from, as it would say what is not so without
@@ -226,6 +229,17 @@ mod tests {
     /// A page with this query, on a day.
     fn of(query: &[(&str, &str)]) -> Page {
         Page { query: query.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect(), today: "2099-01-10".into(), ..Page::default() }
+    }
+
+    #[test]
+    fn a_patch_set_attached_to_the_email_has_no_dialog_of_its_own() {
+        let release = Release { slug: "2099-01".into(), name: "2099 January".into(), ..Release::default() };
+        let dialogs = |attach: bool| {
+            let found = Releases { releases: vec![release.clone()], email: Some(crate::email::Settings { attach, ..Default::default() }), ..Releases::default() };
+            format!("{:?}", tools(&found, &release, &Evidence::of(&crate::inputs::Inputs::at("2099-01-05T18:00:00Z")), &[], false))
+        };
+        assert!(dialogs(false).contains("Embargo email") && dialogs(false).contains("\"Patch set\""));
+        assert!(dialogs(true).contains("Embargo email") && !dialogs(true).contains("\"Patch set\""));
     }
 
     #[test]
