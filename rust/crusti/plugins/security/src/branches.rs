@@ -1223,8 +1223,16 @@ pub fn of_release(releases: &Releases, release: &Release, inputs: &Evidence, ver
         .zip(&verdict.rows)
         .enumerate()
         .map(|(at, (entry, row))| {
-            // The advisory by the end of its id, then its title, cut to fit by the stylesheet.
-            let mut cells = vec![releases::number(at, &row.ready), Cell::Head(releases::title(entry, inputs.advisory(&entry.ghsa).ok()))];
+            // The advisory by the end of its id, then its title, cut to fit by the stylesheet. Its
+            // number is green once its fix is in place on every line and nothing of the advisory
+            // has failed, even if something is still to come, like a CVE that is requested.
+            let placed = !row.lines.is_empty() && row.lines.iter().all(|on| matches!(on.mark.is, verdict::Is::Done | verdict::Is::NotNeeded));
+            let number = match row.advisory.whole.is.going() {
+                Some(Going::Bad) => releases::number(at, &row.ready),
+                _ if placed => Cell::Of(vec![Node::Said { text: (at + 1).to_string(), title: Some(row.ready.why.clone()), state: Going::Good }]),
+                _ => releases::number(at, &row.ready),
+            };
+            let mut cells = vec![number, Cell::Head(releases::title(entry, inputs.advisory(&entry.ghsa).ok()))];
             if !complete.is_empty() {
                 cells.push(releases::square(&row.advisory.whole, &format!("{} {}: GHSA", at + 1, entry.ghsa), Some(releases::page_of(entry))));
             }
