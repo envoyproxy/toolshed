@@ -251,11 +251,21 @@ fn encoded(word: &str) -> Option<(Vec<u8>, &str)> {
 pub struct Settings {
     /// The start of the archive's name: `<prefix>-<release slug>[.<suffix>].zip`.
     pub prefix: String,
-    /// The README in each line's directory. It can use `{version}`, `{line}`, `{commit}`,
-    /// `{archive}`, `{dir}` and `{apply}`, the command that was checked (`APPLY`).
+    /// The README in each line's directory. It can use `{version}`, `{line}`, `{branch}`,
+    /// `{commit}`, `{archive}`, `{dir}` and `{apply}`. `{dir}` is where the archive unpacks to:
+    /// its name, or `.` if it is flat.
     pub readme: String,
     /// The README at the top of the archive. It can use `{release}` and `{archive}`.
     pub index: String,
+    /// What a line is called in `{branch}`, with `{line}`. main is always main.
+    pub branch: String,
+    /// The command that applies a line's patches, as `{apply}` says it, with `{dir}` and
+    /// `{version}`. It is checked if it is `APPLY` but for the directory the archive is unpacked
+    /// in, `--keep-cr` if no patch has a CR (`Settings::checked`), and `*patch` for `*.patch`.
+    pub apply: String,
+    /// Whether the READMEs and the lines' directories are at the top of the archive, and not in a
+    /// directory of its name.
+    pub flat: bool,
 }
 
 impl Default for Settings {
@@ -264,15 +274,42 @@ impl Default for Settings {
             prefix: "patches".into(),
             readme: "# Patches for {line}\n\nThese patches apply on {line} at commit {commit}. In a clone of the repository:\n\n```console\n$ unzip {archive}\n$ git checkout {commit}\n$ {apply}\n```\n".into(),
             index: "# {release}\n\nUnpack this with `unzip {archive}`. Each directory has the patches for one branch, and a README that says how to apply them.\n".into(),
+            branch: "{line}".into(),
+            apply: APPLY.into(),
+            flat: false,
         }
     }
 }
 
 impl Settings {
     /// Whether the README applies the patches with the command that was checked, and no other.
-    pub fn checked(&self) -> bool {
+    /// `cr` is whether a patch has a CR, which `git am` keeps only with `--keep-cr`.
+    pub fn checked(&self, cr: bool) -> bool {
         let readme = self.readme.replace(APPLY, "{apply}");
-        readme.contains("{apply}") && !["git am", "git apply", "git-am", "git-apply", "patch -"].iter().any(|other| readme.contains(other))
+        let alone = readme.contains("{apply}") && !["git am", "git apply", "git-am", "git-apply", "patch -"].iter().any(|other| readme.contains(other));
+        alone && self.applies_as_checked(cr)
+    }
+
+    /// Whether `apply` does what `APPLY` does, wherever the archive was unpacked.
+    fn applies_as_checked(&self, cr: bool) -> bool {
+        // Split on spaces alone, so a line end or tab cannot make it two commands.
+        let words: Vec<&str> = self.applying().trim_matches(' ').split(' ').filter(|word| !word.is_empty()).collect();
+        let (keep, path) = match words[..] {
+            ["git", "am", "--keep-cr", path] => (true, path),
+            ["git", "am", path] => (false, path),
+            _ => return false,
+        };
+        let glob = path.strip_suffix("/{version}/*.patch").or_else(|| path.strip_suffix("/{version}/*patch"));
+        // A directory that the shell takes as it is, and that is not an option.
+        let plain = |dir: &str| !dir.is_empty() && !dir.starts_with('-') && dir.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'));
+        // Unless it is flat, the archive unpacks into a directory of its name, so the path ends in it.
+        let unpacked = |dir: &str| dir == "{dir}" || if self.flat { plain(dir) } else { dir.strip_suffix("/{dir}").is_some_and(plain) };
+        (keep || !cr) && glob.is_some_and(unpacked)
+    }
+
+    /// The command that applies the patches, as a README says it.
+    fn applying(&self) -> &str {
+        if self.apply.trim().is_empty() { APPLY } else { &self.apply }
     }
 }
 
@@ -620,13 +657,16 @@ fn filled(template: &str, values: &[(&str, &str)]) -> String {
 /// The files of the archive, each with its path and text. `not_ready` goes at the top of its README.
 pub fn files(settings: &Settings, release: &Release, lines: &[&Line], (dir, archive): (&str, &str), not_ready: &str) -> Vec<(String, String)> {
     let (dir, archive) = (dir.to_string(), archive.to_string());
-    let mut files = vec![(format!("{dir}/{INDEX}"), not_ready.to_string() + &filled(&settings.index, &[("release", &release.name), ("archive", &archive)]))];
+    let top = if settings.flat { String::new() } else { format!("{dir}/") };
+    let mut files = vec![(format!("{top}{INDEX}"), not_ready.to_string() + &filled(&settings.index, &[("release", &release.name), ("archive", &archive)]))];
     let dirs = dirs(&lines.iter().map(|line| line.line.as_str()).collect::<Vec<_>>());
     for (line, version) in lines.iter().zip(dirs) {
         let commit = line.base.clone().unwrap_or_else(|| "[commit missing]".into());
-        let readme = filled(&settings.readme.replace("{apply}", APPLY), &[("version", &version), ("line", &line.line), ("commit", &commit), ("archive", &archive), ("dir", &dir)]);
-        files.push((format!("{dir}/{version}/{INDEX}"), readme));
-        files.extend(line.patches.iter().map(|patch| (format!("{dir}/{version}/{}", portable(&patch.name)), patch.text.clone())));
+        let branch = if line.line == crate::releases::MAIN { line.line.clone() } else { settings.branch.replace("{line}", &line.line) };
+        let unpacked = if settings.flat { "." } else { dir.as_str() };
+        let readme = filled(&settings.readme.replace("{apply}", settings.applying()), &[("version", &version), ("line", &line.line), ("branch", &branch), ("commit", &commit), ("archive", &archive), ("dir", unpacked)]);
+        files.push((format!("{top}{version}/{INDEX}"), readme));
+        files.extend(line.patches.iter().map(|patch| (format!("{top}{version}/{}", portable(&patch.name)), patch.text.clone())));
     }
     files
 }
@@ -769,7 +809,8 @@ pub fn dialog(releases: &Releases, release: &Release, evidence: &Evidence, chose
         Control::Check { label: "Timestamp the archive (ignored if there is a suffix)".into(), checked: chosen.stamp, act: None, param: Some("stamp".into()), default: true },
     ];
     let mut body = vec![Node::Filters { controls, query: String::new() }];
-    if !settings.checked() {
+    let cr = vetted.lines.iter().flat_map(|line| &line.patches).any(|patch| patch.text.contains('\r'));
+    if !settings.checked(cr) {
         body.push(Node::note(format!("The README has a command of its own, which was not checked. The patches were checked with `{APPLY}`.")));
     }
     match names(&settings, release, chosen, "TIMESTAMP", complete) {
@@ -1012,6 +1053,33 @@ mod tests {
         let paths: Vec<&str> = unpacked.iter().map(|(path, _)| path.as_str()).collect();
         assert_eq!(&paths[..4], ["patches-2099-01.pre1/README.md", "patches-2099-01.pre1/main/README.md", "patches-2099-01.pre1/main/0001-a.patch", "patches-2099-01.pre1/1.2/README.md"]);
         assert!(unpacked[3].1.contains("at commit abc123") && unpacked[3].1.contains("$ git am --keep-cr patches-2099-01.pre1/1.2/*.patch\n"), "{}", unpacked[3].1);
+    }
+
+    #[test]
+    fn an_archive_can_be_flat_and_its_readme_name_the_branch() {
+        let release = Release { name: "2099 January".into(), slug: "2099-01".into(), branches: vec!["2.2".into()], ..Release::default() };
+        let lines = [line("main", &[("0001-a.patch", "From a\n")]), line("2.2", &[("0001-b.patch", "From b\n")])];
+        let settings = Settings {
+            readme: "The `{branch}` branch at {commit}.\n\n$ unzip {archive} -d ./patches\n$ {apply}\n".into(),
+            index: "See each folder.\n".into(),
+            branch: "release/v{line}".into(),
+            apply: "git am ../patches/{version}/*patch".into(),
+            flat: true,
+            ..Settings::default()
+        };
+        let (dir, archive) = names(&settings, &release, &Chosen { stamp: false, ..Chosen::default() }, "0", true).unwrap();
+        let files = files(&settings, &release, &lines.iter().collect::<Vec<_>>(), (&dir, &archive), "");
+        let unpacked = unzip(&zip(&files, NOW));
+        let paths: Vec<&str> = unpacked.iter().map(|(path, _)| path.as_str()).collect();
+        assert_eq!(paths, ["README.md", "main/README.md", "main/0001-a.patch", "2.2/README.md", "2.2/0001-b.patch"]);
+        assert_eq!(unpacked[0].1, "See each folder.\n");
+        assert_eq!(unpacked[1].1, "The `main` branch at abc123.\n\n$ unzip patches-2099-01.zip -d ./patches\n$ git am ../patches/main/*patch\n");
+        assert_eq!(unpacked[3].1, "The `release/v2.2` branch at abc123.\n\n$ unzip patches-2099-01.zip -d ./patches\n$ git am ../patches/2.2/*patch\n");
+        assert!(settings.checked(false) && !settings.checked(true));
+        // Flat, the checked command applies from where it was unpacked.
+        let flat = Settings { flat: true, ..Settings::default() };
+        let files = super::files(&flat, &release, &lines.iter().collect::<Vec<_>>(), (&dir, &archive), "");
+        assert!(files[1].1.contains("$ git am --keep-cr ./main/*.patch\n"), "{}", files[1].1);
     }
 
     #[test]
@@ -1563,9 +1631,19 @@ mod tests {
     #[test]
     fn a_readme_with_a_command_of_its_own_is_not_said_to_be_checked() {
         let with = |readme: &str| Settings { readme: readme.into(), ..Settings::default() };
-        assert!(Settings::default().checked() && with("Run {apply}").checked() && with(&format!("Run {APPLY}")).checked());
+        assert!(Settings::default().checked(true) && with("Run {apply}").checked(true) && with(&format!("Run {APPLY}")).checked(true));
+        // A command of the settings' own is checked if it does what the checked one does.
+        let applying = |apply: &str, cr: bool| Settings { apply: apply.into(), flat: true, ..with("Run {apply}") }.checked(cr);
+        assert!(applying("git am ../patches/{version}/*patch", false) && applying("git am --keep-cr ../p/{version}/*.patch", true) && applying("  ", true));
+        // The path is to where it unpacks: into a directory of its name unless it is flat.
+        let nested = |apply: &str| Settings { apply: apply.into(), ..with("Run {apply}") }.checked(false);
+        assert!(nested("git am ../patches/{dir}/{version}/*patch") && nested("git am {dir}/{version}/*.patch") && !nested("git am ../patches/{version}/*patch"));
+        assert!(applying("git am {dir}/{version}/*.patch", false) && !applying("git am ../{dir}/{version}/*.patch", false));
+        for apply in ["git am ../patches/{version}/*patch", "git am -3 x/{version}/*.patch", "git am x/{version}/*.diff", "git am {version}/*.patch", "git am $(rm)/{version}/*.patch", "git apply x/{version}/*.patch", "git am --keep-cr\nx/{version}/*.patch", "git am --keep-cr #/{version}/*.patch", "git am --keep-cr !!/{version}/*.patch", "git am --keep-cr --directory=x/{version}/*.patch", "git am --keep-cr 'x/{version}/*.patch", "git am\t--keep-cr x/{version}/*.patch"] {
+            assert!(!applying(apply, true), "{apply}");
+        }
         for other in ["Run git am {dir}/{version}/*.patch", "Nothing", "{apply} or git am -3 x", "{apply}, or patch -p1"] {
-            assert!(!with(other).checked(), "{other}");
+            assert!(!with(other).checked(true), "{other}");
             let (mut releases, patches, branches) = known();
             releases.patch_set = Some(with(other));
             let shown = format!("{:?}", shown(&releases, &inputs(&releases, &patches, Some(&branches)), &Chosen::default()).1);
