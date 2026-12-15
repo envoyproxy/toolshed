@@ -4,7 +4,7 @@
 
 use crate::releases::{Entry, Release, Releases};
 use crate::inputs::{self, Inputs};
-use crate::patchset::{NOT_READY, ask};
+use crate::patchset::{NOT_READY, Patches, ask};
 use crate::verdict::{self, Evidence, Is};
 use crate::{Advisories, Advisory};
 use crusti_sdk::file::{File, Saved};
@@ -30,7 +30,9 @@ pub struct Settings {
     /// lines, and `{signers}`: its fix lead and release manager.
     pub body: String,
     /// Each advisory in `{advisories}`. It can use `{ghsa}`, `{cve}`, `{title}`, `{severity}`,
-    /// `{score}`, `{vector}` and `{versions}`. Empty for one with all of those, as a list.
+    /// `{score}`, `{vector}`, `{versions}`, and `{patch}` and `{subject}`: the file name of the
+    /// patch that fixes it, and what `git am` says as it applies it. Empty for one with all of
+    /// those, as a list.
     pub advisory: String,
     /// The time of day of the release, as `{time}` says it.
     pub time: String,
@@ -122,8 +124,23 @@ fn cve_of(advisory: &Advisory, written: &Entry) -> String {
     }
 }
 
+/// The patches that fix an advisory, on the release's lines: their file names, and the subjects
+/// that `git am` says as it applies them. Each once, as the lines most often have the same.
+fn patched(release: &Release, set: &str, patches: Option<&Patches>, advisory: &Advisory) -> (Vec<String>, Vec<String>) {
+    let (mut names, mut subjects) = (Vec::new(), Vec::new());
+    let lines = patches.iter().flat_map(|patches| &patches.lines).filter(|line| line.set == set && release.lines().any(|name| name == line.line));
+    for patch in lines.flat_map(|line| &line.patches).filter(|patch| patch.fixes(&advisory.id, advisory.cve.as_deref())) {
+        for (all, value) in [(&mut names, patch.name.clone()), (&mut subjects, patch.subject())] {
+            if !all.contains(&value) {
+                all.push(value);
+            }
+        }
+    }
+    (names, subjects)
+}
+
 /// One advisory as the releases file's template for each says it (`Settings::advisory`).
-fn templated(template: &str, advisory: &Advisory, written: &Entry) -> String {
+fn templated(template: &str, advisory: &Advisory, written: &Entry, (names, subjects): &(Vec<String>, Vec<String>)) -> String {
     let (score, vector) = scored(advisory).map_or((or_gap("", "score"), or_gap("", "vector")), |(number, vector)| (format!("{number:.1}"), or_gap(vector, "vector")));
     let severity = or_gap(&advisory.severity.map(|severity| capital(severity.name())).unwrap_or_default(), "severity");
     let versions = if advisory.affected.is_empty() {
@@ -139,6 +156,8 @@ fn templated(template: &str, advisory: &Advisory, written: &Entry) -> String {
         ("score", &score),
         ("vector", &vector),
         ("versions", &versions),
+        ("patch", &or_gap(&names.join(", "), "patch")),
+        ("subject", &or_gap(&subjects.join("\n"), "subject")),
     ];
     filled(template, &values)
 }
@@ -167,7 +186,12 @@ fn numbers(version: &str) -> Vec<u64> {
 /// The versions that fix the release's advisories, newest first, as a list. Each advisory's
 /// fixed versions are its affected entries' `patched`, one or more each, comma separated.
 fn versions(found: &[&Advisory]) -> String {
-    let mut all: Vec<String> = found.iter().flat_map(|advisory| &advisory.affected).flat_map(|affected| affected.patched.split(',')).map(|version| version.trim().to_string()).filter(|version| !version.is_empty()).collect();
+    // Versions are written with commas, spaces or both between them, and some with a `v`.
+    let words = found.iter().flat_map(|advisory| &advisory.affected).flat_map(|affected| affected.patched.split([',', ' ', '\t', '\n']));
+    let mut all: Vec<String> = words
+        .map(|word| word.trim().trim_start_matches(['v', 'V']).trim_end_matches(['.', ';', ')']).to_string())
+        .filter(|version| version.starts_with(|c: char| c.is_ascii_digit()) && version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')))
+        .collect();
     all.sort_by(|a, b| numbers(b).cmp(&numbers(a)).then_with(|| a.cmp(b)));
     all.dedup();
     if all.is_empty() { "[versions missing]".into() } else { all.iter().map(|version| format!("- {version}")).collect::<Vec<_>>().join("\n") }
@@ -182,8 +206,9 @@ fn signers(settings: &Settings, release: &Release) -> Vec<String> {
 }
 
 /// The subject and body of the release's email.
-pub fn text(releases: &Releases, release: &Release, advisories: Option<&Advisories>) -> (String, String) {
+pub fn text(releases: &Releases, release: &Release, advisories: Option<&Advisories>, patches: Option<&Patches>) -> (String, String) {
     let settings = releases.email.clone().unwrap_or_default();
+    let set = release.set.clone().or_else(|| releases.sets.first().map(|set| set.name.clone())).unwrap_or_default();
     let find = |ghsa: &str| advisories?.advisories.iter().find(|advisory| advisory.id == ghsa);
     let found: Vec<&Advisory> = release.advisories.iter().filter_map(|written| find(&written.ghsa)).collect();
     let list: Vec<String> = release
@@ -191,7 +216,7 @@ pub fn text(releases: &Releases, release: &Release, advisories: Option<&Advisori
         .iter()
         .map(|written| match find(&written.ghsa) {
             Some(advisory) if settings.advisory.is_empty() => entry(advisory),
-            Some(advisory) => templated(&settings.advisory, advisory, written),
+            Some(advisory) => templated(&settings.advisory, advisory, written, &patched(release, &set, patches, advisory)),
             None => format!("- {}: [details missing]", written.ghsa),
         })
         .collect();
@@ -286,10 +311,13 @@ fn complete(releases: &Releases, release: &Release, evidence: &Evidence) -> bool
     // What the templates use that the settings or the release must say.
     let said = (!uses("time") || !settings.time.trim().is_empty()) && (!uses("signers") || !signers(&settings, release).is_empty());
     let (score, vector) = (settings.advisory.contains("{score}"), settings.advisory.contains("{vector}"));
+    let patches = ["{patch}", "{subject}"].iter().any(|key| settings.advisory.contains(key));
+    let set = release.set.clone().or_else(|| releases.sets.first().map(|set| set.name.clone())).unwrap_or_default();
     let whole = |advisory: &Advisory| {
         let versions = advisory.affected.iter().all(|affected| [&affected.package, &affected.vulnerable, &affected.patched].iter().all(|text| !text.trim().is_empty()));
         let scored = !(score || vector) || scored(advisory).is_some_and(|(_, said)| !vector || !said.trim().is_empty());
-        verdict::standing(advisory).is <= Is::Done && !advisory.summary.trim().is_empty() && advisory.severity.is_some() && !advisory.affected.is_empty() && versions && scored
+        let patch = !patches || !patched(release, &set, evidence.patches.file.as_deref(), advisory).0.is_empty();
+        patch && verdict::standing(advisory).is <= Is::Done && !advisory.summary.trim().is_empty() && advisory.severity.is_some() && !advisory.affected.is_empty() && versions && scored
     };
     let its = release.released.is_none()
         && embargo
@@ -332,7 +360,7 @@ pub fn build(message: &Message) -> Option<Saved> {
         return Some(Saved::Error(why));
     }
     let not_ready = if complete(releases, release, &evidence) { "" } else { NOT_READY };
-    let (subject, body) = text(releases, release, evidence.advisories.file.as_deref());
+    let (subject, body) = text(releases, release, evidence.advisories.file.as_deref(), evidence.patches.file.as_deref());
     Some(File::text(format!("{}-embargo{not_ready}.eml", release.slug), "message/rfc822", eml(&recipients(releases), &subject, &body)).into())
 }
 
@@ -346,7 +374,7 @@ pub fn dialog(releases: &Releases, release: &Release, evidence: &Evidence, anywa
     if !anyway && !complete(releases, release, evidence) {
         return ask("Generate email anyway");
     }
-    let (subject, body) = text(releases, release, evidence.advisories.file.as_deref());
+    let (subject, body) = text(releases, release, evidence.advisories.file.as_deref(), evidence.patches.file.as_deref());
     let to = recipients(releases);
     let mut view = Vec::new();
     if !to.is_empty() {
@@ -395,7 +423,7 @@ mod tests {
             ..Settings::default()
         };
         let releases = Releases { email: Some(email.clone()), ..Releases::default() };
-        let (subject, body) = text(&releases, &release, Some(&advisories));
+        let (subject, body) = text(&releases, &release, Some(&advisories), None);
         assert_eq!(subject, "Release on 22nd January 2099");
         let title = &advisory.summary;
         let vector = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H";
@@ -406,17 +434,59 @@ mod tests {
         // What the templates use and nothing says is a gap.
         let bare = Releases { email: Some(Settings { time: String::new(), ..email.clone() }), ..Releases::default() };
         let unsigned = Release { fix_lead: None, release_manager: None, ..release.clone() };
-        let (_, body) = text(&bare, &unsigned, Some(&advisories));
+        let (_, body) = text(&bare, &unsigned, Some(&advisories), None);
         assert!(body.contains("at [time missing]") && body.ends_with("[signers missing]"), "{body}");
         // Nothing in a value is taken for a key, and the same person signs once.
         let mut odd = advisory.clone();
         odd.summary = "Crash on {versions} {date} {advisories}".into();
         let oddly = Advisories { advisories: vec![odd], ..Advisories::default() };
         let one = Release { release_manager: Some("lead".into()), advisories: vec![release.advisories[0].clone()], ..release.clone() };
-        let (_, body) = text(&releases, &one, Some(&oddly));
+        let (_, body) = text(&releases, &one, Some(&oddly), None);
         assert!(body.contains("Crash on {versions} {date} {advisories}\n") && body.ends_with("\n\nLead Person (@lead)"), "{body}");
         assert_eq!(filled("{a} {b {c}} {}", &[("a", "{b}"), ("c", "C")]), "{b} {b C} {}");
         assert_eq!([in_words("2099-03-01"), in_words("2099-03-02"), in_words("2099-03-03"), in_words("2099-03-11"), in_words("2099-03-23"), in_words("soon")], ["1st March 2099", "2nd March 2099", "3rd March 2099", "11th March 2099", "23rd March 2099", "soon"]);
+    }
+
+    #[test]
+    fn each_advisory_can_say_the_patch_that_fixes_it_as_git_am_does() {
+        use crate::patchset::{Line, Patch};
+        let advisory = Advisory::of_forge(&crate::tests::given(), crate::tests::FORGE, "acme/widget").unwrap();
+        let mut other = advisory.clone();
+        other.id = "GHSA-8888-8888-8888".into();
+        // Fixed versions as the forge has them: with spaces, commas, or a `v`.
+        let mut spaced = advisory.clone();
+        spaced.affected[0].patched = "2.1.7 2.3.4".into();
+        other.affected[0].patched = "v2.3.4, v2.2.9".into();
+        let advisories = Advisories { advisories: vec![spaced, other.clone()], ..Advisories::default() };
+        let ghsa = advisory.id.clone();
+        let patch = |name: &str, subject: &str, body: &str| Patch { name: name.into(), text: format!("From {} Mon Sep 17 00:00:00 2001\nFrom: A <a@b>\nSubject: {subject}\n\n{body}\n---\n a | 1 +\n", "a".repeat(40)) };
+        let fix = patch("0001-widget-fix.patch", "[PATCH 01/02] widget: Stop the crash when the header\n is long", &format!("Fix: [{ghsa}](x)\n\nSigned-off-by: A <a@b>"));
+        // It names the first in its message, but fixes the other.
+        let next = patch("0002-widget-more.patch", "[PATCH 02/02] widget: More", &format!("Fix: [GHSA-8888-8888-8888](x)\n\nAfter {ghsa}."));
+        let line = |name: &str| Line { set: "fixes".into(), line: name.into(), patches: vec![fix.clone(), next.clone()], ..Line::default() };
+        let patches = Patches { lines: vec![line("main"), line("2.2"), Line { set: "other".into(), ..line("2.1") }], ..Patches::default() };
+        let release = Release {
+            name: "2099 January".into(),
+            slug: "2099-01".into(),
+            set: Some("fixes".into()),
+            branches: vec!["2.2".into()],
+            advisories: vec![Entry { ghsa: ghsa.clone(), ..Entry::default() }, Entry { ghsa: other.id.clone(), ..Entry::default() }],
+            ..Release::default()
+        };
+        let email = Settings { body: "{versions}\n\n{advisories}".into(), advisory: "{patch}: {subject}".into(), ..Settings::default() };
+        let releases = Releases { email: Some(email), ..Releases::default() };
+        let (_, body) = text(&releases, &release, Some(&advisories), Some(&patches));
+        assert_eq!(body, "- 2.3.4\n- 2.2.9\n- 2.1.7\n\n0001-widget-fix.patch: widget: Stop the crash when the header is long\n\n0002-widget-more.patch: widget: More");
+        // Without the patches, that is a gap.
+        let (_, body) = text(&releases, &release, Some(&advisories), None);
+        assert!(body.ends_with("[patch missing]: [subject missing]"), "{body}");
+        // As `git mailinfo` cleans it: every `[...]`, `Re:` and `:` before it, and runs of spaces.
+        let odd = patch("0003-x.patch", "[PATCH 3/3] [widget] Re: :  Stop\n\tthe  crash", "Fix: CVE-2099-0007");
+        assert_eq!(odd.subject(), "Stop the crash");
+        // Found by its CVE as well; a title that says `Fix:` is not where a fix is named.
+        assert!(odd.fixes("GHSA-0000-0000-0000", Some("cve-2099-0007")) && !odd.fixes("GHSA-0000-0000-0000", None));
+        let titled = patch("0004-x.patch", &format!("[PATCH] Fix: {ghsa}"), "Fix: [GHSA-8888-8888-8888](x)");
+        assert!(!titled.fixes(&ghsa, None) && titled.fixes("GHSA-8888-8888-8888", None));
     }
 
     #[test]
@@ -434,7 +504,7 @@ mod tests {
             ..Release::default()
         };
         let releases = Releases { releases: vec![release.clone()], ..Releases::default() };
-        let (subject, body) = text(&releases, &release, Some(&advisories));
+        let (subject, body) = text(&releases, &release, Some(&advisories), None);
         assert_eq!(subject, "Security release 2099 January, planned for 2099-01-20");
         assert!(body.contains("fixes 2 vulnerabilities") && body.contains(&format!("- {} (CVE-2099-0001): ", advisory.id)) && body.contains("- GHSA-9999-9999-9999"), "{body}");
         assert!(body.contains("Versions: widget < 2.3.4, fixed in 2.3.4"), "{body}");
@@ -537,6 +607,10 @@ mod tests {
         };
         assert!(!signing("{signers}", "", None) && signing("{signers}", "", Some("lead")));
         assert!(!signing("{time}", "", None) && signing("{time}", "9AM", None));
+        // Nor is one whose template says each advisory's patch, and none is known.
+        let patching = Settings { advisory: "{title} {patch}".into(), ..Settings::default() };
+        assert!(!whole(&Releases { email: Some(patching), ..releases(release.clone()) }, &of(&advisory)));
+        assert!(whole(&Releases { email: Some(Settings { advisory: "{title}".into(), ..Settings::default() }), ..releases(release.clone()) }, &of(&advisory)));
         // A template that uses the score needs one, and its vector only if it uses that.
         let scoring = |template: &str, vector: &str| {
             let mut scored = advisory.clone();
