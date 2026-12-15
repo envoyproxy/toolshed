@@ -454,6 +454,57 @@ fn test_missing_path_fails() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("does not exist"));
 }
 
+// A missing path fails the run even when other, valid paths are given, so a
+// typo in a lint script is caught rather than hidden by the files beside it.
+#[test]
+fn test_missing_path_among_valid_fails() {
+    let dir = TempDir::new().expect("temp dir");
+    let good = dir.path().join("good.txt");
+    fs::write(&good, b"clean\n").unwrap();
+    let missing = dir.path().join("nope.txt");
+    let output = glint()
+        .args([good.to_str().unwrap(), missing.to_str().unwrap()])
+        .output()
+        .expect("run glint");
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a missing path fails beside a good one"
+    );
+}
+
+// A width of 0 would delete the indentation; it is refused.
+#[test]
+fn test_zero_width_refused() {
+    let dir = TempDir::new().expect("temp dir");
+    let f = dir.path().join("m.txt");
+    fs::write(&f, b"\ta\n b\n").unwrap();
+    for arg in ["--spaces=0", "--tabs=0"] {
+        let output = glint()
+            .args(["--fix", arg, f.to_str().unwrap()])
+            .output()
+            .expect("run glint");
+        assert!(!output.status.success(), "{arg} is refused");
+        assert_eq!(fs::read(&f).unwrap(), b"\ta\n b\n", "{arg} changes nothing");
+    }
+}
+
+// --spaces/--tabs without --fix is a usage error, not a silent no-op.
+#[test]
+fn test_indent_style_requires_fix() {
+    let dir = TempDir::new().expect("temp dir");
+    let f = dir.path().join("m.txt");
+    fs::write(&f, b"\ta\n b\n").unwrap();
+    let output = glint()
+        .args(["--spaces=4", f.to_str().unwrap()])
+        .output()
+        .expect("run glint");
+    assert!(
+        !output.status.success(),
+        "--spaces without --fix is rejected"
+    );
+}
+
 // An empty --files-from list is not an error: there is just nothing to check.
 #[test]
 fn test_empty_files_from_is_ok() {

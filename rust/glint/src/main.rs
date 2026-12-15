@@ -123,6 +123,11 @@ struct FixSummary {
 fn main() -> Result<()> {
     let args = Args::parse();
 
+    if args.spaces == Some(0) || args.tabs == Some(0) {
+        eprintln!("A width of 0 is not allowed: give --spaces/--tabs a width of 1 or more");
+        std::process::exit(2);
+    }
+
     let paths = input_paths(&args)?;
     if paths.is_empty() {
         // An empty --files-from list (e.g. a glob that matched nothing) is not an
@@ -253,7 +258,7 @@ fn main() -> Result<()> {
             }
         }
 
-        if error_count > 0 || read_error || mixed_unfixed_any {
+        if error_count > 0 || read_error || mixed_unfixed_any || missing {
             std::process::exit(1);
         }
 
@@ -296,7 +301,7 @@ fn main() -> Result<()> {
         Format::Json => println!("{}", serde_json::to_string_pretty(&result)?),
         Format::Text => print_issues_text(&result),
     }
-    if files_with_issues > 0 || had_error.load(Ordering::Relaxed) || read_error {
+    if files_with_issues > 0 || had_error.load(Ordering::Relaxed) || read_error || missing {
         std::process::exit(1);
     }
     Ok(())

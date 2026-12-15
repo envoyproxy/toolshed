@@ -29,18 +29,20 @@ pub struct Args {
     #[arg(short = '0', long)]
     pub null: bool,
 
-    /// With --fix, settle a file that mixes preceding tabs and spaces to spaces,
-    /// N per tab (`--spaces` alone means 4, or give `--spaces=N`). Only touches
-    /// files that are actually mixed.
+    /// Settle a file that mixes preceding tabs and spaces to spaces, N per tab
+    /// (`--spaces` alone means 4, or give `--spaces=N`). Only touches files that
+    /// are actually mixed, but in those it turns every leading tab into spaces,
+    /// a Makefile's recipe tabs included. Needs --fix.
     #[arg(long, value_name = "N", num_args = 0..=1, require_equals = true,
-          default_missing_value = "4", conflicts_with = "tabs")]
+          default_missing_value = "4", conflicts_with = "tabs", requires = "fix")]
     pub spaces: Option<usize>,
 
-    /// With --fix, settle a file that mixes preceding tabs and spaces to tabs,
-    /// one per N spaces (`--tabs` alone means 4, or give `--tabs=N`). Only
-    /// touches files that are actually mixed.
+    /// Settle a file that mixes preceding tabs and spaces to tabs, one per N
+    /// spaces (`--tabs` alone means 4, or give `--tabs=N`). Only touches files
+    /// that are actually mixed. A leading run that isn't a whole number of tabs
+    /// keeps the remaining spaces. Needs --fix.
     #[arg(long, value_name = "N", num_args = 0..=1, require_equals = true,
-          default_missing_value = "4")]
+          default_missing_value = "4", requires = "fix")]
     pub tabs: Option<usize>,
 
     pub paths: Vec<PathBuf>,
