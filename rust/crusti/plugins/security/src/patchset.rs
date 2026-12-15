@@ -821,6 +821,11 @@ pub fn dialog(releases: &Releases, release: &Release, evidence: &Evidence, chose
             body.push(Node::Download { text: "Download patch set".into(), title: Some(archive), act: Action { name: BUILD.into(), args } });
         }
     }
+    // What it is built from: each branch's tip when the patches were collected. The site cannot see
+    // the branches now, so the reader checks them, each a link to the branch as it is now.
+    body.push(Node::note("Built from each branch's tip as it was when the patches were collected. Check that each branch is still at it before sending.".to_string()));
+    let tips = vetted.lines.iter().map(|line| vec![Cell::Of(vec![Node::Link(releases.tree(&line.branch))]), Cell::Of(vec![line.tip.as_deref().map_or(Node::Muted("not known".into()), |tip| Node::Link(releases.commit(tip)))])]).collect();
+    body.push(Node::Table(Table { look: TableLook::Plain, name: "patch-set-tips".into(), head: ["Branch", "Tip"].into_iter().map(Head::text).collect(), rows: tips, ..Table::default() }));
     let rows = vetted.patches.iter().map(|patch| [patch.line, patch.name].map(|text| Cell::Of(vec![Node::Text(text.into())])).into()).collect();
     body.push(Node::Table(Table { look: TableLook::Plain, name: "patch-set".into(), head: ["Branch", "Patch"].into_iter().map(Head::text).collect(), rows, ..Table::default() }));
     body
@@ -1648,6 +1653,22 @@ mod tests {
             releases.patch_set = Some(with(other));
             let shown = format!("{:?}", shown(&releases, &inputs(&releases, &patches, Some(&branches)), &Chosen::default()).1);
             assert!(shown.contains("a command of its own, which was not checked"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn the_dialog_says_each_branch_tip_it_is_built_from() {
+        let (releases, mut patches, branches) = known();
+        for line in &mut patches.lines {
+            line.branch = format!("fixes/{}", line.line);
+        }
+        let shown = format!("{:?}", shown(&releases, &inputs(&releases, &patches, Some(&branches)), &Chosen::default()).1);
+        assert!(shown.contains("Check that each branch is still at it"), "{shown}");
+        for line in &patches.lines {
+            assert!(shown.contains(&format!("/tree/fixes/{}\"", line.line)), "{shown}");
+            if let Some(tip) = &line.tip {
+                assert!(shown.contains(&format!("/commit/{tip}")), "{shown}");
+            }
         }
     }
 
