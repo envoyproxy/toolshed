@@ -1069,7 +1069,7 @@ pub mod tests {
     use crate::{ADVISORIES, ADVISORY, views};
     use crusti_sdk::data::{self, Fetched, Given, give, give_as};
     use crusti_sdk::labels;
-    use crusti_sdk::view::Node;
+    use crusti_sdk::view::{Cell, Node};
     use serde_json::{Value, json};
 
     const TODAY: &str = "2099-01-10";
@@ -2279,6 +2279,32 @@ releases:
         assert!(late(&made).0);
         made.config["releases"][0]["released"] = "2099-01-10".into();
         assert!(!late(&made).0);
+    }
+
+    #[test]
+    fn an_advisory_whose_fix_is_everywhere_has_a_green_number_while_its_cve_is_coming() {
+        // The colour of each advisory's number in the patches table.
+        let numbers = |made: &Made| {
+            let (releases, inputs) = made.read();
+            let verdict = of(&releases, &releases.releases[0], &inputs);
+            let table = branches::of_release(&releases, &releases.releases[0], &inputs, &verdict);
+            table.rows[..2].iter().map(|row| match &row[0] { Cell::Of(nodes) => match &nodes[..] { [Node::Said { state, .. }] => *state, other => panic!("{other:?}") }, other => panic!("{other:?}") }).collect::<Vec<_>>()
+        };
+        let mut made = Made::new();
+        assert_eq!(numbers(&made), [Going::Good, Going::Good]);
+        // A CVE that is requested is still to come, but nothing has failed.
+        made.advisories.advisories[0].cve = None;
+        made.config["releases"][0]["advisories"][0]["cve_requested"] = "2099-01-04".into();
+        let (releases, inputs) = made.read();
+        assert_eq!(of(&releases, &releases.releases[0], &inputs).rows[0].ready.is, InProgress);
+        assert_eq!(numbers(&made), [Going::Good, Going::Good]);
+        // A fix that is not finished on a line keeps it as it is, whatever the CVE.
+        label(&mut made, A, "issues");
+        assert_eq!(numbers(&made), [Going::Bad, Going::Good]);
+        // And so does a CVE that is not even requested.
+        let mut made = Made::new();
+        made.advisories.advisories[0].cve = None;
+        assert_eq!(numbers(&made), [Going::Bad, Going::Good]);
     }
 
     #[test]
