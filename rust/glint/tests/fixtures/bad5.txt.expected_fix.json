@@ -2,7 +2,7 @@
   "files": {
     "tests/fixtures/bad5.txt": {
       "trailing_whitespace_fixed": 0,
-      "tabs_converted": 0,
+      "indentation_fixed": 0,
       "final_newline_added": false,
       "trailing_blank_lines_removed": 2
     }

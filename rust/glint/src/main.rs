@@ -36,7 +36,11 @@ fn input_paths(args: &Args) -> Result<Vec<PathBuf>> {
                 .with_context(|| format!("Failed to read the file list: {}", from.display()))?
         };
         if args.null {
-            paths.extend(data.split('\0').filter(|s| !s.is_empty()).map(PathBuf::from));
+            paths.extend(
+                data.split('\0')
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from),
+            );
         } else {
             paths.extend(
                 data.lines()
@@ -100,9 +104,11 @@ struct FixResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct FixedFileInfo {
     trailing_whitespace_fixed: usize,
-    tabs_converted: usize,
+    indentation_fixed: usize,
     final_newline_added: bool,
     trailing_blank_lines_removed: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    mixed_unfixed: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -167,8 +173,10 @@ fn main() -> Result<()> {
     let all_files = files;
 
     if args.fix {
+        let style = args.indent_style();
         let mut fixed_files = HashMap::new();
         let mut error_count = 0;
+        let mut mixed_unfixed_any = false;
         let mut total_files_checked = 0;
 
         for file in &all_files {
@@ -178,20 +186,31 @@ fn main() -> Result<()> {
 
             total_files_checked += 1;
 
-            match fix_file(file) {
-                Ok(Some(result)) => {
-                    fixed_files.insert(
-                        file.display().to_string(),
-                        FixedFileInfo {
-                            trailing_whitespace_fixed: result.trailing_whitespace_fixed,
-                            tabs_converted: result.tabs_converted,
-                            final_newline_added: result.final_newline_added,
-                            trailing_blank_lines_removed: result.trailing_blank_lines_removed,
-                        },
-                    );
-                }
-                Ok(None) => {
-                    // No fixes needed for this file
+            match fix_file(file, style) {
+                Ok(outcome) => {
+                    if let Some(result) = outcome.result {
+                        fixed_files.insert(
+                            file.display().to_string(),
+                            FixedFileInfo {
+                                trailing_whitespace_fixed: result.trailing_whitespace_fixed,
+                                indentation_fixed: result.indentation_fixed,
+                                final_newline_added: result.final_newline_added,
+                                trailing_blank_lines_removed: result.trailing_blank_lines_removed,
+                                mixed_unfixed: outcome.mixed_unfixed,
+                            },
+                        );
+                    }
+                    if outcome.mixed_unfixed {
+                        // glint flags the mix but won't settle it either way on
+                        // its own; the choice is the caller's, so the run fails
+                        // until one is made.
+                        eprintln!(
+                            "Warning: {} mixes preceding tabs and spaces; \
+                             pass --spaces or --tabs to settle it",
+                            file.display()
+                        );
+                        mixed_unfixed_any = true;
+                    }
                 }
                 Err(e) => {
                     eprintln!("Error fixing {}: {}", file.display(), e);
@@ -206,7 +225,7 @@ fn main() -> Result<()> {
                 .values()
                 .map(|f| {
                     f.trailing_whitespace_fixed
-                        + f.tabs_converted
+                        + f.indentation_fixed
                         + if f.final_newline_added { 1 } else { 0 }
                         + f.trailing_blank_lines_removed
                 })
@@ -234,7 +253,7 @@ fn main() -> Result<()> {
             }
         }
 
-        if error_count > 0 || read_error {
+        if error_count > 0 || read_error || mixed_unfixed_any {
             std::process::exit(1);
         }
 

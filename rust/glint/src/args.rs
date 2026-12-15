@@ -29,5 +29,40 @@ pub struct Args {
     #[arg(short = '0', long)]
     pub null: bool,
 
+    /// With --fix, settle a file that mixes preceding tabs and spaces to spaces,
+    /// N per tab (`--spaces` alone means 4, or give `--spaces=N`). Only touches
+    /// files that are actually mixed.
+    #[arg(long, value_name = "N", num_args = 0..=1, require_equals = true,
+          default_missing_value = "4", conflicts_with = "tabs")]
+    pub spaces: Option<usize>,
+
+    /// With --fix, settle a file that mixes preceding tabs and spaces to tabs,
+    /// one per N spaces (`--tabs` alone means 4, or give `--tabs=N`). Only
+    /// touches files that are actually mixed.
+    #[arg(long, value_name = "N", num_args = 0..=1, require_equals = true,
+          default_missing_value = "4")]
+    pub tabs: Option<usize>,
+
     pub paths: Vec<PathBuf>,
+}
+
+/// How `--fix` should settle a file that mixes preceding tabs and spaces.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum IndentStyle {
+    /// Leave the indentation as it is (the default): glint only flags the mix.
+    Leave,
+    /// Make the indentation spaces, this many per tab.
+    Spaces(usize),
+    /// Make the indentation tabs, one per this many spaces.
+    Tabs(usize),
+}
+
+impl Args {
+    pub fn indent_style(&self) -> IndentStyle {
+        match (self.spaces, self.tabs) {
+            (Some(n), _) => IndentStyle::Spaces(n),
+            (_, Some(n)) => IndentStyle::Tabs(n),
+            _ => IndentStyle::Leave,
+        }
+    }
 }

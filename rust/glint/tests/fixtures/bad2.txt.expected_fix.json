@@ -2,14 +2,15 @@
   "files": {
     "tests/fixtures/bad2.txt": {
       "trailing_whitespace_fixed": 2,
-      "tabs_converted": 3,
+      "indentation_fixed": 0,
       "final_newline_added": true,
-      "trailing_blank_lines_removed": 0
+      "trailing_blank_lines_removed": 0,
+      "mixed_unfixed": true
     }
   },
   "summary": {
     "total_files": 1,
     "files_fixed": 1,
-    "total_fixes": 6
+    "total_fixes": 3
   }
 }
