@@ -40,6 +40,9 @@ pub struct Settings {
     pub branch: String,
     /// The names of people, by their handle, for `{signers}`.
     pub people: BTreeMap<String, String>,
+    /// Whether the release's patch set goes with it, as an attachment, made as the patch set's
+    /// download makes it. The email is then complete only if the patch set is.
+    pub attach: bool,
 }
 
 impl Default for Settings {
@@ -52,6 +55,7 @@ impl Default for Settings {
             time: String::new(),
             branch: "{line}".into(),
             people: BTreeMap::new(),
+            attach: false,
         }
     }
 }
@@ -322,22 +326,44 @@ fn complete(releases: &Releases, release: &Release, evidence: &Evidence) -> bool
     let its = release.released.is_none()
         && embargo
         && said
+        && (!settings.attach || crate::patchset::ready(releases, release, evidence))
         && recipients(releases).len() == settings.to.len()
         && [&evidence.releases, &evidence.every].iter().all(|mark| mark.is <= Is::Done)
         && release.advisories.iter().all(|written| evidence.advisory(&written.ghsa).is_ok_and(whole));
     verdict::finished(releases, release, evidence, its)
 }
 
-/// The email as an `.eml` file: headers, then the body, with CRLF line ends.
-fn eml(to: &[String], subject: &str, body: &str) -> String {
+/// Where the parts of an email with an attachment meet. `=_` is in no base64, and in no body that is
+/// not written to have it: one that has it gets a number on its end (`boundary`).
+const BOUNDARY: &str = "=_crusti_patch_set_=";
+
+/// A boundary that is not in the body.
+fn boundary(body: &str) -> String {
+    std::iter::once(BOUNDARY.to_string()).chain((1..).map(|number| format!("{BOUNDARY}{number}"))).find(|boundary| !body.contains(boundary.as_str())).unwrap_or_default()
+}
+
+/// The email as an `.eml` file: headers, then the body, with CRLF line ends. With an attachment,
+/// its name and bytes, the body and it are the parts of a `multipart/mixed` email.
+fn eml(to: &[String], subject: &str, body: &str, attached: Option<(&str, &[u8])>) -> String {
     let mut headers = Vec::new();
     if !to.is_empty() {
         headers.push(format!("To: {}", to.iter().map(|to| addressed(to)).collect::<Vec<_>>().join(",\r\n ")));
     }
     // Header values must be one line.
     headers.push(format!("Subject: {}", encoded(&subject.replace(['\r', '\n'], " "))));
-    headers.extend(["MIME-Version: 1.0".to_string(), "Content-Type: text/plain; charset=utf-8".to_string(), "Content-Transfer-Encoding: 8bit".to_string(), "X-Unsent: 1".to_string()]);
-    format!("{}\r\n\r\n{}", headers.join("\r\n"), body.replace("\r\n", "\n").replace('\n', "\r\n"))
+    let text = ["Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: 8bit"];
+    let body = body.replace("\r\n", "\n").replace('\n', "\r\n");
+    let boundary = boundary(&body);
+    let Some((name, bytes)) = attached else {
+        headers.extend(["MIME-Version: 1.0"].iter().chain(&text).chain(&["X-Unsent: 1"]).map(|header| header.to_string()));
+        return format!("{}\r\n\r\n{body}", headers.join("\r\n"));
+    };
+    headers.extend(["MIME-Version: 1.0".to_string(), format!("Content-Type: multipart/mixed; boundary=\"{boundary}\""), "X-Unsent: 1".to_string()]);
+    // Base64 in lines of 76 characters, as MIME has it.
+    let encoded = crusti_sdk::file::encode(bytes);
+    let lines: Vec<&str> = encoded.as_bytes().chunks(76).map(|line| std::str::from_utf8(line).unwrap_or_default()).collect();
+    let file = [format!("Content-Type: application/zip; name=\"{name}\""), "Content-Transfer-Encoding: base64".to_string(), format!("Content-Disposition: attachment; filename=\"{name}\"")];
+    format!("{}\r\n\r\n--{boundary}\r\n{}\r\n\r\n{body}\r\n--{boundary}\r\n{}\r\n\r\n{}\r\n--{boundary}--\r\n", headers.join("\r\n"), text.join("\r\n"), file.join("\r\n"), lines.join("\r\n"))
 }
 
 #[derive(Deserialize)]
@@ -355,13 +381,30 @@ pub fn build(message: &Message) -> Option<Saved> {
     }
     let Ok(releases) = &inputs.releases else { return Some(Saved::Error(inputs.relied(inputs::File::Releases).sentence())) };
     let evidence = Evidence::of(&inputs);
+    let attach = releases.email.as_ref().is_some_and(|email| email.attach);
+    // The patch set is made from the patches and branches as well.
+    if attach && evidence.loading {
+        return None;
+    }
     let Some(release) = releases.find(&asked.release) else { return Some(Saved::Error(format!("No release has the slug {}.", asked.release))) };
     if let Some(why) = nothing(release, &evidence) {
         return Some(Saved::Error(why));
     }
-    let not_ready = if complete(releases, release, &evidence) { "" } else { NOT_READY };
+    // A patch set that cannot be made leaves the email without it, and not complete.
+    let chosen = crate::patchset::Chosen { release: release.slug.clone(), ..crate::patchset::Chosen::default() };
+    let archive = attach.then(|| crate::patchset::archive(releases, release, &evidence, &chosen, &message.now).ok()).flatten();
     let (subject, body) = text(releases, release, evidence.advisories.file.as_deref(), evidence.patches.file.as_deref());
-    Some(File::text(format!("{}-embargo{not_ready}.eml", release.slug), "message/rfc822", eml(&recipients(releases), &subject, &body)).into())
+    let to = recipients(releases);
+    let attached = archive.as_ref().map(|archive| (archive.name.as_str(), archive.bytes.as_slice()));
+    let mut made = eml(&to, &subject, &body, attached);
+    // Too large to save with the patch set, it is saved without it, and is not complete.
+    let fits = made.len() <= crusti_sdk::file::MOST;
+    if !fits {
+        made = eml(&to, &subject, &body, None);
+    }
+    let whole = complete(releases, release, &evidence) && (!attach || (archive.is_some() && fits));
+    let not_ready = if whole { "" } else { NOT_READY };
+    Some(File::text(format!("{}-embargo{not_ready}.eml", release.slug), "message/rfc822", made).into())
 }
 
 /// The dialog's body: the recipients, the subject and body, and the `.eml` download. An email that
@@ -490,6 +533,25 @@ mod tests {
     }
 
     #[test]
+    fn an_email_can_have_the_patch_set_attached() {
+        let bytes: Vec<u8> = (0..=255u8).cycle().take(200).collect();
+        let file = eml(&["list@example.org".into()], "Subject", "one\ntwo\n", Some(("p-2099-01.zip", &bytes)));
+        let (headers, rest) = file.split_once("\r\n\r\n").unwrap();
+        assert!(headers.contains(&format!("Content-Type: multipart/mixed; boundary=\"{BOUNDARY}\"")) && !headers.contains("text/plain"), "{headers}");
+        let parts: Vec<&str> = rest.split(&format!("--{BOUNDARY}")).collect();
+        assert_eq!((parts.len(), parts[0], parts[3]), (4, "", "--\r\n"));
+        assert!(parts[1].starts_with("\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: 8bit\r\n\r\none\r\ntwo\r\n"), "{}", parts[1]);
+        let (head, data) = parts[2].split_once("\r\n\r\n").unwrap();
+        assert!(head.contains("Content-Type: application/zip; name=\"p-2099-01.zip\"") && head.contains("Content-Disposition: attachment; filename=\"p-2099-01.zip\""), "{head}");
+        let lines: Vec<&str> = data.trim_end().split("\r\n").collect();
+        assert!(lines.iter().all(|line| line.len() <= 76) && lines.len() == 4);
+        assert_eq!(crusti_sdk::file::decode(&lines.concat()).unwrap(), bytes);
+        // A body that has the boundary in it gets another.
+        let file = eml(&[], "Subject", &format!("--{BOUNDARY}\n--{BOUNDARY}1\n"), Some(("p.zip", &bytes)));
+        assert!(file.contains(&format!("boundary=\"{BOUNDARY}2\"")) && file.ends_with(&format!("--{BOUNDARY}2--\r\n")), "{file}");
+    }
+
+    #[test]
     fn the_email_lists_the_advisories_with_their_versions() {
         let mut given = crate::tests::given();
         given["cve_id"] = serde_json::json!("CVE-2099-0001");
@@ -508,7 +570,7 @@ mod tests {
         assert_eq!(subject, "Security release 2099 January, planned for 2099-01-20");
         assert!(body.contains("fixes 2 vulnerabilities") && body.contains(&format!("- {} (CVE-2099-0001): ", advisory.id)) && body.contains("- GHSA-9999-9999-9999"), "{body}");
         assert!(body.contains("Versions: widget < 2.3.4, fixed in 2.3.4"), "{body}");
-        let file = eml(&["list@example.org".into()], "a\nb", "one\ntwo\n");
+        let file = eml(&["list@example.org".into()], "a\nb", "one\ntwo\n", None);
         assert!(file.starts_with("To: list@example.org\r\nSubject: a b\r\n") && file.ends_with("\r\n\r\none\r\ntwo\r\n"), "{file}");
     }
 
@@ -516,7 +578,7 @@ mod tests {
     fn headers_are_ascii_and_one_recipient_is_one() {
         let to = ["Zoë Müller <zoe@example.org>".to_string(), "list@example.org".into()];
         let subject = format!("Sécurité {}", "é".repeat(60));
-        let file = eml(&to, &subject, "body");
+        let file = eml(&to, &subject, "body", None);
         let head = file.split("\r\n\r\n").next().unwrap();
         assert!(head.is_ascii() && head.lines().all(|line| line.len() <= 76), "{head}");
         assert!(head.starts_with("To: =?UTF-8?B?Wm/DqyBNw7xsbGVy?= <zoe@example.org>,\r\n list@example.org\r\nSubject: =?UTF-8?B?"), "{head}");
