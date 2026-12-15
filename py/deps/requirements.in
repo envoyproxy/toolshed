@@ -24,7 +24,7 @@ mypy-abstracts>=0.1.1
 orjson>=3.13.0
 packaging>=26.4
 pep8-naming
-protobuf>=7.36.2
+protobuf>=7.37.0
 pygments>=2.21.0
 pytest>=9.2.0
 pytest-abstracts>=0.1.1
@@ -52,7 +52,7 @@ yapf
 zstandard
 
 types-aiofiles
-types-docutils==0.23.0.20261122
+types-docutils==0.23.1.20261212
 types-frozendict
 types-protobuf
 types-pygments
