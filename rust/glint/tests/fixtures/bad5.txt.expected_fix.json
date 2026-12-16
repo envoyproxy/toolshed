@@ -1,0 +1,15 @@
+{
+  "files": {
+    "tests/fixtures/bad5.txt": {
+      "trailing_whitespace_fixed": 0,
+      "indentation_fixed": 0,
+      "final_newline_added": false,
+      "trailing_blank_lines_removed": 2
+    }
+  },
+  "summary": {
+    "total_files": 1,
+    "files_fixed": 1,
+    "total_fixes": 2
+  }
+}
