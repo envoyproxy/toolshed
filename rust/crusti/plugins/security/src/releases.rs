@@ -257,6 +257,10 @@ pub struct Release {
     /// How many days before the target its embargo starts, overriding the site default. 0 means
     /// no embargo.
     pub embargo_days: Option<u32>,
+    /// Each notice of it sent under embargo, first to last: the first, and any revised. Left out of
+    /// the file when there is none, so a site that does not know of it can still read the file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notified: Vec<Notice>,
     /// Who leads the fixes, by their forge login.
     pub fix_lead: Option<String>,
     /// Who manages the release, by their forge login.
@@ -294,13 +298,44 @@ pub fn facts(releases: &Releases, release: &Release, today: &str) -> Table {
         (None, None) => vec![Node::Muted("No date set".into())],
     };
     let row = |name: &str, view: View| vec![Cell::Head(vec![Node::Text(name.into())]), Cell::Of(view)];
-    let mut rows = vec![row("Fix lead", who(&release.fix_lead)), row("Release manager", who(&release.release_manager)), row("Embargo", embargo), row("Release", date)];
+    let mut rows = vec![row("Fix lead", who(&release.fix_lead)), row("Release manager", who(&release.release_manager)), row("Embargo", embargo)];
+    // When those under embargo were told, and each time they were told again.
+    if let Some((first, again)) = release.notified.split_first() {
+        // A file not written by the command may have a time that is not one: it is shown as written.
+        let when = |sent: &str| match (crusti_sdk::model::seconds_of(sent), sent.get(..10), sent.get(11..16)) {
+            (Some(_), Some(on), Some(at)) => format!("{} {at} UTC", day(on)),
+            _ => sent.to_string(),
+        };
+        let with = |notice: &Notice| notice.archive.as_ref().map(|archive| [Some(format!("With {archive}")), notice.sha256.as_ref().map(|sha| format!("SHA-256 {sha}"))].into_iter().flatten().collect::<Vec<_>>().join(", "));
+        let sent = |notice: &Notice| Node::Said { text: when(&notice.sent), title: with(notice), state: Going::Quiet };
+        let mut told = vec![sent(first)];
+        for notice in again {
+            told.extend([Node::Muted(", revised ".into()), sent(notice)]);
+        }
+        rows.push(row("Notified", told));
+    }
+    rows.push(row("Release", date));
     // The release's note, if it has one, with the rest of what is known about it.
     if let Some(note) = &release.note {
         rows.push(row("Note", vec![Node::Text(note.clone())]));
     }
     Table { look: TableLook::Plain, name: "facts".into(), head: vec![Head::text(""), Head::text("")], rows, ..Table::default() }
 }
+
+/// A notice of a release sent under embargo, and the patch set that went with it, if one did.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Notice {
+    /// When it was sent, in UTC, as `YYYY-MM-DDTHH:MM:SSZ`.
+    pub sent: String,
+    /// The file name of the patch set's archive that went with it.
+    pub archive: Option<String>,
+    /// The archive's SHA-256, as 64 lower case hex digits.
+    pub sha256: Option<String>,
+}
+
+/// The longest name of an archive in a notice.
+const ARCHIVE: usize = 128;
 
 /// A named date or date range of a release, as written.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -626,6 +661,24 @@ impl Release {
             dates.push(Dated { name, ..dated });
         }
         let release = Release { dates, ..release };
+        for (at, notice) in (1..).zip(&release.notified) {
+            let of = format!("notice {at} of {what}");
+            if crusti_sdk::model::seconds_of(&notice.sent).is_none() {
+                return Err(format!("{of}: sent is not a YYYY-MM-DDTHH:MM:SSZ time"));
+            }
+            if notice.archive.as_deref().is_some_and(|archive| archive.is_empty() || archive.len() > ARCHIVE || archive.starts_with(['.', '-']) || !archive.chars().all(|c| c.is_ascii_alphanumeric() || "._-+".contains(c))) {
+                return Err(format!("{of}: the archive must be a file name of letters, digits and ._-+"));
+            }
+            if notice.sha256.is_some() && notice.archive.is_none() {
+                return Err(format!("{of} has a sha256 and no archive"));
+            }
+            if notice.sha256.as_deref().is_some_and(|sha| sha.len() != 64 || !sha.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))) {
+                return Err(format!("{of}: sha256 must be 64 lower case hex digits"));
+            }
+        }
+        if release.notified.windows(2).any(|pair| pair[1].sent < pair[0].sent) {
+            return Err(format!("the notices of {what} are not in the order they were sent"));
+        }
         let mut branches = BTreeSet::new();
         for branch in &release.branches {
             if !is_branch(branch) || branch == MAIN {
@@ -737,6 +790,7 @@ impl Release {
             candidates,
             dates: release.dates,
             embargo_days: release.embargo_days,
+            notified: release.notified,
             fix_lead: release.fix_lead,
             release_manager: release.release_manager,
             problems,
@@ -1414,6 +1468,49 @@ releases:
             let problem = Releases::of_config(config(&format!("{CONFIG}{bad}")), FORGE, "now").unwrap_err();
             assert!(problem.contains(says), "{problem}");
         }
+    }
+
+    #[test]
+    fn each_notice_of_a_release_is_recorded_with_its_patch_set() {
+        let sha = "0123456789abcdef".repeat(4);
+        let notices = format!("  notified:\n  - sent: 2099-01-05T17:03:09Z\n    archive: widget-patches-2099-01.4070908800.zip\n    sha256: {sha}\n  - sent: 2099-01-08T09:00:00Z\n");
+        let written = |notices: &str| Releases::of_config(config(&CONFIG.replace("  dropped:\n", &format!("{notices}  dropped:\n"))), FORGE, "2099-01-10T00:00:00Z");
+        let releases = written(&notices).unwrap();
+        let release = &releases.releases[0];
+        assert_eq!(release.notified.len(), 2);
+        assert_eq!(release.notified[0].archive.as_deref(), Some("widget-patches-2099-01.4070908800.zip"));
+        // The release's facts say when, the first and each revised, with the archive that went.
+        let shown = format!("{:?}", facts(&releases, release, "2099-01-10"));
+        assert!(shown.contains("Notified") && shown.contains("Mon 5 Jan 2099 17:03 UTC") && shown.contains("With widget-patches-2099-01.4070908800.zip") && shown.contains(", revised ") && shown.contains("Thu 8 Jan 2099 09:00 UTC"), "{shown}");
+        assert!(shown.contains(&format!("SHA-256 {sha}")), "{shown}");
+        let none = super::tests::releases();
+        assert!(!format!("{:?}", facts(&none, &none.releases[0], "2099-01-10")).contains("Notified"));
+        // A release with none writes none, so a site that does not know of notices reads it.
+        assert!(!serde_json::to_string(&none.releases[0]).unwrap().contains("notified"));
+        let json = serde_json::to_string(release).unwrap();
+        assert_eq!(&serde_json::from_str::<Release>(&json).unwrap(), release);
+        // A file the command did not write is shown, and not checked here.
+        let odd = Release { notified: vec![Notice { sent: "soon".into(), ..Notice::default() }, Notice { sent: "2099-é".into(), ..Notice::default() }], ..release.clone() };
+        let shown = format!("{:?}", facts(&releases, &odd, "2099-01-10"));
+        assert!(shown.contains("\"soon\"") && shown.contains("2099-é"), "{shown}");
+        for (bad, says) in [
+            ("  notified:\n  - sent: 2099-01-05\n", "notice 1 of release 1: sent is not"),
+            ("  notified:\n  - sent: 2099-01-05T25:00:00Z\n", "sent is not"),
+            ("  notified:\n  - sent: 2099-01-05T00:00:00Z\n    archive: ../x.zip\n", "the archive must be a file name"),
+            ("  notified:\n  - sent: 2099-01-05T00:00:00Z\n    archive: a b.zip\n", "the archive must be a file name"),
+            ("  notified:\n  - sent: 2099-01-05T00:00:00Z\n    archive: -a.zip\n", "the archive must be a file name"),
+            ("  notified:\n  - sent: 2099-01-05T00:00:00Z\n    archive: .a.zip\n", "the archive must be a file name"),
+            (&format!("  notified:\n  - sent: 2099-01-05T00:00:00Z\n    archive: {}.zip\n", "a".repeat(125)), "the archive must be a file name"),
+            (&format!("  notified:\n  - sent: 2099-01-05T00:00:00Z\n    sha256: {sha}\n"), "has a sha256 and no archive"),
+            ("  notified:\n  - sent: 2099-01-05T00:00:00Z\n    archive: a.zip\n    sha256: ABC\n", "sha256 must be"),
+            ("  notified:\n  - sent: 2099-01-08T00:00:00Z\n  - sent: 2099-01-05T00:00:00Z\n", "not in the order they were sent"),
+        ] {
+            let problem = written(bad).map(|_| ()).unwrap_err();
+            assert!(problem.contains(says), "{bad}: {problem}");
+        }
+        // Nothing else can be written in one.
+        let unknown = CONFIG.replace("  dropped:\n", "  notified:\n  - sent: 2099-01-05T00:00:00Z\n    by: someone\n  dropped:\n");
+        assert!(serde_yaml::from_str::<Config>(&unknown).unwrap_err().to_string().contains("unknown field `by`"));
     }
 
     fn releases() -> Releases {
