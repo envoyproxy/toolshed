@@ -18,13 +18,16 @@ Usage: oncall <command> ...
   publish <rotation.yaml> <directory> [--source <url>]
       Write rotation.json, which the site reads, and rotation.ics, a calendar to subscribe to.
       The source is where the rotation is kept, which the site links to.
-  add <rotation.yaml> <login>
+  add <rotation.yaml> <login> [--on <YYYY-MM-DD>]
       Add someone, last: their first week is after everyone else's next.
-  replace <rotation.yaml> <login> <login>
+  replace <rotation.yaml> <login> <login> [--on <YYYY-MM-DD>]
       Put someone in the place of someone else.
-  remove <rotation.yaml> <login> [--substitute <login>] [--dirty]
+  remove <rotation.yaml> <login> [--substitute <login>] [--dirty] [--on <YYYY-MM-DD>]
       Remove someone. If their next week is within 8 weeks, a substitute has it instead and
       nobody else's week moves until after it, or else --dirty lets those weeks move.
+      Each of these three changes who is on-call from today, or from a later day with --on,
+      which is the first day of a week of the rotation: it is as if it was done on that day,
+      and the days until then are kept as they are, so it can be done ahead of time.
   tasks --repo <owner/name> --pulls <json> --issues <json> --deploys <json>
         --maintainers <file> --out <tasks.json> [--reviews <json>] [<rules>]
         [--now <YYYY-MM-DDTHH:MM:SSZ>]
@@ -98,12 +101,13 @@ struct Args<'a> {
     given: Vec<&'a str>,
     source: Option<&'a str>,
     substitute: Option<&'a str>,
+    on: Option<&'a str>,
     dirty: bool,
 }
 
 impl<'a> Args<'a> {
     fn parse(args: &'a [String]) -> Result<Args<'a>, String> {
-        let mut parsed = Args { given: Vec::new(), source: None, substitute: None, dirty: false };
+        let mut parsed = Args { given: Vec::new(), source: None, substitute: None, on: None, dirty: false };
         let mut args = args.iter().map(String::as_str);
         while let Some(arg) = args.next() {
             // Which is not another option, as one left out would otherwise take the next as its own.
@@ -111,6 +115,7 @@ impl<'a> Args<'a> {
             match arg {
                 "--source" => parsed.source = Some(value()?),
                 "--substitute" => parsed.substitute = Some(value()?),
+                "--on" => parsed.on = Some(value()?),
                 "--dirty" => parsed.dirty = true,
                 _ if arg.starts_with('-') => return Err(format!("Unknown option: {arg}\n\n{USAGE}")),
                 _ => parsed.given.push(arg),
@@ -201,10 +206,13 @@ pub fn run(args: &[String], now: &str) -> Result<String, String> {
         return Err(USAGE.to_string());
     };
     // The options are each of one command, and are not left unsaid of another.
-    for (option, given, of) in
-        [("--source", args.source.is_some(), "publish"), ("--substitute", args.substitute.is_some(), "remove"), ("--dirty", args.dirty, "remove")]
-    {
-        if given && command != of {
+    for (option, given, of) in [
+        ("--source", args.source.is_some(), &["publish"][..]),
+        ("--substitute", args.substitute.is_some(), &["remove"]),
+        ("--dirty", args.dirty, &["remove"]),
+        ("--on", args.on.is_some(), &["add", "replace", "remove"]),
+    ] {
+        if given && !of.contains(&command) {
             return Err(format!("{option} is not an option of {command}\n\n{USAGE}"));
         }
     }
@@ -236,13 +244,14 @@ pub fn run(args: &[String], now: &str) -> Result<String, String> {
             Ok(String::new())
         }
         "add" | "replace" | "remove" => {
+            let on = args.on.unwrap_or(today);
             match command {
-                "add" => rotation.add(args.rest(1, 1)?[0], today)?,
+                "add" => rotation.add_on(args.rest(1, 1)?[0], today, on)?,
                 "replace" => {
                     let logins = args.rest(2, 2)?;
-                    rotation.replace(logins[0], logins[1], today)?;
+                    rotation.replace_on(logins[0], logins[1], today, on)?;
                 }
-                _ => rotation.remove(args.rest(1, 1)?[0], args.substitute, args.dirty, today)?,
+                _ => rotation.remove_on(args.rest(1, 1)?[0], args.substitute, args.dirty, today, on)?,
             }
             checked(&rotation, path)?;
             write(Path::new(path), &to_yaml(&rotation))?;
@@ -370,6 +379,19 @@ overrides:
         kept.run(&["remove", "eve", "--dirty"]).unwrap();
         assert_eq!(read(&kept.path()).unwrap().rotation, vec!["bob", "fay"]);
         assert_eq!(kept.run(&["add", "bob"]).unwrap_err(), "bob is in the rotation already");
+    }
+
+    #[test]
+    fn it_is_changed_ahead_with_a_day() {
+        let kept = Kept::new("ahead", YAML);
+        assert_eq!(kept.run(&["add", "eve", "--on", "2026-12-28"]).unwrap_err(), "2026-12-28 is not the first day of a week of the rotation, which the next is on 2027-01-03");
+        assert!(kept.run(&["who", "--on", "2026-12-27"]).unwrap_err().starts_with("--on is not an option of who\n"));
+        // Eve is last from 2026-12-27, as bob has it, and until then it is as it was.
+        kept.run(&["add", "eve", "--on", "2026-12-27"]).unwrap();
+        let rotation = read(&kept.path()).unwrap();
+        assert_eq!(rotation.updated, "2026-12-09");
+        assert_eq!(rotation.oncall("2026-12-20"), Some("ann"));
+        assert_eq!(kept.run(&["who", "2027-01-17"]).unwrap(), "eve\n");
     }
 
     #[test]
