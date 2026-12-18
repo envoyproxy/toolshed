@@ -36,7 +36,7 @@ pyyaml==6.0.5
 setuptools>=84.2.1
 sphinx>=9.1,<9.2
 sphinx-copybutton>=0.5.1
-sphinx-rtd-theme>=2.0.0rc2
+sphinx-rtd-theme>=3.1.1rc1
 sphinx-tabs>=3.5.0
 sphinxcontrib-jquery>=3.0.0
 sphinxcontrib-httpdomain
@@ -52,7 +52,7 @@ yapf
 zstandard
 
 types-aiofiles
-types-docutils==0.23.1.20261212
+types-docutils==0.23.1.20261215
 types-frozendict
 types-protobuf
 types-pygments

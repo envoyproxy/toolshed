@@ -1860,9 +1860,9 @@ sphinx-copybutton==0.5.2 \
     --hash=sha256:4cf17c82fb9646d1bc9ca92ac280813a3b605d8c421225fd9913154103ee1fbd \
     --hash=sha256:fb543fd386d917746c9a2c50360c7905b605726b9355cd26e9974857afeae06e
     # via -r requirements.in
-sphinx-rtd-theme==3.1.0 \
-    --hash=sha256:1785824ae8e6632060490f67cf3a72d404a85d2d9fc26bce3619944de5682b89 \
-    --hash=sha256:b44276f2c276e909239a4f6c955aa667aaafeb78597923b1c60babc76db78e4c
+sphinx-rtd-theme==3.1.1rc1 \
+    --hash=sha256:56ad473362e264235e0fba3f177206d16df8204563199106894394ed21f4270b \
+    --hash=sha256:edc270a6a54532847bdbdcb2d1ce71b1ea1c9b6cf3e2e6351d03ab5307145d8a
     # via -r requirements.in
 sphinx-tabs==3.5.0 \
     --hash=sha256:154be49de4d5c8249ea08c5d9bf88ca8f9c31e00a178305a93cbc33e000339e5 \
@@ -1919,9 +1919,9 @@ types-aiofiles==25.1.0.20261107 \
     --hash=sha256:1401114ecf3764eb1c0f6bb175e9ceb8d1741311394dee384d8642f5b3be9b46 \
     --hash=sha256:c34fd0f3a73ea630e383f5b5a6d3cc309494cfedade22f7b0e83e02fc5f487f1
     # via -r requirements.in
-types-docutils==0.23.1.20261212 \
-    --hash=sha256:51200f0f2212509fd6d72c2036ef263f90a8d347817f94388b8e962148651e0f \
-    --hash=sha256:fe4419dd46dd6887ee2c4e9f2aee4fcfb50c02a90dafc5aa0e8ba3dcfa0d183f
+types-docutils==0.23.1.20261215 \
+    --hash=sha256:49289b22a6ac67f6838434afab37ea13ddd321b065e44ce11ab072f126253aec \
+    --hash=sha256:6c14e162fdaf557c940bf129fab8a6fc3b132ae2a26f1a9b285cd35e5e052f7f
     # via -r requirements.in
 types-frozendict==2.0.9 \
     --hash=sha256:446b5f33125566c9885c31363e065d6416f8da6c81252af1e459a4e67a15487b \
@@ -1931,17 +1931,17 @@ types-orjson==3.6.2 \
     --hash=sha256:22ee9a79236b6b0bfb35a0684eded62ad930a88a56797fa3c449b026cf7dbfe4 \
     --hash=sha256:cf9afcc79a86325c7aff251790338109ed6f6b1bab09d2d4262dd18c85a3c638
     # via -r requirements.in
-types-protobuf==7.35.1.20261122 \
-    --hash=sha256:705644f0c8618252eacf878047dc649b875eb8f4b7518df336513173334a1976 \
-    --hash=sha256:b4e002599d9d7e8e377dd0faa5e70d133081148a0e370ba920f93c402526ed90
+types-protobuf==7.35.1.20261215 \
+    --hash=sha256:7422df45fad6c1d1a96cec5ac9bdade7fe66c3f8a568aae1aa77bd64cf0fd3fd \
+    --hash=sha256:cf868f2aa491a89b42d72a9e09b3c8fc0b2a28389e144fa248ac53105747a454
     # via -r requirements.in
 types-pygments==2.21.0.20261122 \
     --hash=sha256:05cf2c546f607c89a6ea93b939939a40fe8af277da9084b2d0774e4926002f84 \
     --hash=sha256:2f1a2ee6db3c464d344bd5bb591a2faf7e433f1aa8adc7cd3ae8e529f3f2a5f2
     # via -r requirements.in
-types-pyyaml==6.0.12.20261206 \
-    --hash=sha256:1acf26554738b7149f32e6ee4337cbee0ac2223d385f8369fdfb0c2c6b70a44e \
-    --hash=sha256:ff9edf01ca2e513a10bfee745e6be045dc4e835491ecb4b2c55b583bfc6675a6
+types-pyyaml==6.0.12.20261215 \
+    --hash=sha256:164b8caaa810f5381929361f8ae81d8b90324ae42582bd8caa7319a8d5896c3d \
+    --hash=sha256:fe06f3a00fea10facdcfadf0acbd0ba3fe9c91e24cf1e10a6a92e95f670b563e
     # via -r requirements.in
 typing-extensions==4.15.0 \
     --hash=sha256:0cea48d173cc12fa28ecabc3b837ea3cf6f38c6d1136f85cbaaf598984861466 \
