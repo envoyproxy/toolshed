@@ -649,7 +649,14 @@ def _dependency_reachability_transition(flags):
                             sorted(settings.keys()),
                         ),
                     )
-                output[flag] = values.get(flag, settings[flag])
+                value = values.get(flag, settings[flag])
+
+                # Config values are strings, which Bazel rejects for a bool_flag.
+                if type(settings[flag]) == "bool" and type(value) == "string":
+                    if value not in ("True", "False"):
+                        fail("Config '{}' sets bool flag '{}' to '{}' (expected True or False)".format(config, flag, value))
+                    value = value == "True"
+                output[flag] = value
 
             # Carry exclusion settings through every branch of the split so they
             # apply uniformly across all analyzed configurations.

@@ -1,5 +1,5 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "string_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
 load("@bazel_skylib//rules:diff_test.bzl", "diff_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load("//dependency:macros.bzl", "module_deps_json")
@@ -11,7 +11,7 @@ load(":fixtures.bzl", "module_updater_fixture")
 load(":reachability_apparent_name_test.bzl", "apparent_name_test")
 load(":reachability_config_validation_test.bzl", "reachability_config_validation_test")
 load(":reachability_package_pattern_test.bzl", "reachability_package_pattern_test")
-load(":reachability_test_rules.bzl", "dependency_reachability_with_mode")
+load(":reachability_test_rules.bzl", "dependency_reachability_with_bool", "dependency_reachability_with_mode")
 load(":registry_test.bzl", "registry_resolve_action_test", "registry_resolve_runtime_inputs_test", "registry_resolve_toolchain_test")
 
 sh_test(
@@ -394,6 +394,36 @@ dependency_reachability_with_mode(
     ],
 )
 
+# Config values are strings and must be converted for bool settings, which Bazel
+# rejects a string for in a transition output.
+bool_flag(
+    name = "reachability_bool",
+    build_setting_default = False,
+)
+
+config_setting(
+    name = "reachability_bool_enabled",
+    flag_values = {":reachability_bool": "True"},
+)
+
+filegroup(
+    name = "bool_variant_root",
+    srcs = select({
+        ":reachability_bool_enabled": ["@jq_toolchains//:resolved_toolchain"],
+        "//conditions:default": [],
+    }),
+)
+
+dependency_reachability_with_bool(
+    name = "reachability_bool_multiconfig",
+    testonly = True,
+    configs = {
+        "default": {},
+        "enabled": {"//dependency/test:reachability_bool": "True"},
+    },
+    roots = [":bool_variant_root"],
+)
+
 filegroup(
     name = "attribution_root",
     srcs = [
@@ -462,6 +492,7 @@ sh_test(
         ":reachability",
         ":reachability_attribution",
         ":reachability_attribution_multiconfig",
+        ":reachability_bool_multiconfig",
         ":reachability_empty_attribution_patterns",
         ":reachability_multiconfig",
         "@jq_toolchains//:resolved_toolchain",
