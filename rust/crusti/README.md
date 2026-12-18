@@ -1104,9 +1104,9 @@ on-call has to do. It is a separate binary, not for the web. The rotation is kep
 oncall who <rotation.yaml> [<YYYY-MM-DD>]
 oncall check <rotation.yaml>
 oncall publish <rotation.yaml> <directory> [--source <url>]
-oncall add <rotation.yaml> <login>
-oncall replace <rotation.yaml> <login> <login>
-oncall remove <rotation.yaml> <login> [--substitute <login>] [--dirty]
+oncall add <rotation.yaml> <login> [--on <YYYY-MM-DD>]
+oncall replace <rotation.yaml> <login> <login> [--on <YYYY-MM-DD>]
+oncall remove <rotation.yaml> <login> [--substitute <login>] [--dirty] [--on <YYYY-MM-DD>]
 oncall tasks --repo <owner/name> --pulls <json> --issues <json> --deploys <json>
              --maintainers <file> --out <tasks.json> [--reviews <json>] [<rules>]
              [--now <YYYY-MM-DDTHH:MM:SSZ>]
@@ -1115,6 +1115,12 @@ oncall badge --rotation <rotation.yaml> --tasks <tasks.json> --reports <director
              [--avatar <image> [--avatar-of <login>]] [--now <YYYY-MM-DDTHH:MM:SSZ>]
 ```
 
+- `add`, `replace` and `remove` change who is on-call from today, or with `--on` from a later day,
+  which is the first day of a week of the rotation. It is as if it was done on that day: the days
+  until then are kept as they are, with overrides, so that someone can be removed ahead of their
+  leave without touching the weeks before it. Whose week is soon, and so needs a substitute, is
+  of the weeks from that day. A day far ahead leaves an override for each week until it, which
+  are dropped once they are over.
 - `publish` writes `rotation.json`, which the site reads, and `rotation.ics`, a calendar to
   subscribe to. `--source` is where the rotation is kept, which the site links to.
 - `badge` writes who is on-call as an SVG image, for a page that can only show an image,
