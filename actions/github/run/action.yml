@@ -513,12 +513,33 @@ runs:
     id: report
     shell: bash
     if: ${{ always() }}
+  # The report says how the run went, it is not a result of it. A runner which cannot reach the
+  # artifact service must not fail a run that passed, so this is tried twice and then warned about.
+  # `uploads` are results, and still fail the run.
   - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
     name: Upload report
+    id: upload-report
+    continue-on-error: true
     if: ${{ always() && steps.report.outputs.path }}
     with:
       name: ${{ inputs.report-name }}
       path: ${{ steps.report.outputs.path }}
+  - run: sleep 30
+    shell: bash
+    if: ${{ always() && steps.upload-report.outcome == 'failure' }}
+  - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+    name: Upload report (retry)
+    id: upload-report-retry
+    continue-on-error: true
+    if: ${{ always() && steps.upload-report.outcome == 'failure' }}
+    with:
+      name: ${{ inputs.report-name }}
+      path: ${{ steps.report.outputs.path }}
+  - run: echo "::warning title=Report not uploaded::Failed to upload ${REPORT_NAME}, the run is missing from reports"
+    shell: bash
+    if: ${{ always() && steps.upload-report-retry.outcome == 'failure' }}
+    env:
+      REPORT_NAME: ${{ inputs.report-name }}
 
   - run: |
       rm -rf "$TMP_STDOUT"
