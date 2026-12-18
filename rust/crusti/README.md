@@ -113,9 +113,9 @@ configuration can be left out, and so can the file (`core/src/config.rs`):
   digits, `-` and `_`. Two sites on one origin share plugin state unless their prefixes
   differ. The light or dark choice is always shared by all sites on an origin.
 - `plugins`: the plugins to load, in order. Each entry is the name of a plugin shipped with
-  the site (`junit`, `engflow`, `oncall`, `security`), or a URL or relative path to a wasm file. The
-  default is every shipped plugin. A list replaces the default: a shipped plugin that is
-  not listed is not loaded.
+  the site (`junit`, `engflow`, `oncall`, `security`, `deps`), or a URL or relative path to a
+  wasm file. The default is every shipped plugin but `deps`, which loads only on a site that
+  lists it. A list replaces the default: a shipped plugin that is not listed is not loaded.
 - `branches`: the order of the branches wherever they are listed, as names and globs (`*` is
   any text). A branch goes where the first entry that matches it is. Of the branches a glob
   matches, the newest version goes first: the version is the last part of the branch name,
@@ -143,6 +143,7 @@ Under the data:
 - `security/advisories.json`: a repository's security advisories, written by `security advisories`. Those not yet published are under embargo: a file that has them must only be served where nobody else can read it.
 - `security/releases.json`, `security/branches.json`, `security/patches.json`: the security releases, what is on the branches they are made from, and the patches there, written by `security releases`, `security branches` and `security patches`. They are under embargo.
 - `security/linked.json`: the issues and pull requests that name an advisory, written by `security linked`. It is under embargo too.
+- `deps/bazel.json`: a repository's bazel modules, written by `crusti-deps bazel`.
 - `manifest.json`: what keeps an open page up to date (`core/src/model/manifest.rs`):
 
 ```json
@@ -267,7 +268,7 @@ A plugin does not draw. It returns a `crusti::view::View`, which is plain data n
 
 ### Plugins built on their own
 
-A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.14): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow, on-call and security are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`), ordered so each comes after the plugins it needs or wants. Trunk runs that after it builds the site.
+A plugin can be built on its own, as a wasm file, and loaded as the site starts, without the first page waiting for it. It is built against `crusti-sdk` only, so it carries no UI framework, and it talks to the core over a small ABI (`crusti_sdk::abi`, version 0.0.14): JSON in and out of the plugin's memory. A plugin lists the ABI versions it works with, and the core loads it only if one is compatible with its own. JUnit, EngFlow, on-call, security and deps are built this way: `plugins.sh` builds each to `plugin-<name>-<hash>.wasm` beside the site, named for its contents as the site's own files are, and lists them in the page (`<meta name="crusti-plugins">`), ordered so each comes after the plugins it needs or wants. Trunk runs that after it builds the site.
 
 Such a plugin can:
 
@@ -283,7 +284,7 @@ Such a plugin can:
 
 The core keeps each answer with the data it was worked out from, and asks again only when that data changes or a plugin arrives or stops.
 
-A site loads the plugins its `config.json` lists (`"plugins": [...]`), or else all of those beside it, which its page lists. A plugin that is missing, is built for another ABI, or needs a plugin that is not there is left out. Plugins start in the order listed, so list a plugin after those it needs or wants: until a plugin it wants has started, it answers without it. The site works without it and says so in the footer. Each plugin's wasm file is also released on its own, as `crusti-plugin-<name>-<version>.wasm`.
+A site loads the plugins its `config.json` lists (`"plugins": [...]`), or else all of those beside it that its page lists to load (`<meta name="crusti-plugins">`). A plugin shipped to load only when it is listed (`ON_REQUEST` in `plugins.sh`, which the page lists in `<meta name="crusti-plugins-on-request">`) is beside them, and loads only on a site that lists it by name. A plugin that is missing, is built for another ABI, or needs a plugin that is not there is left out. Plugins start in the order listed, so list a plugin after those it needs or wants: until a plugin it wants has started, it answers without it. The site works without it and says so in the footer. Each plugin's wasm file is also released on its own, as `crusti-plugin-<name>-<version>.wasm`.
 
 ### Messages and state
 
@@ -1150,6 +1151,45 @@ oncall badge --rotation <rotation.yaml> --tasks <tasks.json> --reports <director
   `--slo-monday-hours` (72) and `--stalled-after-hours` (36).
 
 `oncall` with no arguments prints the full usage.
+
+## deps
+
+The deps plugin shows a repository's dependencies, as Envoy keeps them: for now, each bazel module
+it depends on, under `#/deps`. The table says which version each `MODULE.bazel` file pins, what
+the module is used for, when the list of dependencies says it was released and how long ago,
+and which files pin it.
+A module whose pins disagree is picked out, and counted in the header: two files that pin
+different versions, or a file whose `single_version_override` is not the version its own
+`bazel_dep` asks for. The page is laid out as the security plugin's advisories are: what there
+is, then filters by state (`?state=mismatch`, which the header links to), category
+(`?category=`) and a search of the module's or project's name (`?q=`), then the list a page at
+a time. The header's box has a `?` when the file of modules cannot be read, and is not there on a
+site that has none. What is newer, the pull requests that bump them, and the CVEs of each
+branch come later (envoyproxy/toolshed#5914).
+
+The plugin is shipped with the site, but loads only on a site whose `config.json` lists it, with
+the other plugins it is to load: `{"plugins": ["junit", "engflow", "oncall", "security", "deps"]}`.
+
+`crusti-deps` (`plugins/deps/src/bin/crusti-deps.rs`) writes the file the plugin reads, from a
+checkout. Cargo keeps the name `deps` for itself. Write it beside the file it replaces and move
+it there once it is written, so a failed run leaves the last good file:
+
+```sh
+crusti-deps bazel --checkout <dir> > bazel.json.new
+mv bazel.json.new <data>/deps/bazel.json
+```
+
+It reads every `MODULE.bazel` in the checkout, but in directories that are hidden or that bazel
+makes (`bazel-*`), and the checkout's list of its dependencies, `bazel/deps.yaml`, for what each
+is and its `release_date`. The list has a module by its name, or by another name with the
+module's as its `apparent_name`. Only the arguments written as strings are read: a module whose
+version is not written as a string, as one in a variable is not, or is not given at all, by its
+`bazel_dep` or its `single_version_override`, is shown as `?`, and is not compared with the
+others. A module of the repository itself (one a file names with `module`), or one an override
+takes from a path, git or an archive, is shown as `local`, `git` or `archive`, and is not
+compared either. The list has no version, so its `release_date` may be of another version than
+the one pinned. The table shows it as the listed release, and only of a module pinned to one
+version.
 
 ## Local development
 

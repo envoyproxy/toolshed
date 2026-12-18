@@ -1,0 +1,16 @@
+# The deps plugin (the dependencies of a repository built with bazel, as Envoy is) and the
+# `crusti-deps` command, which writes the files the plugin reads.
+[package]
+name = "crusti-deps"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+crusti-sdk.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# Dependencies of the `crusti-deps` command only. They are not built for the web.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+serde_yaml = "0.9"

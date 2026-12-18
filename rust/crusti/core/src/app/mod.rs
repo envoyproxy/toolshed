@@ -32,7 +32,8 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
 /// Starts the site and loads its plugins. The configuration can list them. Without a list,
-/// every plugin shipped with the site loads (`load::listed`).
+/// every plugin shipped with the site loads (`load::listed`), but those that load only when
+/// listed (`load::on_request`).
 pub fn start() {
     console_error_panic_hook::set_once();
     // Where the data is is found first, as all that is on the page, the header too, is fetched
@@ -41,7 +42,7 @@ pub fn start() {
     wasm_bindgen_futures::spawn_local(async move {
         let listed = files::configure().await;
         let mut all: Vec<String> = Vec::new();
-        for url in crate::config::plugins(&load::listed(), listed.as_deref()) {
+        for url in crate::config::plugins(&load::listed(), &load::on_request(), listed.as_deref()) {
             // The same file may be spelled another way, so the whole URLs are compared.
             if !all.iter().any(|other| load::whole(other) == load::whole(&url)) {
                 all.push(url);

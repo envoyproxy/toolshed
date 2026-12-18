@@ -70,12 +70,13 @@ pub fn shipped_name(file: &str) -> Option<&str> {
 }
 
 /// Returns the plugins to load, in order. `shipped` is the files of the plugins shipped with
-/// the site. Without a configured list, all of them load. A configured entry that names a
-/// shipped plugin resolves to its file. Any other entry is used as a URL. Duplicates are
-/// dropped.
-pub fn plugins(shipped: &[String], listed: Option<&[String]>) -> Vec<String> {
+/// the site that load by default, and `on_request` those shipped that load only when the
+/// configuration lists them. Without a configured list, all of `shipped` load. A configured
+/// entry that names a shipped plugin, of either, resolves to its file. Any other entry is used
+/// as a URL. Duplicates are dropped.
+pub fn plugins(shipped: &[String], on_request: &[String], listed: Option<&[String]>) -> Vec<String> {
     let Some(listed) = listed else { return shipped.to_vec() };
-    let file = |listed: &String| shipped.iter().find(|file| shipped_name(file) == Some(listed.as_str())).unwrap_or(listed).clone();
+    let file = |listed: &String| shipped.iter().chain(on_request).find(|file| shipped_name(file) == Some(listed.as_str())).unwrap_or(listed).clone();
     let mut all: Vec<String> = Vec::new();
     for plugin in listed.iter().filter(|listed| !listed.trim().is_empty()).map(file) {
         if !all.contains(&plugin) {
@@ -217,11 +218,15 @@ mod tests {
     #[test]
     fn the_plugin_list_resolves_shipped_names_and_keeps_urls() {
         let shipped = ["plugin-junit-0123456789abcdef.wasm".to_string(), "plugin-on-call-fedcba9876543210.wasm".to_string()];
-        assert_eq!(plugins(&shipped, None), shipped);
-        assert!(plugins(&shipped, Some(&[])).is_empty());
+        assert_eq!(plugins(&shipped, &[], None), shipped);
+        assert!(plugins(&shipped, &[], Some(&[])).is_empty());
         // Names resolve to shipped files, order is kept, and duplicates are dropped.
         let listed = ["on-call".to_string(), "https://example.com/plugin-mine.wasm".to_string(), "on-call".to_string(), " ".to_string(), "other".to_string()];
-        assert_eq!(plugins(&shipped, Some(&listed)), [shipped[1].as_str(), "https://example.com/plugin-mine.wasm", "other"]);
+        assert_eq!(plugins(&shipped, &[], Some(&listed)), [shipped[1].as_str(), "https://example.com/plugin-mine.wasm", "other"]);
+        // A plugin shipped to load only when it is listed loads only then, as its file.
+        let on_request = ["plugin-deps-00112233aabbccdd.wasm".to_string()];
+        assert_eq!(plugins(&shipped, &on_request, None), shipped);
+        assert_eq!(plugins(&shipped, &on_request, Some(&["junit".to_string(), "deps".to_string()])), [shipped[0].as_str(), on_request[0].as_str()]);
         assert_eq!(shipped_name("ci/plugin-junit-0123.wasm"), Some("junit"));
         assert_eq!(shipped_name("junit.wasm"), None);
         // The last part must be a hash, so `plugin-foo-bar.wasm` is not the plugin `foo`.

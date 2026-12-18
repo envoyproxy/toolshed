@@ -44,6 +44,7 @@ pub mod verdict;
 pub mod views;
 
 use crusti_sdk::model::{Files, Kind, Named};
+pub(crate) use crusti_sdk::text::plain;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -497,52 +498,10 @@ impl Advisory {
     }
 }
 
-/// Whether a character is invisible but can change how nearby text displays, or can carry hidden
-/// text. This covers control characters, Unicode format characters (direction marks and
-/// zero-width characters), tags, variation selectors, and fillers.
-fn hidden(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{00AD}'
-                | '\u{034F}'
-                | '\u{0600}'..='\u{0605}'
-                | '\u{061C}'
-                | '\u{06DD}'
-                | '\u{070F}'
-                | '\u{0890}'..='\u{0891}'
-                | '\u{08E2}'
-                | '\u{115F}'..='\u{1160}'
-                | '\u{17B4}'..='\u{17B5}'
-                | '\u{180B}'..='\u{180F}'
-                | '\u{200B}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'..='\u{206F}'
-                | '\u{3164}'
-                | '\u{FE00}'..='\u{FE0F}'
-                | '\u{FEFF}'
-                | '\u{FFA0}'
-                | '\u{FFF0}'..='\u{FFFB}'
-                | '\u{110BD}'
-                | '\u{110CD}'
-                | '\u{13430}'..='\u{1343F}'
-                | '\u{1BCA0}'..='\u{1BCA3}'
-                | '\u{1D173}'..='\u{1D17A}'
-                | '\u{E0000}'..='\u{E0FFF}'
-        )
-}
-
 /// Where in the input a JSON error is. The parser's own message can quote the input, which may be
 /// embargoed, and errors go to logs, so only this is said of it.
 pub(crate) fn place(problem: &serde_json::Error) -> String {
     format!("line {} column {}", problem.line(), problem.column())
-}
-
-/// Text in its stored form: on one line, with hidden characters removed, and truncated.
-pub(crate) fn plain(text: Option<&str>, most: usize) -> String {
-    let text: String = text.unwrap_or_default().chars().map(|c| if hidden(c) { ' ' } else { c }).collect();
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.chars().count() <= most { text } else { format!("{}…", text.chars().take(most.saturating_sub(1)).collect::<String>()) }
 }
 
 /// Parses a UTC time from the forge into `YYYY-MM-DDTHH:MM:SSZ`. Accepts fractional seconds and
@@ -781,10 +740,6 @@ mod tests {
         assert_eq!(advisory.summary.chars().count(), SUMMARY);
         assert!(advisory.summary.ends_with('…'));
         assert_eq!(advisory.affected[0].vulnerable, "< 1.2.3");
-        assert_eq!(plain(Some("ok \u{2066}x\u{2069} \u{FEFF}y"), 0), "…");
-        assert_eq!(plain(Some("ok \u{2066}x\u{2069} \u{FEFF}y"), 10), "ok x y");
-        // Tags (which carry invisible text), soft hyphens, joiners, variation selectors, fillers.
-        assert_eq!(plain(Some("a\u{E0041}\u{E0042}b\u{00AD}c\u{034F}d\u{FE0F}e\u{3164}f\u{E0100}g"), 50), "a b c d e f g");
     }
 
     #[test]

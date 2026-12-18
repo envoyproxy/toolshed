@@ -19,7 +19,7 @@ mod tests {
     #[test]
     fn the_files_of_the_plugins_do_not_overlap() {
         let mut table = FILES.to_vec();
-        for (kind, files) in crusti_junit::KEPT.into_iter().chain(crusti_oncall::KEPT).chain(crusti_security::KEPT) {
+        for (kind, files) in crusti_junit::KEPT.into_iter().chain(crusti_oncall::KEPT).chain(crusti_security::KEPT).chain(crusti_deps::KEPT) {
             assert_eq!(add_files(&mut table, kind, files), Ok(()));
         }
     }

@@ -1,0 +1,32 @@
+abseil-cpp:
+  project_name: "Abseil"
+  project_url: "https://abseil.io/"
+  release_date: "2026-08-18"
+  use_category:
+  - dataplane_core
+  - controlplane
+boringssl:
+  project_name: "BoringSSL"
+  project_url: "https://github.com/google/boringssl"
+  release_date: "2026-12-08"
+  use_category:
+  - controlplane
+  - dataplane_core
+fmt:
+  project_name: "fmt"
+  project_url: "https://fmt.dev/"
+  release_date: "2025-03-01"
+  use_category:
+  - dataplane_core
+grpc:
+  project_name: "gRPC"
+  project_url: "https://grpc.io/"
+  release_date: "2026-12-02"
+  use_category:
+  - dataplane_core
+zlib:
+  project_name: "zlib"
+  project_url: "https://zlib.net/"
+  release_date: "2024-01-22"
+  use_category:
+  - dataplane_core

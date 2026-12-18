@@ -30,4 +30,5 @@ pub mod route;
 pub mod sift;
 pub mod slot;
 pub mod store;
+pub mod text;
 pub mod view;
