@@ -71,11 +71,11 @@ def _reachability_config_validation_test_impl(ctx):
     )
 
     # Config values are strings, converted to the type of the flag's current value.
-    for value in ["True", "False"]:
+    for value in ["True", "true", "1", "False", "false", "0"]:
         asserts.equals(env, None, flag_value_error("c", "//f", value, False))
     asserts.equals(
         env,
-        "Config 'c' sets bool flag '//f' to 'yes' (expected True or False)",
+        "Config 'c' sets bool flag '//f' to 'yes' (expected one of True, False, true, false, 1, 0)",
         flag_value_error("c", "//f", "yes", False),
     )
     asserts.equals(env, None, flag_value_error("c", "//f", "anything", "default"))

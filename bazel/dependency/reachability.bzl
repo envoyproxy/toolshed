@@ -358,10 +358,23 @@ def _validate_config_labels(configs, flags):
     if error != None:
         fail(error)
 
+_BOOL_VALUES = {
+    "True": True,
+    "true": True,
+    "1": True,
+    "False": False,
+    "false": False,
+    "0": False,
+}
+
 # Exported for testing only; not part of the public API.
 def flag_value_error(config, flag, value, current):
-    if type(current) == "bool" and value not in ("True", "False"):
-        return "Config '{}' sets bool flag '{}' to '{}' (expected True or False)".format(config, flag, value)
+    if type(current) == "bool" and value not in _BOOL_VALUES:
+        return "Config '{}' sets bool flag '{}' to '{}' (expected one of True, False, true, false, 1, 0)".format(
+            config,
+            flag,
+            value,
+        )
     return None
 
 def _flag_value(config, flag, value, current):
@@ -373,7 +386,7 @@ def _flag_value(config, flag, value, current):
     if error != None:
         fail(error)
     if type(current) == "bool":
-        return value == "True"
+        return _BOOL_VALUES[value]
     return value
 
 def _reachability_aspect_impl(target, ctx):
