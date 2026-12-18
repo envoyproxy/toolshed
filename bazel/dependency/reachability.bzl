@@ -358,6 +358,24 @@ def _validate_config_labels(configs, flags):
     if error != None:
         fail(error)
 
+# Exported for testing only; not part of the public API.
+def flag_value_error(config, flag, value, current):
+    if type(current) == "bool" and value not in ("True", "False"):
+        return "Config '{}' sets bool flag '{}' to '{}' (expected True or False)".format(config, flag, value)
+    return None
+
+def _flag_value(config, flag, value, current):
+    """Convert a config value, always a string, to the type of the flag's current value.
+
+    Bazel rejects a string for a bool setting in a transition output.
+    """
+    error = flag_value_error(config, flag, value, current)
+    if error != None:
+        fail(error)
+    if type(current) == "bool":
+        return value == "True"
+    return value
+
 def _reachability_aspect_impl(target, ctx):
     consumer = _label_string(target.label)
     consumer_repo = target.label.repo_name
@@ -649,14 +667,10 @@ def _dependency_reachability_transition(flags):
                             sorted(settings.keys()),
                         ),
                     )
-                value = values.get(flag, settings[flag])
-
-                # Config values are strings, which Bazel rejects for a bool_flag.
-                if type(settings[flag]) == "bool" and type(value) == "string":
-                    if value not in ("True", "False"):
-                        fail("Config '{}' sets bool flag '{}' to '{}' (expected True or False)".format(config, flag, value))
-                    value = value == "True"
-                output[flag] = value
+                if flag in values:
+                    output[flag] = _flag_value(config, flag, values[flag], settings[flag])
+                else:
+                    output[flag] = settings[flag]
 
             # Carry exclusion settings through every branch of the split so they
             # apply uniformly across all analyzed configurations.

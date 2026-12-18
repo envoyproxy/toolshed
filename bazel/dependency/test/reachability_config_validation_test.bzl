@@ -1,5 +1,5 @@
 load("@bazel_skylib//lib:unittest.bzl", "asserts", "unittest")
-load("//dependency:reachability.bzl", "config_validation_error")
+load("//dependency:reachability.bzl", "config_validation_error", "flag_value_error")
 
 def _reachability_config_validation_test_impl(ctx):
     env = unittest.begin(ctx)
@@ -69,6 +69,16 @@ def _reachability_config_validation_test_impl(ctx):
         "Config 'v8' varies '@//bazel:wasm_runtime' but it is not declared in flags. Declared flags: [\"@//bazel:other_flag\"]",
         message,
     )
+
+    # Config values are strings, converted to the type of the flag's current value.
+    for value in ["True", "False"]:
+        asserts.equals(env, None, flag_value_error("c", "//f", value, False))
+    asserts.equals(
+        env,
+        "Config 'c' sets bool flag '//f' to 'yes' (expected True or False)",
+        flag_value_error("c", "//f", "yes", False),
+    )
+    asserts.equals(env, None, flag_value_error("c", "//f", "anything", "default"))
 
     return unittest.end(env)
 
