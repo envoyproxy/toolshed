@@ -7,6 +7,9 @@
   <title>Envoy CI</title>
   <!-- The plugins to load that are built on their own. `plugins.sh` fills this in. -->
   <meta name="crusti-plugins" content="">
+  <!-- The plugins shipped with the site that load only when `config.json` lists them.
+       `plugins.sh` fills this in. -->
+  <meta name="crusti-plugins-on-request" content="">
   <!-- Data to fetch while the page loads, as paths under the site's data. The first list is
        the core's. `plugins.sh` fills in the second from the plugins' manifests. `{month}`
        is this month and `{last}` is last month. `{months}` is this month, or every month of

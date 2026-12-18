@@ -409,6 +409,10 @@ jobs:
     - name: Build security
       run: cargo build --release --locked -p crusti-security --bin security
       working-directory: rust/crusti
+    # The deps command, which writes the plugin's files from a checkout. Not built for the web.
+    - name: Build crusti-deps
+      run: cargo build --release --locked -p crusti-deps --bin crusti-deps
+      working-directory: rust/crusti
     - name: Install trunk
       run: |
         curl -sSfL -o "${RUNNER_TEMP}/trunk.tar.gz" \
@@ -499,12 +503,35 @@ jobs:
             > "${RUNNER_TEMP}/site/security/linked.json"
         target/release/labels --unpublished < plugins/security/example-labels.yaml > "${RUNNER_TEMP}/site/labels.json"
       working-directory: rust/crusti
+    # Preview only: the modules of a made-up checkout, written by `crusti-deps`. The deps plugin
+    # loads only on a site that lists it, which the preview does not, so it is looked at apart.
+    - name: Add example dependencies
+      run: |
+        mkdir -p "${RUNNER_TEMP}/site/deps"
+        target/release/crusti-deps bazel --checkout plugins/deps/example > "${RUNNER_TEMP}/site/deps/bazel.json"
+      working-directory: rust/crusti
     # Each kind of page, as a browser shows it, from the reports there are now. As those change,
     # what is looked for in them may not be there any more, which fails pull requests, to be
     # looked at, but not what is pushed, so that it is still released.
     - name: Look at it
       continue-on-error: ${{ github.event_name != 'pull_request' }}
       run: ./look.sh "${RUNNER_TEMP}/site" "${RUNNER_TEMP}/pages" pages.yaml
+      working-directory: rust/crusti
+    # The pages of the plugins that load only on a site that lists them, on a copy of the site
+    # whose `config.json` lists every plugin, with the same data beside it.
+    - name: Look at it with every plugin
+      continue-on-error: ${{ github.event_name != 'pull_request' }}
+      run: |
+        site="${RUNNER_TEMP}/site-listed"
+        mkdir -p "$site"
+        cp -r "${RUNNER_TEMP}/site/ci" "${site}/ci"
+        echo '{"plugins": ["junit", "engflow", "oncall", "security", "deps"]}' > "${site}/ci/config.json"
+        for beside in "${RUNNER_TEMP}/site"/*; do
+            if [[ "$(basename "$beside")" != "ci" ]]; then
+                ln -s "$beside" "${site}/"
+            fi
+        done
+        ./look.sh "$site" "${RUNNER_TEMP}/pages/listed" pages-listed.yaml
       working-directory: rust/crusti
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       if: always()
@@ -629,6 +656,19 @@ jobs:
         path: |
           security-${{ steps.crusti-version.outputs.version }}-amd64
           labels-${{ steps.crusti-version.outputs.version }}-amd64
+        retention-days: 30
+    # Released with the other bins, to write the file the deps plugin reads.
+    - name: Package crusti-deps
+      run: |
+        strip target/release/crusti-deps
+        cp target/release/crusti-deps "${GITHUB_WORKSPACE}/crusti-deps-${VERSION}-amd64"
+      env:
+        VERSION: ${{ steps.crusti-version.outputs.version }}
+      working-directory: rust/crusti
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: rust-artifacts-deps-${{ steps.crusti-version.outputs.version }}-amd64
+        path: crusti-deps-${{ steps.crusti-version.outputs.version }}-amd64
         retention-days: 30
 
   status:

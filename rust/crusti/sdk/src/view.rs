@@ -381,6 +381,25 @@ pub struct Icon {
     pub paths: Vec<String>,
 }
 
+/// Icons more than one plugin draws, from GitHub's Octicons.
+/// Copyright (c) GitHub Inc., MIT licensed.
+impl Icon {
+    /// An Octicon, by its path, at the size of the text around it.
+    pub fn octicon(path: &str) -> Icon {
+        Icon { view_box: "0 0 16 16".into(), width: 14, height: 14, paths: vec![path.into()] }
+    }
+
+    /// A magnifying glass, Octicons' search, as search boxes start with.
+    pub fn search() -> Icon {
+        Icon::octicon("M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z")
+    }
+
+    /// A box, Octicons' package.
+    pub fn package() -> Icon {
+        Icon::octicon("m8.878.392 5.25 3.045c.54.314.872.89.872 1.514v6.098a1.75 1.75 0 0 1-.872 1.514l-5.25 3.045a1.75 1.75 0 0 1-1.756 0l-5.25-3.045A1.75 1.75 0 0 1 1 11.049V4.951c0-.624.332-1.201.872-1.514L7.122.392a1.75 1.75 0 0 1 1.756 0ZM7.875 1.69l-4.63 2.685L8 7.133l4.755-2.758-4.63-2.685a.248.248 0 0 0-.25 0ZM2.5 5.677v5.372c0 .09.047.171.125.216l4.625 2.683V8.432Zm6.25 8.271 4.625-2.683a.25.25 0 0 0 .125-.216V5.677L8.75 8.432Z")
+    }
+}
+
 /// How a link looks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LinkLook {

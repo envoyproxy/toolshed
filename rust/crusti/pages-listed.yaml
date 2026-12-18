@@ -1,0 +1,13 @@
+# The pages the site job looks at on a site whose `config.json` lists every plugin, as
+# `pages.yaml` has them: those of the plugins that load only when a site lists them.
+# Laid out as the advisories are: the facts, the filters, and the list.
+deps:
+  route: 'deps'
+  has: '<h1>Deps / Dependencies</h1>.*disagree</th><td><a href="#/deps?state=mismatch"[^>]*>2</a>.*"module or project".*abseil-cpp'
+# The link from the badge: only the modules whose pins disagree, which the unit tests check.
+depsmismatch:
+  route: 'deps?state=mismatch'
+  has: '<option value="mismatch">Pins disagree (2)</option>.*>abseil-cpp</a>.*>grpc</a>.*Pins disagree</span>'
+depscves:
+  route: 'deps?view=cves'
+  has: '<h1>Deps / CVEs</h1>'

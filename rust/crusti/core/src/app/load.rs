@@ -54,9 +54,21 @@ thread_local! {
 }
 
 /// The plugins the page lists, in `<meta name="crusti-plugins">`, separated by spaces. Each
-/// is the path of a wasm file from the site's. Whatever builds the site writes the list.
+/// is the path of a wasm file from the site's. Whatever builds the site writes the list. These
+/// load unless the configuration lists the plugins to load.
 pub fn listed() -> Vec<String> {
-    let meta = web_sys::window().and_then(|window| window.document()).and_then(|document| document.query_selector("meta[name=crusti-plugins]").ok().flatten());
+    meta("crusti-plugins")
+}
+
+/// The plugins shipped with the site that load only when the configuration lists them, in
+/// `<meta name="crusti-plugins-on-request">`, as `listed` has the others.
+pub fn on_request() -> Vec<String> {
+    meta("crusti-plugins-on-request")
+}
+
+/// The files of a list of the page's, in a `<meta>` of this name, separated by spaces.
+fn meta(name: &str) -> Vec<String> {
+    let meta = web_sys::window().and_then(|window| window.document()).and_then(|document| document.query_selector(&format!("meta[name={name}]")).ok().flatten());
     let listed = meta.and_then(|meta| meta.get_attribute("content")).unwrap_or_default();
     listed.split_whitespace().map(str::to_string).collect()
 }

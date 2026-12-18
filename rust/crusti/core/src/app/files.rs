@@ -98,7 +98,7 @@ pub async fn module(url: &str) -> Option<Result<js_sys::WebAssembly::Module, ()>
     // A plugin the page lists under a name with a hash is named for its contents, so the
     // browser's cached copy is used without checking it again. Any other plugin's file can
     // change in place.
-    let hashed = crate::config::shipped_name(url).is_some() && super::load::listed().iter().any(|listed| listed == url);
+    let hashed = crate::config::shipped_name(url).is_some() && super::load::listed().iter().chain(&super::load::on_request()).any(|listed| listed == url);
     let fetching = if hashed { gloo_net::http::Request::get(url) } else { request(url) };
     let module = match fetching.abort_signal(Some(&stop.signal())).send().await {
         Ok(response) if response.ok() => {

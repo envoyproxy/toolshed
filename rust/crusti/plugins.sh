@@ -2,22 +2,27 @@
 
 # Builds the plugins that are built on their own, and puts each in a directory as
 # plugin-<name>-<hash>.wasm, where <hash> is of its contents. If the site's page is in the
-# directory, the script writes two lists into it from the plugins' manifests: the plugins to
-# load, ordered so each comes after the plugins it needs or wants, and the plugin data to
-# fetch while the page loads. `assemble.js` reads the manifests, and needs node.
+# directory, the script writes three lists into it from the plugins' manifests: the plugins to
+# load, ordered so each comes after the plugins it needs or wants, those that load only when a
+# site lists them, and the plugin data to fetch while the page loads. `assemble.js` reads the manifests, and needs node.
 # Trunk runs this after it builds the site.
 #
 # A plugin's file is named for its contents, as the site's own files are, so that a page
 # never loads a plugin from another build of the site.
 
 set -euo pipefail
+# So that a plugin that fails to build, in `$(build ...)` below, stops the script.
+shopt -s inherit_errexit
 
 OUT="${1:?Usage: plugins.sh <directory>}"
-# Each plugin, and the package that builds it if that is not crusti-<plugin>.
+# Each plugin, and the package that builds it if that is not crusti-<plugin>. Those in
+# PLUGINS load unless a site's `config.json` lists the plugins to load. Those in ON_REQUEST are
+# built and shipped the same way, but load only on a site that lists them.
 PLUGINS=(junit engflow oncall security)
+ON_REQUEST=(deps)
 package() {
     case "$1" in
-        junit | oncall | security) echo "crusti-$1-plugin" ;;
+        junit | oncall | security | deps) echo "crusti-$1-plugin" ;;
         *) echo "crusti-$1" ;;
     esac
 }
@@ -46,27 +51,45 @@ hashed() {
     fi
 }
 
-built=()
-for plugin in "${PLUGINS[@]}"; do
-    package=$(package "$plugin")
-    cargo build --release --locked --target wasm32-unknown-unknown -p "$package"
+# Builds a plugin into the directory, and says its file's name.
+build() {
+    local package wasm hash
+    package=$(package "$1")
+    cargo build --release --locked --target wasm32-unknown-unknown -p "$package" >&2
     wasm="${TARGET}/wasm32-unknown-unknown/release/${package//-/_}.wasm"
     hash=$(hashed "$wasm" | cut -c1-16)
-    cp "$wasm" "${OUT}/plugin-${plugin}-${hash}.wasm"
-    built+=("plugin-${plugin}-${hash}.wasm")
-done
+    cp "$wasm" "${OUT}/plugin-${1}-${hash}.wasm"
+    echo "plugin-${1}-${hash}.wasm"
+}
 
-# The load order and the data to preload, from the manifests.
-assembled=$(node "$(pwd)/assemble.js" "${built[@]/#/${OUT}/}")
+shipped=() requested=()
+for plugin in "${PLUGINS[@]}"; do
+    shipped+=("$(build "$plugin")")
+done
+for plugin in ${ON_REQUEST[@]+"${ON_REQUEST[@]}"}; do
+    requested+=("$(build "$plugin")")
+done
+built=("${shipped[@]}" ${requested[@]+"${requested[@]}"})
+
+# The load order and the data to preload, from the manifests. Only the plugins that load by
+# default are preloaded, as a site that lists its plugins preloads none.
+assembled=$(node "$(pwd)/assemble.js" "${shipped[@]/#/${OUT}/}")
 ordered=$(sed -n 1p <<< "$assembled")
 preload=$(sed -n 2p <<< "$assembled")
+on_request=""
+if [[ ${#requested[@]} -gt 0 ]]; then
+    on_request=$(node "$(pwd)/assemble.js" ${requested[@]+"${requested[@]/#/${OUT}/}"} | sed -n 1p)
+fi
 
 # Whatever the page listed before is replaced, so this can be run again on the same directory.
 PAGE="${OUT}/index.html"
 if [[ -f "$PAGE" ]]; then
     sed -e "s|<meta name=\"crusti-plugins\" content=\"[^\"]*\">|<meta name=\"crusti-plugins\" content=\"${ordered}\">|" \
+        -e "s|<meta name=\"crusti-plugins-on-request\" content=\"[^\"]*\">|<meta name=\"crusti-plugins-on-request\" content=\"${on_request}\">|" \
         -e "s|<meta name=\"crusti-preload-plugins\" content=\"[^\"]*\">|<meta name=\"crusti-preload-plugins\" content=\"${preload}\">|" "$PAGE" > "${PAGE}.new"
-    if ! grep -q "name=\"crusti-plugins\" content=\"${ordered}\"" "${PAGE}.new" || ! grep -q "name=\"crusti-preload-plugins\" content=\"${preload}\"" "${PAGE}.new"; then
+    if ! grep -q "name=\"crusti-plugins\" content=\"${ordered}\"" "${PAGE}.new" \
+        || ! grep -q "name=\"crusti-plugins-on-request\" content=\"${on_request}\"" "${PAGE}.new" \
+        || ! grep -q "name=\"crusti-preload-plugins\" content=\"${preload}\"" "${PAGE}.new"; then
         rm -f "${PAGE}.new"
         echo "plugins.sh: ${PAGE} has nowhere to list the plugins, or what to fetch for them" >&2
         exit 1

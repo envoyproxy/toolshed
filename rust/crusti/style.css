@@ -756,3 +756,7 @@ table.progress, table.linked { margin-bottom: 1.6em; }
    do not. */
 table.advisory td, table.linked td:nth-child(2) { overflow-wrap: anywhere; }
 table.linked td:not(:nth-child(2)) { white-space: nowrap; }
+
+/* The deps plugin. */
+/* Dates, ages and states stay on one line, as in the list of advisories. */
+table.deps :is(.listed-release, .age, .state) { white-space: nowrap; }

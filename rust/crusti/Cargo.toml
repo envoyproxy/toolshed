@@ -18,8 +18,8 @@ doc = false
 # `default-members` is every member, so that commands without `--workspace` cover them all. Add
 # a new crate to both.
 [workspace]
-members = [".", "core", "plugins/engflow", "plugins/junit", "plugins/junit/plugin", "plugins/oncall", "plugins/oncall/plugin", "plugins/security", "plugins/security/plugin", "sdk"]
-default-members = [".", "core", "plugins/engflow", "plugins/junit", "plugins/junit/plugin", "plugins/oncall", "plugins/oncall/plugin", "plugins/security", "plugins/security/plugin", "sdk"]
+members = [".", "core", "plugins/deps", "plugins/deps/plugin", "plugins/engflow", "plugins/junit", "plugins/junit/plugin", "plugins/oncall", "plugins/oncall/plugin", "plugins/security", "plugins/security/plugin", "sdk"]
+default-members = [".", "core", "plugins/deps", "plugins/deps/plugin", "plugins/engflow", "plugins/junit", "plugins/junit/plugin", "plugins/oncall", "plugins/oncall/plugin", "plugins/security", "plugins/security/plugin", "sdk"]
 
 [workspace.package]
 version = "0.4.0"
@@ -27,6 +27,7 @@ edition = "2024"
 
 [workspace.dependencies]
 crusti = { path = "core" }
+crusti-deps = { path = "plugins/deps" }
 crusti-junit = { path = "plugins/junit" }
 crusti-oncall = { path = "plugins/oncall" }
 crusti-security = { path = "plugins/security" }
@@ -44,6 +45,7 @@ crusti.workspace = true
 # What its tests check of the plugins, which runs natively.
 [dev-dependencies]
 crusti.workspace = true
+crusti-deps.workspace = true
 crusti-junit.workspace = true
 crusti-oncall.workspace = true
 crusti-security.workspace = true
@@ -66,4 +68,7 @@ strip = true
 strip = true
 
 [profile.release.package.crusti-engflow]
+strip = true
+
+[profile.release.package.crusti-deps-plugin]
 strip = true

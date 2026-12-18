@@ -335,31 +335,14 @@ pub fn branch_icon() -> Icon {
     }
 }
 
-/// The icon for the search box: the `search` icon from GitHub's Octicons.
-/// Copyright (c) GitHub Inc., MIT licensed.
-fn search_icon() -> Icon {
-    Icon {
-        view_box: "0 0 16 16".into(),
-        width: 14,
-        height: 14,
-        paths: vec!["M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z".into()],
-    }
-}
-
-/// An icon from GitHub's Octicons, by its path.
-/// Copyright (c) GitHub Inc., MIT licensed.
-fn octicon(path: &str) -> Icon {
-    Icon { view_box: "0 0 16 16".into(), width: 14, height: 14, paths: vec![path.into()] }
-}
-
 /// An envelope, Octicons' mail.
 pub fn mail_icon() -> Icon {
-    octicon("M1.75 2h12.5c.966 0 1.75.784 1.75 1.75v8.5A1.75 1.75 0 0 1 14.25 14H1.75A1.75 1.75 0 0 1 0 12.25v-8.5C0 2.784.784 2 1.75 2ZM1.5 12.251c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V5.809L8.38 9.397a.75.75 0 0 1-.76 0L1.5 5.809v6.442Zm13-8.181v-.32a.25.25 0 0 0-.25-.25H1.75a.25.25 0 0 0-.25.25v.32L8 7.88Z")
+    Icon::octicon("M1.75 2h12.5c.966 0 1.75.784 1.75 1.75v8.5A1.75 1.75 0 0 1 14.25 14H1.75A1.75 1.75 0 0 1 0 12.25v-8.5C0 2.784.784 2 1.75 2ZM1.5 12.251c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V5.809L8.38 9.397a.75.75 0 0 1-.76 0L1.5 5.809v6.442Zm13-8.181v-.32a.25.25 0 0 0-.25-.25H1.75a.25.25 0 0 0-.25.25v.32L8 7.88Z")
 }
 
 /// A box, Octicons' package.
 pub fn package_icon() -> Icon {
-    octicon("m8.878.392 5.25 3.045c.54.314.872.89.872 1.514v6.098a1.75 1.75 0 0 1-.872 1.514l-5.25 3.045a1.75 1.75 0 0 1-1.756 0l-5.25-3.045A1.75 1.75 0 0 1 1 11.049V4.951c0-.624.332-1.201.872-1.514L7.122.392a1.75 1.75 0 0 1 1.756 0ZM7.875 1.69l-4.63 2.685L8 7.133l4.755-2.758-4.63-2.685a.248.248 0 0 0-.25 0ZM2.5 5.677v5.372c0 .09.047.171.125.216l4.625 2.683V8.432Zm6.25 8.271 4.625-2.683a.25.25 0 0 0 .125-.216V5.677L8.75 8.432Z")
+    Icon::package()
 }
 
 /// The icon for the comments column: the `comment` icon from GitHub's Octicons.
@@ -454,7 +437,7 @@ fn filters(inputs: &Inputs, advisories: &Advisories, standings: &Standings, aske
         Control::Choice { label: "State".into(), options: states, chosen: asked.state.map(State::name).unwrap_or(if asked.all { "all" } else { "" }).into(), act: None, param: Some("state".into()) },
         Control::Choice { label: "Severity".into(), options: severities, chosen: asked.severity.map(Severity::name).unwrap_or_default().into(), act: None, param: Some("severity".into()) },
         Control::Choice { label: "Resolution".into(), options: resolutions, chosen: asked.resolution.map(Resolution::name).unwrap_or_default().into(), act: None, param: Some("resolution".into()) },
-        Control::Text { label: "Search".into(), value: asked.query.clone(), placeholder: "id, CVE or summary".into(), act: None, param: Some("q".into()), icon: Some(search_icon()) },
+        Control::Text { label: "Search".into(), value: asked.query.clone(), placeholder: "id, CVE or summary".into(), act: None, param: Some("q".into()), icon: Some(Icon::search()) },
     ];
     Node::Filters { controls, query: String::new() }
 }
