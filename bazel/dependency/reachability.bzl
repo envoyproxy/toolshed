@@ -358,6 +358,44 @@ def _validate_config_labels(configs, flags):
     if error != None:
         fail(error)
 
+_BOOL_VALUES = {
+    "True": True,
+    "true": True,
+    "1": True,
+    "False": False,
+    "false": False,
+    "0": False,
+}
+
+# Exported for testing only; not part of the public API.
+def flag_value_error(config, flag, value, current):
+    if type(current) == "bool" and value not in _BOOL_VALUES:
+        return "Config '{}' sets bool flag '{}' to '{}' (expected one of True, False, true, false, 1, 0)".format(
+            config,
+            flag,
+            value,
+        )
+    if type(current) == "int" and not value.removeprefix("-").isdigit():
+        return "Config '{}' sets int flag '{}' to '{}', which is not an integer".format(config, flag, value)
+    # Bazel converts a string for a native list option, eg --platforms, but not for a list setting.
+    if type(current) == "list" and not flag.startswith("//command_line_option:"):
+        return "Config '{}' sets list flag '{}', which configs don't support".format(config, flag)
+    return None
+
+def _flag_value(config, flag, value, current):
+    """Convert a config value, always a string, to the type of the flag's current value.
+
+    Bazel rejects a string for a bool or int setting in a transition output.
+    """
+    error = flag_value_error(config, flag, value, current)
+    if error != None:
+        fail(error)
+    if type(current) == "bool":
+        return _BOOL_VALUES[value]
+    if type(current) == "int":
+        return int(value)
+    return value
+
 def _reachability_aspect_impl(target, ctx):
     consumer = _label_string(target.label)
     consumer_repo = target.label.repo_name
@@ -649,7 +687,10 @@ def _dependency_reachability_transition(flags):
                             sorted(settings.keys()),
                         ),
                     )
-                output[flag] = values.get(flag, settings[flag])
+                if flag in values:
+                    output[flag] = _flag_value(config, flag, values[flag], settings[flag])
+                else:
+                    output[flag] = settings[flag]
 
             # Carry exclusion settings through every branch of the split so they
             # apply uniformly across all analyzed configurations.

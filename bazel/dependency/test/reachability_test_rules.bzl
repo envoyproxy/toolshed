@@ -9,3 +9,9 @@ _dependency_reachability_with_mode = dependency_reachability_rule(
 )
 
 dependency_reachability_with_mode = dependency_reachability_macro(_dependency_reachability_with_mode)
+
+_dependency_reachability_with_bool = dependency_reachability_rule(
+    flags = ["//dependency/test:reachability_bool"],
+)
+
+dependency_reachability_with_bool = dependency_reachability_macro(_dependency_reachability_with_bool)

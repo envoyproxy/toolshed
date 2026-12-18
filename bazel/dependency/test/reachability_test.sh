@@ -19,6 +19,7 @@ if [ -n "${TEST_SRCDIR:-}" ]; then
     REACHABILITY_ATTRIBUTION_MULTICONFIG_JSON="${RUNFILES_DIR}/dependency/test/reachability_attribution_multiconfig.json"
     REACHABILITY_EMPTY_ATTRIBUTION_PATTERNS_JSON="${RUNFILES_DIR}/dependency/test/reachability_empty_attribution_patterns.json"
     REACHABILITY_MULTICONFIG_JSON="${RUNFILES_DIR}/dependency/test/reachability_multiconfig.json"
+    REACHABILITY_BOOL_MULTICONFIG_JSON="${RUNFILES_DIR}/dependency/test/reachability_bool_multiconfig.json"
 else
     echo "This test must be run under Bazel" >&2
     exit 1
@@ -124,6 +125,11 @@ check "config-gated jq_toolchains dependency is attributed to extra only" \
     "${JQ_TOOLCHAINS} | .configs | join(\",\")" \
     "extra" \
     "${REACHABILITY_MULTICONFIG_JSON}"
+
+check "bool-gated jq_toolchains dependency is attributed to the enabled config only" \
+    "${JQ_TOOLCHAINS} | .configs | join(\",\")" \
+    "enabled" \
+    "${REACHABILITY_BOOL_MULTICONFIG_JSON}"
 
 check "config-gated jq_toolchains dependency tracks only the root and consumer that reach it" \
     "${JQ_TOOLCHAINS} | [.consumers[] | \"\(.target) \(.testonly) \(.roots | sort | join(\"|\"))\"] | sort | join(\",\")" \
