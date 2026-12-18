@@ -78,6 +78,19 @@ def _reachability_config_validation_test_impl(ctx):
         "Config 'c' sets bool flag '//f' to 'yes' (expected one of True, False, true, false, 1, 0)",
         flag_value_error("c", "//f", "yes", False),
     )
+    for value in ["5", "-5"]:
+        asserts.equals(env, None, flag_value_error("c", "//f", value, 0))
+    asserts.equals(
+        env,
+        "Config 'c' sets int flag '//f' to 'five', which is not an integer",
+        flag_value_error("c", "//f", "five", 0),
+    )
+    asserts.equals(
+        env,
+        "Config 'c' sets list flag '//f', which configs don't support",
+        flag_value_error("c", "//f", "a", []),
+    )
+    asserts.equals(env, None, flag_value_error("c", "//command_line_option:platforms", "//p", []))
     asserts.equals(env, None, flag_value_error("c", "//f", "anything", "default"))
 
     return unittest.end(env)

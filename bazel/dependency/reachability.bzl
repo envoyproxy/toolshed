@@ -375,18 +375,25 @@ def flag_value_error(config, flag, value, current):
             flag,
             value,
         )
+    if type(current) == "int" and not value.removeprefix("-").isdigit():
+        return "Config '{}' sets int flag '{}' to '{}', which is not an integer".format(config, flag, value)
+    # Bazel converts a string for a native list option, eg --platforms, but not for a list setting.
+    if type(current) == "list" and not flag.startswith("//command_line_option:"):
+        return "Config '{}' sets list flag '{}', which configs don't support".format(config, flag)
     return None
 
 def _flag_value(config, flag, value, current):
     """Convert a config value, always a string, to the type of the flag's current value.
 
-    Bazel rejects a string for a bool setting in a transition output.
+    Bazel rejects a string for a bool or int setting in a transition output.
     """
     error = flag_value_error(config, flag, value, current)
     if error != None:
         fail(error)
     if type(current) == "bool":
         return _BOOL_VALUES[value]
+    if type(current) == "int":
+        return int(value)
     return value
 
 def _reachability_aspect_impl(target, ctx):
