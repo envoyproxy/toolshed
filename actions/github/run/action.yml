@@ -54,14 +54,32 @@ inputs:
       TMP_SOURCE
       TMP_STDERR
       TMP_STDOUT
+  error-exclude:
+    description: >-
+      Newline-separated regexes; stderr lines matching `error-match` are not
+      surfaced as error annotations if they also match one of these.
+    type: string
+    default:
   error-match:
     type: string
     default: |
       ERROR
       error:
       Error:
+  fail-exclude:
+    description: >-
+      Newline-separated regexes; stderr lines matching `fail-match` do not fail
+      the run if they also match one of these.
+    type: string
+    default:
   fail-match:
     type: string
+  notice-exclude:
+    description: >-
+      Newline-separated regexes; stderr lines matching `notice-match` are not
+      surfaced as notice annotations if they also match one of these.
+    type: string
+    default:
   notice-match:
     type: string
     default: |
@@ -112,6 +130,15 @@ inputs:
   uploads:
     type: string
     default:
+  warning-exclude:
+    description: >-
+      Newline-separated regexes; stderr lines matching `warning-match` are not
+      surfaced as warning annotations if they also match one of these. By
+      default this drops Bazel's analysis cache discard warnings, which are
+      expected when a run invokes Bazel with differing options.
+    type: string
+    default: |
+      discarding analysis cache
   warning-match:
     type: string
     default: |
@@ -371,12 +398,20 @@ runs:
         | ("${{ inputs.fail-match }}" | split("\n") | map(select(test("^\\s*$") | not))) as $fail_match
         | ("${{ inputs.warning-match }}" | split("\n") | map(select(test("^\\s*$") | not))) as $warning_match
         | ("${{ inputs.notice-match }}" | split("\n") | map(select(test("^\\s*$") | not))) as $notice_match
+        | (${{ toJSON(inputs.error-exclude || '') }} | split("\n") | map(select(test("^\\s*$") | not))) as $error_exclude
+        | (${{ toJSON(inputs.fail-exclude || '') }} | split("\n") | map(select(test("^\\s*$") | not))) as $fail_exclude
+        | (${{ toJSON(inputs.warning-exclude || '') }} | split("\n") | map(select(test("^\\s*$") | not))) as $warning_exclude
+        | (${{ toJSON(inputs.notice-exclude || '') }} | split("\n") | map(select(test("^\\s*$") | not))) as $notice_exclude
         | $lines
         | github::log_bubble(
             {warning: $warning_match,
              notice: $notice_match,
              error: $error_match,
-             fail: $fail_match})
+             fail: $fail_match};
+            {warning: $warning_exclude,
+             notice: $notice_exclude,
+             error: $error_exclude,
+             fail: $fail_exclude})
 
   - uses: envoyproxy/toolshed/actions/jq@e72fc833244eef52f5539f73875588e54a10fd54
     name: Generate run context

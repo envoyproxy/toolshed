@@ -1,0 +1,25 @@
+name: actions::log_bubble drops lines matching the exclusions
+
+input: |-
+  WARNING: Build option --define has changed, discarding analysis cache
+  WARNING: something else
+
+before: |-
+  . as $input
+  | {
+      warning: ["WARNING"],
+      error: [],
+      notice: [],
+      fail: []
+    } as $matching
+  | {warning: ["discarding analysis cache"]} as $excluding
+  | $input
+
+module: github/actions::log_bubble($matching; $excluding)
+
+expected: |2
+
+  COMMANDS=('echo ::warning::WARNING: something else')
+  for command in "${COMMANDS[@]}"; do
+      $command
+  done
