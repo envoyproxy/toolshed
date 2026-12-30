@@ -1,16 +1,14 @@
 //! The site, in the browser: its header, and which page is shown, from the URL.
 
+mod ci;
 mod controls;
-mod days;
 mod dialog;
 mod download;
-mod failures;
 pub mod fetch;
 pub mod files;
 pub mod flash;
 pub mod load;
 mod live;
-mod month;
 mod pager;
 pub mod pages;
 pub mod plugin;
@@ -18,12 +16,9 @@ mod press;
 pub mod render;
 mod sifted;
 pub mod store;
-mod runs;
-mod search;
 mod source;
 pub mod theme;
 pub mod ui;
-mod year;
 
 use crate::route::Route;
 use leptos::prelude::*;
@@ -49,6 +44,9 @@ pub fn start() {
         }
         let listed = all;
         crate::ask::on_ask(load::asked);
+        if files::home().is_none() {
+            ci::register();
+        }
         mount_to_body(app);
         // Without the page waiting.
         wasm_bindgen_futures::spawn_local(load::load_all(listed));
@@ -235,17 +233,12 @@ fn app() -> impl IntoView {
     ui::open_elsewhere();
     // A site whose first page is a section has none of CI's pages, and waits for no reports.
     let home = files::home();
-    let has_ci = home.is_none();
-    let ready = RwSignal::new(!has_ci);
+    let first = pages::first();
+    let ready = RwSignal::new(first.is_none());
     spawn_local(async move {
         fetch::find_listed().await;
         ready.set(true);
         fetch::watch(stores);
-    });
-    // The branch whose badges are shown: the one in view, or main.
-    let in_view = Memo::new(move |_| match route.get() {
-        Route::Branch { branch, .. } | Route::Month { branch, .. } | Route::Days { branch, .. } if !branch.is_empty() => branch,
-        _ => "main".to_string(),
     });
     // The title and logo come from the configuration, and default to the page's own.
     let site = files::site();
@@ -271,23 +264,11 @@ fn app() -> impl IntoView {
         }
     };
     let logo = site.logo.or_else(page_icon).unwrap_or_default();
-    // An SVG logo gets a dot showing whether the branch in view is passing. The plain logo
-    // is the icon until the SVG has been fetched, and stays the icon if it is not SVG.
-    let drawn = RwSignal::new(None::<String>);
     if !logo.is_empty() {
         show_logo(&logo, configured);
-        if has_ci {
-            let logo = logo.clone();
-            spawn_local(async move { drawn.set(files::text(&logo).await.filter(|logo| crate::favicon::is_svg(logo))) });
-        }
     }
-    if has_ci {
-        Effect::new(move |_| {
-            let status = fetch::badge(&in_view.get(), "status");
-            if let Some(logo) = drawn.get() {
-                show_icon(&crate::favicon::icon(&logo, status.loaded().map(|badge| badge.message.as_str())));
-            }
-        });
+    if let Some(first) = first {
+        (first.icon)(route, &logo);
     }
     // Known before the first `hashchange`, which is told from it.
     ui::hash();
@@ -351,7 +332,7 @@ fn app() -> impl IntoView {
     press::listen();
     let hash = ui::hash();
     let own = Memo::new(move |_| crate::sift::page(&hash.get()));
-    let (search_button, search_form) = has_ci.then(|| ui::search(route)).map(|search| (search.button, search.form)).unzip();
+    let (search_button, search_form) = first.map(|first| (first.search)(route)).map(|search| (search.button, search.form)).unzip();
     view! {
         <header>
             <a class="home" href="#/">
@@ -363,9 +344,13 @@ fn app() -> impl IntoView {
                 // Read, as a memo that is only tracked is never worked out, and tells nothing.
                 own.with(|_| ());
                 let route = route.get();
-                (has_ci || matches!(route, Route::Section { .. })).then(|| ui::crumbs(&route))
+                match &route {
+                    Route::Section { name, rest } => Some(pages::crumbs(name, rest)),
+                    _ => first.map(|first| (first.crumbs)(&route)),
+                }
+                .map(ui::crumbs)
             }}</nav>
-            {move || has_ci.then(|| ui::badges(in_view.get()))}
+            {first.map(|first| (first.badges)(route))}
             <div class="tools">
                 {pages::header()}
                 {search_button}
@@ -385,14 +370,13 @@ fn app() -> impl IntoView {
                 awaits_home(home)
             } else if awaits_section() {
                 view! { <p class="note">"Loading…"</p> }.into_any()
-            } else { match route {
-                Route::Year(year) => year::year_page(year.unwrap_or_else(this_year)),
-                Route::Branch { year, branch } => year::branch_year_page(year, branch),
-                Route::Search { query } => search::search_page(query),
-                Route::Section { name, rest } => pages::page(&name, &rest),
-                Route::Month { month, day, branch, runs } => month::month_page(month, day, branch, runs),
-                Route::Days { window, end, branch } => days::days_page(window, end, branch),
-            }}}}
+            } else {
+                match (&route, first) {
+                    (Route::Section { name, rest }, _) => pages::page(name, rest),
+                    (_, Some(first)) => (first.page)(&route),
+                    (_, None) => ().into_any(),
+                }
+            }}}
         </main>
         <footer>
             {live::updated_line(stores)}

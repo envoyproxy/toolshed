@@ -1,8 +1,8 @@
 //! The runs which failed in a month or on a day, and the jobs which failed most, which choosing
 //! filters them by.
 
-use super::render;
-use super::{pager, ui};
+use crate::app::render;
+use crate::app::{pager, ui};
 use crate::model::{self, Allowed, Failure, FailureRow, Links};
 use crate::route;
 use crate::view::{Action, Cell, Control, Head, Node, Shade, Table, Tone};
@@ -88,7 +88,7 @@ impl Filter {
     /// Takes the message that chooses a workflow or job. A table row carries it (`pick`), so
     /// that picking the row changes the filter, and whatever reads the filter is drawn again.
     pub fn takes_picks(self) {
-        super::plugin::handle(CHOOSE, move |args| {
+        crate::app::plugin::handle(CHOOSE, move |args| {
             let said = |name: &str| args.get(name).and_then(|value| value.as_str()).map(str::to_string);
             self.choose_failed(said("workflow"), said("job"));
         });
@@ -138,7 +138,7 @@ pub fn failure_table(failed: impl Fn() -> Option<(Links, Vec<Failure>, Vec<Failu
     let job_choices = move || model::job_choices(rows().iter().filter(|row| filter.lists(row)), filter.allowed.get());
     // The controls are a view. Each sends a message, which changes the filter here, and
     // whatever reads the filter is drawn again.
-    super::plugin::handle(SET, move |args| {
+    crate::app::plugin::handle(SET, move |args| {
         let value = args.get("value");
         let chosen = value.and_then(|value| value.as_str()).filter(|value| !value.is_empty()).map(str::to_string);
         match args.get("set").and_then(|set| set.as_str()) {

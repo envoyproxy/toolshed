@@ -2,11 +2,11 @@
 //! failed, what the plugins have of each, as what its tests said, and what is kept of them in
 //! the bucket.
 
-use super::fetch;
-use super::flash;
-use super::plugin::{self, Commits};
-use super::render;
-use super::{pager, ui};
+use crate::app::fetch;
+use crate::app::flash;
+use crate::app::plugin::{self, Commits};
+use crate::app::render;
+use crate::app::{pager, ui};
 use crate::model::{self, Commit, Failure, Links, Report, Span, when};
 use crate::route;
 use crate::slot;
@@ -191,7 +191,7 @@ pub fn runs_table(runs: impl Fn() -> Option<Runs> + Send + Sync + 'static, month
     // The day is read each time, so that a page left open over midnight asks for the new day.
     let of = {
         let (months, branch) = (months.to_vec(), branch.to_string());
-        Arc::new(move || Commits { months: months.clone(), branch: branch.clone(), today: super::day() })
+        Arc::new(move || Commits { months: months.clone(), branch: branch.clone(), today: crate::app::day() })
     };
 
     // The controls are a view. Each sends a message, which changes the filter here, and
@@ -250,7 +250,7 @@ pub fn runs_table(runs: impl Fn() -> Option<Runs> + Send + Sync + 'static, month
                 new.store(true, Ordering::Relaxed);
                 let new = new.clone();
                 let after = Closure::once_into_js(move || new.store(false, Ordering::Relaxed));
-                let _ = super::window().set_timeout_with_callback_and_timeout_and_arguments_0(after.unchecked_ref(), 0);
+                let _ = crate::app::window().set_timeout_with_callback_and_timeout_and_arguments_0(after.unchecked_ref(), 0);
             }
             (was.map_or(0, |(times, _)| times + 1), rows)
         })

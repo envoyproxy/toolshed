@@ -2,13 +2,14 @@
 //! branches.
 
 use super::failures::{Filter, failure_table, most_failed_jobs};
-use super::fetch::{self, Fetched};
-use super::files;
-use super::flash;
+use crate::app::fetch::{self, Fetched};
+use crate::app::files;
+use crate::app::flash;
 use super::runs::{Runs, runs_table};
-use super::plugin;
-use super::render;
-use super::ui::{self, Link};
+use crate::app::plugin;
+use crate::app::render;
+use crate::app::ui;
+use super::parts::{self, Link};
 use crate::model::{self, Counts, Failure, Report, Tally, month_name, period_name, rate_text};
 use crate::route::{month_href, runs_href};
 use crate::view::{Cell, Grid, GridCell, GridRow, Head, Node, Rate, Shade, Table, Tone, View};
@@ -108,7 +109,7 @@ impl Of {
     }
 
     fn link(&self) -> Link {
-        ui::link_of(self.runs)
+        parts::link_of(self.runs)
     }
 
     /// How the branch, or all of them, went on a date.
@@ -120,7 +121,7 @@ impl Of {
     }
 
     fn day_strip(&self) -> AnyView {
-        self.live(|of, report| vec![ui::day_strip(&of.month, of.day(), &of.branch, of.link(), &|date| of.tally_on(report, date))])
+        self.live(|of, report| vec![parts::day_strip(&of.month, of.day(), &of.branch, of.link(), &|date| of.tally_on(report, date))])
     }
 
     /// The headline, or nothing if CI did not run.
@@ -128,10 +129,10 @@ impl Of {
         self.live(|of, report| {
             let tally = report.tally(Some(&of.branch).filter(|branch| !branch.is_empty()).map(String::as_str), of.day());
             if tally.with_ci == 0 {
-                ui::no_headline();
+                parts::no_headline();
                 return Vec::new();
             }
-            vec![ui::headline(tally, of.branch.is_empty())]
+            vec![parts::headline(tally, of.branch.is_empty())]
         })
     }
 }
@@ -157,10 +158,10 @@ pub fn month_page(month: String, day: Option<String>, branch: String, runs: bool
     (move || match shape.get() {
         Shape::Loading => ui::fetching(format!("the report of {}", of.month)),
         Shape::NotHad => {
-            ui::no_headline();
+            parts::no_headline();
             let (fetched, month) = (fetched.clone(), of.month.clone());
             view! {
-                {render::one(ui::month_steps(period_name(&of.month, of.day()), &of.month, of.day(), &of.branch, of.link()))}
+                {render::one(parts::month_steps(period_name(&of.month, of.day()), &of.month, of.day(), &of.branch, of.link()))}
                 {move || ui::not_had(&fetched(), &month)}
             }
             .into_any()
@@ -190,12 +191,12 @@ fn branch_page(shape: Shape, of: &Of) -> AnyView {
             (false, false) => format!("{title} (Summary)"),
             (false, true) => format!("{title} (Commits and runs)"),
         };
-        vec![ui::month_steps(title, &of.month, of.day(), &of.branch, of.link())]
+        vec![parts::month_steps(title, &of.month, of.day(), &of.branch, of.link())]
     });
     let tabs = of.live(|of, report| {
         let link = of.link();
-        let tabs = report.branch_names(&files::branches()).into_iter().map(|name| ui::branch_tab(&name, Some(report.tally(Some(&name), of.day())), link(&of.month, of.day(), &name), name == of.branch));
-        vec![ui::tab_bar(link(&of.month, of.day(), ""), of.branch.is_empty(), tabs)]
+        let tabs = report.branch_names(&files::branches()).into_iter().map(|name| parts::branch_tab(&name, Some(report.tally(Some(&name), of.day())), link(&of.month, of.day(), &name), name == of.branch));
+        vec![parts::tab_bar(link(&of.month, of.day(), ""), of.branch.is_empty(), tabs)]
     });
     let (summary_class, runs_class) = if runs { ("", "current") } else { ("current", "") };
     let header = view! {
@@ -220,7 +221,7 @@ fn branch_page(shape: Shape, of: &Of) -> AnyView {
         Shape::Loading | Shape::NotHad => ().into_any(),
         Shape::All { ran } => view! { {header} {all_branches(of, ran)} }.into_any(),
         Shape::NoBranch => {
-            ui::no_headline();
+            parts::no_headline();
             view! { {header} {nothing(branch, None)} }.into_any()
         }
         // The commits are listed whether CI ran on them or not.
@@ -242,7 +243,7 @@ fn branch_page(shape: Shape, of: &Of) -> AnyView {
         // A day or month CI did not run on has nothing else to summarise, but the tests of
         // reruns of earlier commits which failed on it.
         Shape::NoCi => {
-            ui::no_headline();
+            parts::no_headline();
             view! { {header} {of.day_strip()} {nothing(branch, day)} {plugin::period(month, day, branch)} }.into_any()
         }
         Shape::Summary { failed, jobs } => {
@@ -253,7 +254,7 @@ fn branch_page(shape: Shape, of: &Of) -> AnyView {
                 of.live(|of, report| {
                     let rate = report.tally(Some(&of.branch), None).rate();
                     let year = year_rate(&of.month, Some(&of.branch), report);
-                    ui::by_day(&of.month, &of.branch, of.link(), &|date| of.tally_on(report, date), rate, year)
+                    parts::by_day(&of.month, &of.branch, of.link(), &|date| of.tally_on(report, date), rate, year)
                 })
             });
             let workflows = {
@@ -351,11 +352,11 @@ fn workflows_table(rows: impl Fn() -> Vec<(String, Counts)> + Send + Sync + 'sta
 fn all_branches(of: &Of, ran: bool) -> AnyView {
     let (month, day) = (of.month.as_str(), of.day());
     if !ran {
-        ui::no_headline();
+        parts::no_headline();
         let days = of.live(|of, report| {
             // The branches are noted even when CI did not run, so a new one flashes when it does.
             flash::rows(&flash::on_page("branches"), report.branch_names(&files::branches()).iter().map(|name| (name.as_str(), 0)));
-            vec![ui::day_strip(&of.month, of.day(), "", of.link(), &|date| of.tally_on(report, date))]
+            vec![parts::day_strip(&of.month, of.day(), "", of.link(), &|date| of.tally_on(report, date))]
         });
         return view! { {days} {nothing("any branch", day)} {plugin::period(month, day, "")} }.into_any();
     }
@@ -365,7 +366,7 @@ fn all_branches(of: &Of, ran: bool) -> AnyView {
         let names = report.branch_names(&files::branches());
         let dates = model::days_of(month);
         // Read here, so that a page left open into the next day says so.
-        let today = super::day();
+        let today = crate::app::day();
         let cell = |name: &str, date: &str| {
             let on = Some(report.tally(Some(name), Some(date))).filter(|t| t.with_ci > 0);
             // A dot has no text, so its title says how many commits there were.
@@ -393,9 +394,9 @@ fn all_branches(of: &Of, ran: bool) -> AnyView {
             dots: true,
             flash: Some("branches".into()),
         };
-        let mut page = vec![ui::headline(report.tally(None, day), true), ui::day_strip(month, day, "", link, &tally_of)];
+        let mut page = vec![parts::headline(report.tally(None, day), true), parts::day_strip(month, day, "", link, &tally_of)];
         if day.is_none() {
-            page.extend(ui::by_day(month, "", link, &tally_of, report.tally(None, None).rate(), year_rate(month, None, report)));
+            page.extend(parts::by_day(month, "", link, &tally_of, report.tally(None, None).rate(), year_rate(month, None, report)));
         }
         page.push(Node::note("How each branch went on each day. A branch links to it in the month, and a day to the branch on it."));
         page.push(Node::Grid(grid));
