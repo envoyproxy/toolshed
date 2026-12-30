@@ -575,6 +575,16 @@ dialog.modal[open] { display: flex; }
 .said.soon { color: var(--cancelled-text); }
 .said.overdue { color: var(--bad-text); }
 .said.quiet { color: var(--muted); }
+/* How far something is: a bar, filled in the colour of how it is going, then the words of it,
+   the first of which stays beside it. The outline keeps the bar where a browser's own colours are used. */
+.progress { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.progress .bar { display: inline-block; box-sizing: border-box; width: 5em; height: 0.6em; overflow: hidden; border: 1px solid var(--line); border-radius: 0.3em; vertical-align: 0; background: var(--rate-none); }
+.progress .bar span { display: block; height: 100%; background: var(--muted); forced-color-adjust: none; }
+.progress .text { margin-left: 0.5em; white-space: normal; }
+.progress.clear .bar span { background: var(--ok); }
+.progress.soon .bar span { background: var(--cancelled); }
+.progress.overdue .bar span { background: var(--bad); }
+.progress.overdue .text { color: var(--bad-text); }
 /* How long each has waited, in the shades of the chips, because they say the same thing. The
    first shade is for one that can still wait. The rest are for one that is overdue, darker
    the longer it has waited. */

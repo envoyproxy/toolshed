@@ -932,6 +932,23 @@ pub enum Node {
         #[serde(default)]
         state: State,
     },
+    /// How far something is, as a small bar in the colour of how it is going, with words after
+    /// it. The bar is filled as far as `value` is of `most` (`filled`). It is not said to a
+    /// screen reader, so `text` has to say how far it is, or that it is late. Without a `text`
+    /// it is said as a percentage. It does not move by itself: a plugin that shows how far
+    /// something is in time reads `crusti/minute`, and is then asked for its view each minute.
+    Progress {
+        #[serde(default)]
+        text: String,
+        #[serde(default, deserialize_with = "number")]
+        value: f64,
+        #[serde(default, deserialize_with = "number")]
+        most: f64,
+        #[serde(default)]
+        state: State,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
     /// A strip of days. Each is a tab: its text is the day, and it is coloured by its rate.
     /// With a flash key, a day flashes when its title changes.
     Days(Vec<Tab>),
@@ -1150,6 +1167,7 @@ impl Node {
             | Node::Strong(_)
             | Node::Mark { .. }
             | Node::Said { .. }
+            | Node::Progress { .. }
             | Node::Rate { .. }
             | Node::Dots(_)
             | Node::Status(_)
@@ -1219,6 +1237,15 @@ pub fn own(view: &mut View, plugin: &str) {
             _ => {}
         }
     }
+}
+
+/// How much of a `Node::Progress` is filled, from 0 to 100: all of it if there is more than
+/// `most`, and none if either number is not one that can be drawn.
+pub fn filled(value: f64, most: f64) -> f64 {
+    if !value.is_finite() || !most.is_finite() || most <= 0.0 {
+        return 0.0;
+    }
+    (100.0 * (value / most)).clamp(0.0, 100.0)
 }
 
 impl Node {
@@ -1567,6 +1594,31 @@ mod tests {
         assert_eq!(read[0], Node::Table(Table { rows: vec![vec![Cell::Count { text: "a".into(), shade: Some(Shade::Failed), value: 0.0, most: 0.0 }]], ..Table::default() }));
         assert_eq!(read[1], Node::Bars { name: "b".into(), points: vec![Point::default()], most: 0.0 });
         assert_eq!(read[2], Node::Trend { name: "t".into(), points: Vec::new(), labels: Vec::new(), marks: vec![Mark { name: "m".into(), value: 0.0, class: String::new() }] });
+    }
+
+    #[test]
+    fn progress_is_filled_from_none_to_all() {
+        let of = |value, most| filled(value, most);
+        assert_eq!((of(0.0, 17.0), of(8.5, 17.0), of(17.0, 17.0)), (0.0, 50.0, 100.0));
+        // Late, or not started yet.
+        assert_eq!((of(40.0, 17.0), of(-3.0, 17.0)), (100.0, 0.0));
+        // Nothing to compare with, and what is not a number.
+        for (value, most) in [(5.0, 0.0), (5.0, -1.0), (0.0, 0.0), (f64::NAN, 17.0), (5.0, f64::NAN), (f64::INFINITY, 17.0), (5.0, f64::INFINITY)] {
+            assert_eq!(filled(value, most), 0.0, "{value} of {most}");
+        }
+        assert_eq!(filled(f64::MAX, f64::MIN_POSITIVE), 100.0);
+    }
+
+    #[test]
+    fn progress_survives_being_serialized() {
+        let late = Node::Progress { text: "21 of usually 17 min".into(), value: 21.0, most: 17.0, state: State::Bad, title: Some("since 10:04".into()) };
+        assert!(late.is_inline());
+        // In a cell too, which is where most are.
+        let view: View = vec![late.clone(), Node::Table(Table { rows: vec![vec![Cell::Of(vec![late])]], ..Table::default() })];
+        assert_eq!(serde_json::from_str::<View>(&serde_json::to_string(&view).unwrap()).unwrap(), view);
+        let view: View = serde_json::from_str(r#"[{"Progress": {}}, {"Progress": {"text": "a", "value": null, "most": null}}]"#).unwrap();
+        assert_eq!(view[0], Node::Progress { text: String::new(), value: 0.0, most: 0.0, state: State::Quiet, title: None });
+        assert_eq!(view[1], Node::Progress { text: "a".into(), value: 0.0, most: 0.0, state: State::Quiet, title: None });
     }
 
     // A view crosses from a plugin to the core as JSON.
