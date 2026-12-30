@@ -1,9 +1,9 @@
 //! The commits found by what is searched for.
 
-use super::fetch::{self, report_months};
-use super::plugin::{self, Commits};
+use crate::app::fetch::{self, report_months};
+use crate::app::plugin::{self, Commits};
 use super::runs::not_green;
-use super::render;
+use crate::app::render;
 use crate::model::{self, day_of, forge, when};
 use crate::route::{self, runs_href};
 use crate::slot;
@@ -45,7 +45,7 @@ fn found(keys: &[String], query: &str) -> View {
     let problem = |text: String| Node::Note { text, tone: Tone::Problem };
     let mut page = Vec::new();
     if !reports.problems.is_empty() {
-        page.push(super::ui::problems_note("reports", &reports.problems));
+        page.push(crate::app::ui::problems_note("reports", &reports.problems));
     }
     page.extend(more.iter().filter_map(|more| more.fetching.clone()).map(Node::Fetching));
     page.extend(more.iter().filter_map(|more| more.problem.clone()).map(problem));
@@ -63,7 +63,7 @@ fn found(keys: &[String], query: &str) -> View {
     }
     // What the plugins have of each commit, as in the table of a branch's commits.
     let columns = plugin::columns();
-    let today = super::day();
+    let today = crate::app::day();
     let rows = found
         .into_iter()
         .map(|found| {

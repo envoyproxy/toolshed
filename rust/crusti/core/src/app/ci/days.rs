@@ -2,11 +2,12 @@
 //! its "last week" and "last month" badges count it, on each of the days, and its commits and
 //! their runs, as a month shows them.
 
-use super::fetch::{self, has_report};
-use super::render;
+use crate::app::fetch::{self, has_report};
+use crate::app::render;
 use super::runs::{Runs, runs_table};
-use super::today;
-use super::ui;
+use crate::app::today;
+use crate::app::ui;
+use super::parts;
 use crate::model::{self, Span, period_name};
 use crate::route::{Route, Window, runs_href};
 use crate::view::Node;
@@ -46,17 +47,17 @@ pub fn days_page(window: Window, end: String, branch: String) -> AnyView {
                     page.push(ui::problems_note("reports", &problems));
                 }
                 let Some((_, span)) = span.get() else {
-                    ui::no_headline();
+                    parts::no_headline();
                     page.push(Node::note("There are no reports of these days."));
                     return page;
                 };
                 if span.tally.with_ci > 0 {
-                    page.push(ui::headline(span.tally, false));
+                    page.push(parts::headline(span.tally, false));
                 } else {
-                    ui::no_headline();
+                    parts::no_headline();
                 }
                 // Each day links to its commits and their runs.
-                page.push(ui::days_strip(&days, None, &|date, _| runs_href(&date[..7], Some(date), &branch), &|date| span.on(date)));
+                page.push(parts::days_strip(&days, None, &|date, _| runs_href(&date[..7], Some(date), &branch), &|date| span.on(date)));
                 page
             })
         };

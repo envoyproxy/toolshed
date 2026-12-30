@@ -4,10 +4,10 @@
 //! has in the header of every page, if anything. A plugin's section is registered when the
 //! plugin arrives, and where the page is is then read again.
 
-use crate::route::Claim;
+use crate::route::{Claim, Route};
 use crate::view::View;
 use leptos::prelude::*;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 pub use crate::slot::Crumb;
@@ -26,6 +26,38 @@ struct Kept {
 
 thread_local! {
     static SECTIONS: RefCell<Vec<Kept>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The search of the top bar: a button, and the form the button drops down below the bar.
+pub struct Search {
+    pub button: AnyView,
+    pub form: AnyView,
+}
+
+/// What has the first page of the site, and every page that is not a section's, as CI does
+/// (`ci::register`). `icon` is given the logo, and may show another in its place. `badges` and
+/// `search` are what it has in the bar.
+#[derive(Clone, Copy)]
+pub struct First {
+    pub page: fn(&Route) -> AnyView,
+    pub crumbs: fn(&Route) -> Vec<Crumb>,
+    pub icon: fn(RwSignal<Route>, &str),
+    pub badges: fn(RwSignal<Route>) -> AnyView,
+    pub search: fn(RwSignal<Route>) -> Search,
+}
+
+thread_local! {
+    static FIRST: Cell<Option<First>> = const { Cell::new(None) };
+}
+
+/// Gives the first page to what is built in. It is done before the site is drawn.
+pub fn register_first(first: First) {
+    FIRST.set(Some(first));
+}
+
+/// What has the first page, or nothing if that is a section (`files::home`).
+pub fn first() -> Option<First> {
+    FIRST.get()
 }
 
 /// Registers the section of a plugin. It fails if the name cannot be claimed,

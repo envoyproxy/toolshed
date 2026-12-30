@@ -1,11 +1,12 @@
 //! A year: all the branches by month, and each branch by week.
 
-use super::fetch::{self, has_report, has_year};
-use super::flash;
-use super::plugin;
-use super::render;
-use super::ui;
-use super::this_year;
+use crate::app::fetch::{self, has_report, has_year};
+use crate::app::flash;
+use crate::app::plugin;
+use crate::app::render;
+use crate::app::ui;
+use super::parts;
+use crate::app::this_year;
 use crate::chart::{self, Point};
 use crate::model::{self, Tally, Trends, month_name, percent, rate_text};
 use crate::route::{self, Route, month_href, runs_href};
@@ -16,7 +17,7 @@ use leptos::prelude::*;
 /// the year's index if there is one, else fetched one by one.
 fn year_of(year: i32, keys: &[String]) -> Option<(fetch::Reports, Vec<model::YearRow>)> {
     let reports = fetch::year_reports(year, keys)?;
-    let rows = model::year_rows(&reports.months.iter().map(|(_, r)| r.as_deref()).collect::<Vec<_>>(), &super::files::branches());
+    let rows = model::year_rows(&reports.months.iter().map(|(_, r)| r.as_deref()).collect::<Vec<_>>(), &crate::app::files::branches());
     Some((reports, rows))
 }
 
@@ -42,7 +43,7 @@ fn cell(tally: Option<Tally>, href: String) -> GridCell {
 pub fn year_page(year: i32) -> AnyView {
     render::live(move || {
         // Of the day, so that a page left open into a new month fetches it.
-        let today = super::day();
+        let today = crate::app::day();
         let keys = model::months_of(year, &today);
         let mut page = vec![steps(year, |year| Route::Year(Some(year)).href())];
         let Some((reports, rows)) = year_of(year, &keys) else {
@@ -73,9 +74,9 @@ pub fn year_page(year: i32) -> AnyView {
             flash: Some("branches".into()),
             ..Grid::default()
         };
-        page.push(ui::year_tabs(year, &rows, None));
+        page.push(parts::year_tabs(year, &rows, None));
         page.extend(problems);
-        page.extend(ui::by_week(&weeks, "", year, rows.iter().fold(model::Tally::default(), |all, row| all + row.total).rate()));
+        page.extend(parts::by_week(&weeks, "", year, rows.iter().fold(model::Tally::default(), |all, row| all + row.total).rate()));
         page.push(Node::Heading { text: "By branch and month".into(), tone: Tone::Plain, state: None, why: None, href: None });
         page.push(Node::note("How many of the commits that CI ran on fully passed, by branch and month. A branch links to how it went over the year, and a month to the branch in it."));
         page.push(Node::Grid(grid));
@@ -89,19 +90,19 @@ pub fn branch_year_page(year: i32, branch: String) -> AnyView {
     let (of, badges) = (branch.clone(), branch.clone());
     let body = move || {
         // Of the day, so that a page left open into a new month fetches it.
-        let today = super::day();
+        let today = crate::app::day();
         let keys = model::months_of(year, &today);
         let mut page = vec![steps(year, |year| Route::Branch { year, branch: branch.clone() }.href())];
         let Some((reports, rows)) = year_of(year, &keys) else {
             page.extend(fetching(year));
             return page;
         };
-        page.push(ui::year_tabs(year, &rows, Some(&branch)));
+        page.push(parts::year_tabs(year, &rows, Some(&branch)));
         if !reports.problems.is_empty() {
             page.push(ui::problems_note("reports", &reports.problems));
         }
         let Some(row) = rows.iter().find(|row| row.branch == branch) else {
-            ui::no_headline();
+            parts::no_headline();
             page.push(Node::note(format!("CI did not run on {branch} in {year}.")));
             return page;
         };
@@ -178,9 +179,9 @@ pub fn branch_year_page(year: i32, branch: String) -> AnyView {
             ..Table::default()
         };
         let scale = |most: f64| format!("The bars share a scale, up to {}, and darker ones are higher.", percent(Some(most)));
-        page.push(ui::headline(row.total, false));
+        page.push(parts::headline(row.total, false));
         page.push(month_strip(&keys, row));
-        page.extend(ui::by_week(&weeks, &branch, year, row.total.rate()));
+        page.extend(parts::by_week(&weeks, &branch, year, row.total.rate()));
         page.push(Node::Heading { text: "Workflows".into(), tone: Tone::Plain, state: None, why: None, href: None });
         page.push(Node::note(format!("How many runs of each workflow failed or were cancelled, over the year and by week. {}", scale(workflow_max))));
         page.push(Node::Table(workflows));
@@ -194,10 +195,10 @@ pub fn branch_year_page(year: i32, branch: String) -> AnyView {
     let body = render::derived(body);
     let page = move || {
         let page = body.with(Clone::clone);
-        if super::day().get(..4) == Some(year.to_string().as_str()) { ui::with_badge_marks(page, &badges) } else { page }
+        if crate::app::day().get(..4) == Some(year.to_string().as_str()) { parts::with_badge_marks(page, &badges) } else { page }
     };
     // A memo, so that the plugins' views are made again only when a month starts, not each day.
-    let months = Memo::new(move |_| model::months_of(year, &super::day()));
+    let months = Memo::new(move |_| model::months_of(year, &crate::app::day()));
     view! {
         {render::live(page)}
         // What the plugins have of the branch over the year, if CI ran on it then.
@@ -212,7 +213,7 @@ pub fn branch_year_page(year: i32, branch: String) -> AnyView {
 /// The months of a branch, to go to, coloured as the days are.
 fn month_strip(keys: &[String], row: &model::YearRow) -> Node {
     // Read here, so that a page left open into the next month says so.
-    let today = super::day();
+    let today = crate::app::day();
     let months = keys.iter().zip(&row.months).map(|(key, tally)| Tab {
         text: month_name(key).to_string(),
         href: tally.map(|_| month_href(key, None, &row.branch)).unwrap_or_default(),
