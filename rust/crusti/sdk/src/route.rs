@@ -204,6 +204,17 @@ impl Route {
         }
     }
 
+    /// Where it is on a site whose first page is the section `home`, which has none of CI's
+    /// pages: all that is not in a section is that first page. Until something claims `home`,
+    /// or if what does always has something after its name, it stays as it is.
+    pub fn homed(self, home: Option<&str>, claims: &[Claim]) -> Route {
+        let first = home.filter(|home| claims.iter().any(|claim| claim.name == *home && !claim.rest && claim.allowed()));
+        match (first, self) {
+            (_, section @ Route::Section { .. }) | (None, section) => section,
+            (Some(home), _) => Route::Section { name: home.into(), rest: String::new() },
+        }
+    }
+
     pub fn href(&self) -> String {
         match self {
             Route::Year(None) => "#/".into(),
@@ -621,5 +632,23 @@ mod tests {
     fn windows_are_shown_with_their_last_day() {
         assert_eq!(Window::Week.to("2026-12-01"), "7 days to Tue 1 Dec");
         assert_eq!(Window::Days30.to("2026-12-08"), "30 days to Tue 8 Dec");
+    }
+
+    #[test]
+    fn a_site_with_a_first_page_has_none_of_ci() {
+        let claims = [Claim { name: "oncall", rest: false }, Claim { name: "test", rest: true }];
+        let at = |hash: &str, home| Route::parse_among(hash, TODAY, &claims).homed(home, &claims);
+        let first = Route::Section { name: "oncall".into(), rest: String::new() };
+        for hash in ["", "#/", "#/?list=x", "#/oncall", "#/2026", "#/2026-11/main", "#/runs/2026-11/main", "#/search?q=x", "#/this-week/main", "#/nonsense"] {
+            assert_eq!(at(hash, Some("oncall")), first, "{hash}");
+        }
+        // Other sections are where they were.
+        assert_eq!(at("#/test/a:b", Some("oncall")), Route::Section { name: "test".into(), rest: "a:b".into() });
+        // Without one, or while nothing claims it, or if it is no page by itself, nothing moves.
+        for home in [None, Some("absent"), Some("test")] {
+            for hash in ["", "#/2026-11/main", "#/search?q=x", "#/oncall"] {
+                assert_eq!(at(hash, home), Route::parse_among(hash, TODAY, &claims), "{hash} {home:?}");
+            }
+        }
     }
 }

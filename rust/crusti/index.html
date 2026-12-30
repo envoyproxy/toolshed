@@ -68,7 +68,10 @@
         // other months are fetched only if the manifest lists them.
         // The other months of the year are not needed if the year has an index (`stats/year/`).
         var later = [], ofYear = [], index = "stats/year/" + month.slice(0, 4) + ".json";
-        listed("crusti-preload").concat(shipped ? listed("crusti-preload-plugins") : []).forEach(function (path) {
+        // Of the core's, a site whose first page is a section has only the manifest.
+        var first = typeof config.home === "string" && config.home.trim();
+        var core = listed("crusti-preload").filter(function (path) { return !first || path === "manifest.json"; });
+        core.concat(shipped ? listed("crusti-preload-plugins") : []).forEach(function (path) {
           if (path.indexOf("{last}") >= 0) return later.push(path.replace("{last}", last));
           if (path.indexOf("{year}") >= 0) return later.push(path.replace("{year}", month.slice(0, 4)));
           get(path.replace("{months}", month).replace("{month}", month));

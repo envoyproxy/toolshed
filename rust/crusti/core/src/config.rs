@@ -28,6 +28,9 @@
 //!   with the site (the page lists those), or a URL or relative path to a wasm file. The
 //!   default is every shipped plugin. A list replaces the default. This lets a site be
 //!   assembled from a release without building anything.
+//! - `home`: the section that is the site's first page, by its name in the address, such as
+//!   `oncall`. The site then has none of CI's own pages, nor their search and badges. The
+//!   default is CI's pages.
 //! - `branches`: the order of the branches wherever they are listed, as names and globs (`*`
 //!   is any text). A branch goes where the first that matches it is. Of those a glob matches,
 //!   the newest version first: the version is the branch name's last part, with or without a
@@ -54,6 +57,7 @@ pub struct Config {
     pub prefix: Option<String>,
     pub plugins: Option<Vec<String>>,
     pub branches: Option<Vec<String>>,
+    pub home: Option<String>,
     /// What is wrong with the file, one message per bad field. A bad field is ignored and
     /// the rest of the configuration is kept. The site logs these.
     pub problems: Vec<String>,
@@ -114,13 +118,20 @@ impl Config {
                 None
             }
         };
-        let (data, bucket, title, logo, prefix) = (text("data"), text("bucket"), text("title"), text("logo"), text("prefix"));
+        let (data, bucket, title, logo, prefix, home) = (text("data"), text("bucket"), text("title"), text("logo"), text("prefix"), text("home"));
         let prefix = match prefix {
             Some(prefix) if !valid_prefix(&prefix) => {
                 problems.push(format!("the prefix \"{prefix}\" may only have letters, digits, - and _, so \"{PREFIX}\" is used"));
                 None
             }
             prefix => prefix,
+        };
+        let home = match home {
+            Some(home) if !crate::route::claimable(&home) => {
+                problems.push(format!("\"{home}\" cannot be the name of a section, so CI's pages are the first"));
+                None
+            }
+            home => home,
         };
         // The list decides which plugins load, so a list that cannot be read loads none. It
         // must not fall back to loading every shipped plugin.
@@ -158,7 +169,7 @@ impl Config {
                 None
             }
         };
-        Some(Config { data, bucket, title, logo, prefix, plugins, branches, problems })
+        Some(Config { data, bucket, title, logo, prefix, plugins, branches, home, problems })
     }
 
     /// The order of the branches: the configured one, or the default (`model::BRANCHES`).
@@ -267,6 +278,18 @@ mod tests {
         let none = Config::parse(r#"{"branches": [1, ""]}"#).unwrap();
         assert_eq!((none.branches(), none.problems.len()), (vec!["main".to_string(), "release/v*".to_string()], 1));
         assert!(Config::parse(r#"{"branches": []}"#).unwrap().branches().is_empty());
+    }
+
+    #[test]
+    fn the_first_page_is_ci_unless_a_section_is_named() {
+        assert_eq!(Config::parse("{}").unwrap().home, None);
+        let named = Config::parse(r#"{"home": " oncall "}"#).unwrap();
+        assert_eq!((named.home.as_deref(), named.problems.len()), (Some("oncall"), 0));
+        // What no section can be called is ignored and reported.
+        for wrong in [r#"{"home": "2026"}"#, r#"{"home": "runs"}"#, r##"{"home": "#/oncall"}"##, r#"{"home": "On-call"}"#, r#"{"home": ["oncall"]}"#] {
+            let config = Config::parse(wrong).unwrap();
+            assert_eq!((config.home, config.problems.len()), (None, 1), "{wrong}");
+        }
     }
 
     #[test]

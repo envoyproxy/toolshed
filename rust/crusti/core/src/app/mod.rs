@@ -82,6 +82,16 @@ fn reroute() {
     }
 }
 
+/// What is shown in place of the first page, if that is a section (`files::home`) whose plugin
+/// has not arrived, or did not. Drawn again each time a plugin arrives.
+fn awaits_home(home: &str) -> AnyView {
+    load::asked();
+    if load::loading() {
+        return view! { <p class="note">"Loading…"</p> }.into_any();
+    }
+    view! { <p class="note">{format!("The first page of this site is \"{home}\", and no plugin that has been loaded has a page of that name.")}</p> }.into_any()
+}
+
 /// Whether the address may be a page of a section whose plugin has not arrived yet: it is
 /// under a name a section could claim and none has, and the plugins are still being loaded.
 /// The page waits for them, and does not show another page first.
@@ -105,7 +115,8 @@ fn window() -> web_sys::Window {
 /// Where the page is, of today if it is of `this-week`, `last-30-days`, `this-month` or
 /// `this-year`, which are left in the URL so that it stays of the time it is looked at.
 fn current_route() -> Route {
-    Route::parse_among(&window().location().hash().unwrap_or_default(), &today()[..10], &pages::claims())
+    let claims = pages::claims();
+    Route::parse_among(&window().location().hash().unwrap_or_default(), &today()[..10], &claims).homed(files::home().as_deref(), &claims)
 }
 
 /// Now, in UTC, as the reports are.
@@ -222,7 +233,10 @@ fn app() -> impl IntoView {
     let route = RwSignal::new(current_route());
     ROUTE.set(Some(route));
     ui::open_elsewhere();
-    let ready = RwSignal::new(false);
+    // A site whose first page is a section has none of CI's pages, and waits for no reports.
+    let home = files::home();
+    let has_ci = home.is_none();
+    let ready = RwSignal::new(!has_ci);
     spawn_local(async move {
         fetch::find_listed().await;
         ready.set(true);
@@ -262,15 +276,19 @@ fn app() -> impl IntoView {
     let drawn = RwSignal::new(None::<String>);
     if !logo.is_empty() {
         show_logo(&logo, configured);
-        let logo = logo.clone();
-        spawn_local(async move { drawn.set(files::text(&logo).await.filter(|logo| crate::favicon::is_svg(logo))) });
-    }
-    Effect::new(move |_| {
-        let status = fetch::badge(&in_view.get(), "status");
-        if let Some(logo) = drawn.get() {
-            show_icon(&crate::favicon::icon(&logo, status.loaded().map(|badge| badge.message.as_str())));
+        if has_ci {
+            let logo = logo.clone();
+            spawn_local(async move { drawn.set(files::text(&logo).await.filter(|logo| crate::favicon::is_svg(logo))) });
         }
-    });
+    }
+    if has_ci {
+        Effect::new(move |_| {
+            let status = fetch::badge(&in_view.get(), "status");
+            if let Some(logo) = drawn.get() {
+                show_icon(&crate::favicon::icon(&logo, status.loaded().map(|badge| badge.message.as_str())));
+            }
+        });
+    }
     // Known before the first `hashchange`, which is told from it.
     ui::hash();
     // Going to another page, or another view of one, which is drawn afresh. What tables keep in
@@ -333,7 +351,7 @@ fn app() -> impl IntoView {
     press::listen();
     let hash = ui::hash();
     let own = Memo::new(move |_| crate::sift::page(&hash.get()));
-    let search = ui::search(route);
+    let (search_button, search_form) = has_ci.then(|| ui::search(route)).map(|search| (search.button, search.form)).unzip();
     view! {
         <header>
             <a class="home" href="#/">
@@ -344,16 +362,17 @@ fn app() -> impl IntoView {
                 // A plugin's steps may be of how its page is filtered.
                 // Read, as a memo that is only tracked is never worked out, and tells nothing.
                 own.with(|_| ());
-                ui::crumbs(&route.get())
+                let route = route.get();
+                (has_ci || matches!(route, Route::Section { .. })).then(|| ui::crumbs(&route))
             }}</nav>
-            {move || ui::badges(in_view.get())}
+            {move || has_ci.then(|| ui::badges(in_view.get()))}
             <div class="tools">
                 {pages::header()}
-                {search.button}
+                {search_button}
                 {theme::switcher()}
                 {live::newer(stores.newer)}
             </div>
-            {search.form}
+            {search_form}
         </header>
         <main>
             {move || {
@@ -362,6 +381,8 @@ fn app() -> impl IntoView {
                 let route = route.get();
                 if !ready.get() {
                 view! { <p class="note">"Finding the reports…"</p> }.into_any()
+            } else if let Some(home) = home.as_deref().filter(|_| !matches!(route, Route::Section { .. })) {
+                awaits_home(home)
             } else if awaits_section() {
                 view! { <p class="note">"Loading…"</p> }.into_any()
             } else { match route {
