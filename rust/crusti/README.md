@@ -90,6 +90,9 @@ manifest lists them.
 A site whose `config.json` has its own `plugins` list preloads no plugins and no plugin data.
 Those load as before, once the site has started.
 
+A site whose first page is a section (`home`) preloads only the manifest of the core's data.
+Without a `plugins` list of its own, it still preloads the shipped plugins and their data.
+
 ## Configuration
 
 A site is what is released (the core and the plugins beside it) and a `config.json` beside
@@ -121,6 +124,13 @@ configuration can be left out, and so can the file (`core/src/config.rs`):
   matches, the newest version goes first: the version is the last part of the branch name,
   with or without a `v`, so `stable/*` puts `stable/1.40` before `stable/1.9`. Branches that
   nothing matches go last, by name. The default is `["main", "release/v*"]`.
+
+- `home`: the section that is the site's first page, by its name in the address, such as
+  `oncall` for `#/oncall`. The site then has none of CI's own pages, nor their search, their
+  badges and the dot in the icon: any address that is not in a section shows this one. It has
+  to be a section with a page of its own, so not `test`, which always has something after its
+  name. If no plugin that is loaded has such a page, the site says so. The default is CI's
+  pages.
 
 A field with a bad value is ignored, and the site logs a warning in the browser console. A
 `plugins` value that is not a list loads no plugins.

@@ -41,11 +41,13 @@ pub struct Site {
     pub prefix: String,
     /// The order of the branches, as names and globs (`model::branch_order`).
     pub branches: Vec<String>,
+    /// The section that is the first page. None means CI's own pages are.
+    pub home: Option<String>,
 }
 
 impl Default for Site {
     fn default() -> Self {
-        Site { title: None, logo: None, prefix: crate::config::PREFIX.into(), branches: crate::model::default_branches() }
+        Site { title: None, logo: None, prefix: crate::config::PREFIX.into(), branches: crate::model::default_branches(), home: None }
     }
 }
 
@@ -57,6 +59,11 @@ pub fn site() -> Site {
 /// The order of the branches, as names and globs (`model::branch_order`).
 pub fn branches() -> Vec<String> {
     SITE.with_borrow(|site| site.branches.clone())
+}
+
+/// The section that is the first page, if CI's own pages are not (`config`).
+pub fn home() -> Option<String> {
+    SITE.with_borrow(|site| site.home.clone())
 }
 
 /// Fetches a file as text, such as the logo. Returns None if the fetch fails.
@@ -290,7 +297,7 @@ pub async fn configure() -> Option<Vec<String>> {
     for problem in &config.problems {
         warn(problem);
     }
-    SITE.set(Site { title: config.title.take(), logo: config.logo.take(), prefix: config.prefix().to_string(), branches: config.branches() });
+    SITE.set(Site { title: config.title.take(), logo: config.logo.take(), prefix: config.prefix().to_string(), branches: config.branches(), home: config.home.take() });
     WHERE.with(|w| *w.borrow_mut() = config.resolve(&host, &path));
     plugins
 }
