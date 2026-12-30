@@ -7,7 +7,7 @@ use super::flash::{self, flash};
 use super::plugin;
 use crate::sift::{self, Paging, Sieve};
 use crate::view::{Bars, Head};
-use crate::view::{Cell, Dot, Fold, Grid, GridCell, Icon, Link, LinkLook, Marked, Node, Rate, State, Status, Tab, Table, TableLook, Tone, View, Week, Went, When, data_href, safe_href};
+use crate::view::{Cell, Dot, Fold, Grid, GridCell, Icon, Link, LinkLook, Marked, Node, Rate, State, Status, Tab, Table, TableLook, Tone, View, Week, Went, When, data_href, filled, safe_href};
 use leptos::prelude::*;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -721,6 +721,19 @@ fn going(state: State) -> &'static str {
     }
 }
 
+/// How far something is: a bar, filled as far as `percent`, then what is said of it. The bar
+/// itself is not said, as the words are, or the percentage if there are none. That is rounded
+/// down, so that 100% is all of it.
+fn progress(text: String, percent: f64, state: State, title: Option<String>) -> AnyView {
+    let bar = view! { <span class="bar" aria-hidden="true"><span style=format!("width: {percent:.1}%")></span></span> };
+    let said = if text.trim().is_empty() {
+        view! { <span class="visually-hidden">{format!("{:.0}%", percent.floor())}</span> }.into_any()
+    } else {
+        view! { <span class="text">{text}</span> }.into_any()
+    };
+    view! { <span class=format!("progress {}", going(state)) title=title>{bar}{said}</span> }.into_any()
+}
+
 /// A calendar: the names of the days, then each week with what lasts some of its days under
 /// them.
 fn calendar(weeks: Vec<Week>) -> AnyView {
@@ -801,6 +814,7 @@ fn node(node: Node) -> AnyView {
             view! { <span class=class title=why.clone()></span><span class="visually-hidden">{format!("{why}: ")}</span> }.into_any()
         }
         Node::Said { text, title, state } => view! { <span class=format!("said {}", going(state)) title=title>{text}</span> }.into_any(),
+        Node::Progress { text, value, most, state, title } => progress(text, filled(value, most), state, title),
         Node::Days(of) => days(of, false),
         Node::Months(of) => days(of, true),
         Node::Grid(of) => grid(of),
